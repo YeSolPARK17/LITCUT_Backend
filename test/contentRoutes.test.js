@@ -1,0 +1,730 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+
+const appPath = require.resolve('../app');
+const controllerPath = require.resolve('../controllers/contentController');
+const routesPath = require.resolve('../routes/contentRoutes');
+const dbPath = require.resolve('../config/db');
+const homeServicePath = require.resolve('../services/homeService');
+const homeRepositoryPath = require.resolve('../repositories/homeRepository');
+const tmdbPath = require.resolve('../services/tmdbClient');
+const youtubePath = require.resolve('../services/youtubeClient');
+const securityPath = require.resolve('../config/security');
+
+const clearAppModules = () => {
+  for (const modulePath of [appPath, controllerPath, routesPath, dbPath, homeServicePath, homeRepositoryPath, tmdbPath, youtubePath, securityPath]) {
+    delete require.cache[modulePath];
+  }
+};
+
+const loadApp = ({
+  dbRows = [],
+  totalElements = dbRows.length,
+  savedDbContentId = 101,
+  queryError = null,
+  tmdbContents = [],
+  tmdbPageDetail = null,
+  overallReviewRows = [],
+  sceneRecordRows = [],
+  episodeRecordRows = [],
+  homeUserRows = [],
+  homeRecentRecordRows = [],
+  homeRecommendedMovieRows = [],
+  homeRecommendedDramaRows = [],
+  homePopularMovieRows = [],
+  homePopularDramaRows = [],
+  homeNewRows = [],
+  contentSchemaRows = [
+    { table_name: 'content', column_name: 'content_id' },
+    { table_name: 'content', column_name: 'tmdb_id' },
+    { table_name: 'content', column_name: 'title' },
+    { table_name: 'content', column_name: 'content_type' },
+    { table_name: 'content', column_name: 'release_year' },
+    { table_name: 'content', column_name: 'overview' },
+    { table_name: 'content', column_name: 'poster_url' },
+    { table_name: 'content', column_name: 'created_at' },
+    { table_name: 'content', column_name: 'deleted_at' },
+  ],
+} = {}) => {
+  clearAppModules();
+
+  const queryCalls = [];
+  const pool = {
+    query: async (sql, params = []) => {
+      queryCalls.push({ sql, params });
+
+      if (queryError) {
+        throw queryError;
+      }
+
+      if (sql.includes('information_schema.columns')) {
+        return [contentSchemaRows];
+      }
+
+      if (sql.includes('COUNT(*)')) {
+        return [[{ totalElements }]];
+      }
+
+      if (sql.includes('SELECT content_id') && sql.includes('tmdb_id = ?') && !sql.includes(' OR ')) {
+        return [[{ content_id: savedDbContentId }]];
+      }
+
+      if (sql.includes('INSERT INTO content')) {
+        return [{ insertId: savedDbContentId }];
+      }
+
+      if (sql.includes('FROM `user`')) {
+        return [homeUserRows];
+      }
+
+      if (sql.includes('FROM recommendation') && params.includes('MOVIE')) {
+        return [homeRecommendedMovieRows];
+      }
+
+      if (sql.includes('FROM recommendation') && params.includes('DRAMA')) {
+        return [homeRecommendedDramaRows];
+      }
+
+      if (sql.includes('LEFT JOIN user_content_status') && params.includes('MOVIE')) {
+        return [homePopularMovieRows];
+      }
+
+      if (sql.includes('LEFT JOIN user_content_status') && params.includes('DRAMA')) {
+        return [homePopularDramaRows];
+      }
+
+      if (sql.includes('ORDER BY c.created_at DESC')) {
+        return [homeNewRows];
+      }
+
+      if (sql.includes('UNION ALL') && sql.includes('overall_review') && sql.includes('scene_record') && sql.includes('episode_record')) {
+        return [homeRecentRecordRows];
+      }
+
+      if (sql.includes('overall_review')) {
+        return [overallReviewRows];
+      }
+
+      if (sql.includes('scene_record')) {
+        return [sceneRecordRows];
+      }
+
+      if (sql.includes('episode_record')) {
+        return [episodeRecordRows];
+      }
+
+      return [dbRows];
+    },
+    execute: async () => [{ insertId: 1 }],
+  };
+
+  require.cache[dbPath] = { exports: pool };
+  require.cache[tmdbPath] = {
+    exports: {
+      getContentDetailsFromTmdb: async () => ({ content: {} }),
+      getContentPageDetailFromTmdb: async () => tmdbPageDetail || ({
+        content: {
+          contentId: 496243,
+          title: 'Parasite',
+          contentType: 'MOVIE',
+          watchGrade: '15',
+          releaseDate: '2019-05-30',
+          releaseYear: 2019,
+          overview: 'overview',
+        },
+        watchProviders: [],
+        casts: [],
+        videos: [],
+        source: 'TMDB',
+      }),
+      getContentsFromTmdb: async ({ page, size }) => ({
+        contents: tmdbContents,
+        page,
+        size,
+        totalElements: tmdbContents.length,
+        totalPages: tmdbContents.length > 0 ? 1 : 0,
+      }),
+      getVideosFromTmdb: async () => ({ videos: [], source: 'TMDB' }),
+    },
+  };
+  require.cache[youtubePath] = {
+    exports: {
+      searchVideos: async () => ({ videos: [], source: 'YOUTUBE' }),
+    },
+  };
+
+  return {
+    app: require('../app'),
+    queryCalls,
+  };
+};
+
+const requestJson = async (app, path, options = {}) => {
+  const server = await new Promise((resolve) => {
+    const listeningServer = app.listen(0, '127.0.0.1', () => resolve(listeningServer));
+  });
+
+  try {
+    const address = server.address();
+    const response = await fetch(`http://127.0.0.1:${address.port}${path}`, options);
+    const body = await response.json();
+
+    return {
+      status: response.status,
+      headers: response.headers,
+      body,
+    };
+  } finally {
+    await new Promise((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
+  }
+};
+
+test('콘텐츠 목록을 정상 조회한다', async () => {
+  const { app } = loadApp({
+    dbRows: [
+      {
+        content_id: 1,
+        tmdb_id: 496243,
+        title: 'Parasite',
+        content_type: 'MOVIE',
+        release_year: 2019,
+        overview: 'overview',
+        poster_url: 'https://example.com/poster.jpg',
+      },
+    ],
+  });
+
+  const response = await requestJson(app, '/api/contents');
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.source, 'DB');
+  assert.equal(response.body.contents.length, 1);
+  assert.equal(response.body.contents[0].title, 'Parasite');
+  assert.equal(response.body.page, 0);
+  assert.equal(response.body.size, 20);
+  assert.equal(response.body.sort, 'latest');
+});
+
+test('검색 결과가 없으면 빈 목록을 반환한다', async () => {
+  const { app } = loadApp();
+
+  const response = await requestJson(app, '/api/contents?query=notfound');
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body.contents, []);
+  assert.equal(response.body.totalElements, 0);
+  assert.equal(response.body.totalPages, 0);
+});
+
+test('페이지네이션 값을 적용한다', async () => {
+  const { app, queryCalls } = loadApp({
+    dbRows: [
+      {
+        content_id: 3,
+        tmdb_id: 3,
+        title: 'Third',
+        content_type: 'DRAMA',
+        release_year: 2024,
+        overview: null,
+        poster_url: null,
+      },
+    ],
+    totalElements: 21,
+  });
+
+  const response = await requestJson(app, '/api/contents?page=2&size=10');
+  const listQuery = queryCalls.find((call) => !call.sql.includes('COUNT(*)') && !call.sql.includes('information_schema.columns'));
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.page, 2);
+  assert.equal(response.body.size, 10);
+  assert.equal(response.body.totalPages, 3);
+  assert.deepEqual(listQuery.params.slice(-2), [10, 20]);
+});
+
+test('검색어와 필터와 정렬 값을 쿼리에 적용한다', async () => {
+  const { app, queryCalls } = loadApp({
+    dbRows: [
+      {
+        content_id: 2,
+        tmdb_id: 2,
+        title: 'Alien',
+        content_type: 'MOVIE',
+        release_year: 1979,
+        overview: '',
+        poster_url: null,
+      },
+    ],
+  });
+
+  const response = await requestJson(app, '/api/contents?query=alien&contentType=MOVIE&releaseYear=1979&sort=title');
+  const listQuery = queryCalls.find((call) => !call.sql.includes('COUNT(*)') && !call.sql.includes('information_schema.columns'));
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.sort, 'title');
+  assert.match(listQuery.sql, /title LIKE \?/);
+  assert.match(listQuery.sql, /content_type = \?/);
+  assert.match(listQuery.sql, /release_year = \?/);
+  assert.match(listQuery.sql, /ORDER BY c\.title ASC/);
+  assert.deepEqual(listQuery.params.slice(0, 3), ['%alien%', 'MOVIE', 1979]);
+});
+
+test('콘텐츠 검색은 장르, 플랫폼, 인기순, 무한스크롤 메타를 지원한다', async () => {
+  const { app, queryCalls } = loadApp({
+    dbRows: [
+      {
+        content_id: 8,
+        tmdb_id: 8,
+        title: 'Popular Drama',
+        content_type: 'DRAMA',
+        release_date: '2024-01-01',
+        release_year: 2024,
+        genres: 'Drama, Mystery',
+        overview: '',
+        poster_url: null,
+        popularity: 99.5,
+        vote_average: 8.8,
+      },
+    ],
+    totalElements: 11,
+    contentSchemaRows: [
+      { table_name: 'content', column_name: 'content_id' },
+      { table_name: 'content', column_name: 'tmdb_id' },
+      { table_name: 'content', column_name: 'title' },
+      { table_name: 'content', column_name: 'content_type' },
+      { table_name: 'content', column_name: 'release_date' },
+      { table_name: 'content', column_name: 'release_year' },
+      { table_name: 'content', column_name: 'overview' },
+      { table_name: 'content', column_name: 'poster_url' },
+      { table_name: 'content', column_name: 'popularity' },
+      { table_name: 'content', column_name: 'vote_average' },
+      { table_name: 'content', column_name: 'deleted_at' },
+      { table_name: 'content', column_name: 'created_at' },
+      { table_name: 'content', column_name: 'genres' },
+      { table_name: 'content', column_name: 'watch_providers' },
+    ],
+  });
+
+  const response = await requestJson(app, '/api/contents?query=popular&contentType=DRAMA&releaseYear=2024&genre=Drama&platform=Netflix&sort=popularity&page=1&size=10');
+  const listQuery = queryCalls.find((call) => !call.sql.includes('COUNT(*)') && !call.sql.includes('information_schema.columns'));
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.contents[0].genre, 'Drama, Mystery');
+  assert.equal(response.body.contents[0].genres, 'Drama, Mystery');
+  assert.equal(response.body.contents[0].popularity, 99.5);
+  assert.equal(response.body.contents[0].voteAverage, 8.8);
+  assert.equal(response.body.hasNext, false);
+  assert.equal(response.body.filters.genre, 'Drama');
+  assert.equal(response.body.filters.platform, 'Netflix');
+  assert.match(listQuery.sql, /c\.genres LIKE \?/);
+  assert.match(listQuery.sql, /c\.watch_providers LIKE \?/);
+  assert.match(listQuery.sql, /ORDER BY c\.popularity DESC/);
+  assert.deepEqual(listQuery.params.slice(0, 5), ['%popular%', 'DRAMA', 2024, '%Drama%', '%Netflix%']);
+});
+
+test('콘텐츠 자동완성은 제목 제안을 반환한다', async () => {
+  const { app, queryCalls } = loadApp({
+    dbRows: [
+      {
+        content_id: 1,
+        title: 'Parasite',
+        content_type: 'MOVIE',
+        release_year: 2019,
+        poster_url: 'https://example.com/poster.jpg',
+      },
+    ],
+  });
+
+  const response = await requestJson(app, '/api/contents/autocomplete?query=para&contentType=MOVIE');
+  const autocompleteQuery = queryCalls.find((call) => call.sql.includes('CASE WHEN title LIKE ?'));
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.query, 'para');
+  assert.equal(response.body.suggestions[0].title, 'Parasite');
+  assert.deepEqual(autocompleteQuery.params, ['%para%', 'MOVIE', 'para%', 10]);
+});
+
+test('잘못된 page, size, filter 값은 통일된 에러 형식으로 응답한다', async () => {
+  const { app } = loadApp();
+
+  const cases = [
+    ['/api/contents?page=-1', 'INVALID_PAGE'],
+    ['/api/contents?size=101', 'INVALID_SIZE'],
+    ['/api/contents?contentType=ANIME', 'INVALID_FILTER'],
+    ['/api/contents?releaseYear=1800', 'INVALID_FILTER'],
+    ['/api/contents?sort=random', 'INVALID_SORT'],
+  ];
+
+  for (const [path, code] of cases) {
+    const response = await requestJson(app, path);
+
+    assert.equal(response.status, 400);
+    assert.equal(response.body.success, false);
+    assert.equal(response.body.code, code);
+    assert.equal(typeof response.body.message, 'string');
+  }
+});
+
+test('detail page API returns all content page data', async () => {
+  const { app } = loadApp({
+    tmdbPageDetail: {
+      content: {
+        contentId: 496243,
+        title: 'Parasite',
+        contentType: 'MOVIE',
+        watchGrade: '15',
+        releaseDate: '2019-05-30',
+        releaseYear: 2019,
+        overview: 'overview',
+      },
+      watchProviders: [
+        {
+          providerId: 8,
+          providerName: 'Netflix',
+          logoUrl: 'https://example.com/netflix.png',
+          type: 'flatrate',
+        },
+      ],
+      casts: [
+        {
+          actorName: 'Song Kang-ho',
+          characterName: 'Kim Ki-taek',
+          profileUrl: 'https://example.com/profile.jpg',
+        },
+      ],
+      videos: [
+        {
+          videoId: 'abc123',
+          title: 'Official Trailer',
+          type: 'Trailer',
+          official: true,
+          embedUrl: 'https://www.youtube.com/embed/abc123',
+        },
+      ],
+      source: 'TMDB',
+    },
+  });
+
+  const response = await requestJson(app, '/api/contents/MOVIE/496243/detail');
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.content.contentId, 101);
+  assert.equal(response.body.content.tmdbId, 496243);
+  assert.equal(response.body.content.title, 'Parasite');
+  assert.equal(response.body.content.watchGrade, '15');
+  assert.equal(response.body.watchProviders[0].providerName, 'Netflix');
+  assert.equal(response.body.casts[0].actorName, 'Song Kang-ho');
+  assert.equal(response.body.videos[0].embedUrl, 'https://www.youtube.com/embed/abc123');
+  assert.equal(response.body.myRecord, null);
+});
+
+test('detail page API returns user record when userId is provided', async () => {
+  const { app, queryCalls } = loadApp({
+    dbRows: [
+      {
+        content_id: 4,
+        tmdb_id: 496243,
+      },
+    ],
+    overallReviewRows: [
+      {
+        overall_review_id: 12,
+        review_text: 'Great movie',
+        updated_at: '2026-05-11T12:00:00.000Z',
+      },
+    ],
+    sceneRecordRows: [
+      {
+        scene_record_id: 14,
+        episode_number: null,
+        scene_title: 'Ending scene',
+        scene_time: 3600,
+        image_url: 'https://example.com/scene.jpg',
+        one_line_review: 'Best scene',
+        updated_at: '2026-05-11T12:05:00.000Z',
+      },
+    ],
+    episodeRecordRows: [
+      {
+        episode_record_id: 15,
+        episode_number: 1,
+        review_text: 'Ending',
+        updated_at: '2026-05-11T12:10:00.000Z',
+      },
+    ],
+  });
+
+  const response = await requestJson(app, '/api/contents/MOVIE/4/detail?userId=7');
+  const overallReviewQuery = queryCalls.find((call) => call.sql.includes('overall_review'));
+  const sceneRecordQuery = queryCalls.find((call) => call.sql.includes('scene_record'));
+  const episodeRecordQuery = queryCalls.find((call) => call.sql.includes('episode_record'));
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.content.contentId, 4);
+  assert.equal(response.body.content.tmdbId, 496243);
+  assert.equal(response.body.myRecord.overallReview.overallReviewId, 12);
+  assert.equal(response.body.myRecord.overallReview.reviewText, 'Great movie');
+  assert.equal(response.body.myRecord.bestScene.sceneRecordId, 14);
+  assert.equal(response.body.myRecord.bestScene.sceneTitle, 'Ending scene');
+  assert.equal(response.body.myRecord.bestScene.oneLineReview, 'Best scene');
+  assert.equal(response.body.myRecord.latestEpisodeReview.episodeRecordId, 15);
+  assert.equal(response.body.myRecord.latestEpisodeReview.reviewText, 'Ending');
+  assert.deepEqual(overallReviewQuery.params, [7, 4]);
+  assert.deepEqual(sceneRecordQuery.params, [7, 4]);
+  assert.deepEqual(episodeRecordQuery.params, [7, 4]);
+});
+
+test('detail page API returns empty arrays and null profile when optional TMDB data is missing', async () => {
+  const { app } = loadApp({
+    tmdbPageDetail: {
+      content: {
+        contentId: 76479,
+        title: 'The Boys',
+        contentType: 'DRAMA',
+        watchGrade: null,
+        releaseDate: '2019-07-25',
+        releaseYear: 2019,
+        overview: 'overview',
+        posterUrl: null,
+        backdropUrl: null,
+        genres: [],
+        runtime: null,
+        episodeRunTime: [60],
+      },
+      watchProviders: [],
+      casts: [
+        {
+          actorName: 'Karl Urban',
+          characterName: 'Billy Butcher',
+          profileUrl: null,
+        },
+      ],
+      videos: [],
+      source: 'TMDB',
+    },
+  });
+
+  const response = await requestJson(app, '/api/contents/DRAMA/76479/detail');
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body.watchProviders, []);
+  assert.equal(response.body.casts[0].profileUrl, null);
+  assert.deepEqual(response.body.videos, []);
+  assert.equal(response.body.myRecord, null);
+  assert.deepEqual(response.body.content.episodeRunTime, [60]);
+});
+
+test('detail page API returns null myRecord when user has no saved records', async () => {
+  const { app, queryCalls } = loadApp({
+    dbRows: [
+      {
+        content_id: 4,
+        tmdb_id: 76479,
+      },
+    ],
+    overallReviewRows: [],
+    episodeRecordRows: [],
+  });
+
+  const response = await requestJson(app, '/api/contents/DRAMA/4/detail?userId=7');
+  const overallReviewQuery = queryCalls.find((call) => call.sql.includes('overall_review'));
+  const episodeRecordQuery = queryCalls.find((call) => call.sql.includes('episode_record'));
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.myRecord, null);
+  assert.deepEqual(overallReviewQuery.params, [7, 4]);
+  assert.deepEqual(episodeRecordQuery.params, [7, 4]);
+});
+
+test('detail page API rejects invalid requests', async () => {
+  const { app } = loadApp();
+
+  const cases = [
+    ['/api/contents/ANIME/496243/detail', 'INVALID_FILTER'],
+    ['/api/contents/MOVIE/0/detail', 'INVALID_REQUEST'],
+    ['/api/contents/MOVIE/496243/detail?userId=abc', 'INVALID_REQUEST'],
+  ];
+
+  for (const [path, code] of cases) {
+    const response = await requestJson(app, path);
+
+    assert.equal(response.status, 400);
+    assert.equal(response.body.success, false);
+    assert.equal(response.body.code, code);
+  }
+});
+
+test('서버 에러도 통일된 에러 형식으로 응답한다', async () => {
+  const { app } = loadApp({
+    queryError: new Error('database unavailable'),
+  });
+
+  const response = await requestJson(app, '/api/contents');
+
+  assert.equal(response.status, 500);
+  assert.equal(response.body.success, false);
+  assert.equal(response.body.code, 'CONTENT_LOOKUP_ERROR');
+  assert.equal(response.body.message, 'database unavailable');
+});
+
+test('OpenAPI JSON 문서를 제공한다', async () => {
+  const { app } = loadApp();
+
+  const response = await requestJson(app, '/api-docs.json');
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.openapi, '3.0.0');
+  assert.equal(response.body.info.title, 'Binge API');
+});
+
+test('CORS와 보안 헤더를 응답에 포함한다', async () => {
+  const originalCorsOrigins = process.env.CORS_ORIGINS;
+  process.env.CORS_ORIGINS = 'http://localhost:5173';
+
+  try {
+    const { app } = loadApp();
+    const response = await requestJson(app, '/api/contents', {
+      headers: {
+        Origin: 'http://localhost:5173',
+      },
+    });
+
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+    assert.equal(response.headers.get('access-control-expose-headers'), 'X-Request-Id');
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(response.headers.get('x-frame-options'), 'DENY');
+    assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+    assert.equal(response.headers.get('cross-origin-opener-policy'), 'same-origin');
+  } finally {
+    if (originalCorsOrigins === undefined) {
+      delete process.env.CORS_ORIGINS;
+    } else {
+      process.env.CORS_ORIGINS = originalCorsOrigins;
+    }
+  }
+});
+
+test('home view returns user, recent record, recommendations, and new contents', async () => {
+  const { app, queryCalls } = loadApp({
+    homeUserRows: [
+      {
+        user_id: 7,
+        nickname: 'OO',
+      },
+    ],
+    homeRecentRecordRows: [
+      {
+        content_id: 1,
+        title: 'Name of contents',
+        poster_url: 'https://example.com/poster.jpg',
+        release_year: 2026,
+        episode_number: 8,
+        content_type: 'DRAMA',
+        description: 'recent review text',
+      },
+    ],
+    homeRecommendedMovieRows: [
+      {
+        content_id: 2,
+        title: 'Recommended Movie',
+        poster_url: 'https://example.com/recommended-movie.jpg',
+        content_type: 'MOVIE',
+        release_year: 2024,
+        genres: 'Action, Comedy',
+      },
+    ],
+    homeRecommendedDramaRows: [
+      {
+        content_id: 4,
+        title: 'Recommended Drama',
+        poster_url: 'https://example.com/recommended-drama.jpg',
+        content_type: 'DRAMA',
+        release_year: 2023,
+        genres: 'Drama, Mystery',
+      },
+    ],
+    homeNewRows: [
+      {
+        content_id: 3,
+        title: 'New content',
+        poster_url: 'https://example.com/new.jpg',
+        content_type: 'MOVIE',
+        release_year: 2025,
+        genres: 'Thriller',
+      },
+    ],
+  });
+
+  const response = await requestJson(app, '/api/home?userId=7');
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.success, true);
+  assert.deepEqual(response.body.data.user, { userId: 7, nickname: 'OO' });
+  assert.equal(response.body.data.recentRecord.contentId, 1);
+  assert.equal(response.body.data.recentRecord.episodeNumber, 8);
+  assert.equal(response.body.data.recentRecord.description, 'recent review text');
+  assert.equal(response.body.data.recentRecord.detailPath, '/api/contents/DRAMA/1/detail');
+  assert.equal(response.body.data.recommendedMovies[0].contentId, 2);
+  assert.equal(response.body.data.recommendedMovies[0].genre, 'Action, Comedy');
+  assert.equal(response.body.data.recommendedMovies[0].genres, 'Action, Comedy');
+  assert.equal(response.body.data.recommendedMovies[0].detailPath, '/api/contents/MOVIE/2/detail');
+  assert.equal(response.body.data.recommendedDramas[0].contentId, 4);
+  assert.equal(response.body.data.recommendedDramas[0].genre, 'Drama, Mystery');
+  assert.equal(response.body.data.recommendedDramas[0].detailPath, '/api/contents/DRAMA/4/detail');
+  assert.equal(response.body.data.newContents[0].contentId, 3);
+  assert.equal(response.body.data.newContents[0].genre, 'Thriller');
+  assert.equal(response.body.data.newContents[0].detailPath, '/api/contents/MOVIE/3/detail');
+  assert.equal(queryCalls.length, 5);
+});
+
+test('home view rejects invalid userId', async () => {
+  const { app } = loadApp();
+
+  const response = await requestJson(app, '/api/home?userId=abc');
+
+  assert.equal(response.status, 400);
+  assert.equal(response.body.code, 'INVALID_REQUEST');
+});
+
+test('home view returns null recentRecord and falls back to popular contents', async () => {
+  const { app } = loadApp({
+    homeUserRows: [
+      {
+        user_id: 1,
+        nickname: 'OO',
+      },
+    ],
+    homeRecentRecordRows: [],
+    homeRecommendedRows: [],
+    homePopularMovieRows: [
+      {
+        content_id: 4,
+        title: 'Popular movie fallback',
+        poster_url: 'https://example.com/popular.jpg',
+        content_type: 'MOVIE',
+        release_year: 2023,
+      },
+    ],
+    homePopularDramaRows: [
+      {
+        content_id: 5,
+        title: 'Popular drama fallback',
+        poster_url: 'https://example.com/popular-drama.jpg',
+        content_type: 'DRAMA',
+        release_year: 2022,
+      },
+    ],
+    homeNewRows: [],
+  });
+
+  const response = await requestJson(app, '/api/home?userId=1');
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.data.recentRecord, null);
+  assert.equal(response.body.data.recommendedMovies[0].title, 'Popular movie fallback');
+  assert.equal(response.body.data.recommendedDramas[0].title, 'Popular drama fallback');
+  assert.deepEqual(response.body.data.newContents, []);
+});

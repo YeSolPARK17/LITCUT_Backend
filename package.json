@@ -1,14 +1,17 @@
 {
   "name": "binge-backend",
-  "version": "0.0.1",
-  "private": true,
+  "version": "1.0.0",
   "main": "app.js",
   "scripts": {
-    "start": "node app.js"
+    "start": "node app.js",
+    "test": "node --test --test-isolation=none",
+    "docs:openapi": "node scripts/generate-openapi.js"
   },
+  "license": "ISC",
+  "type": "commonjs",
   "dependencies": {
-    "dotenv": "^17.2.3",
-    "express": "^5.1.0",
+    "cors": "^2.8.6",
+    "express": "^5.2.1",
     "mysql2": "^3.15.3",
     "swagger-jsdoc": "^6.2.8",
     "swagger-ui-express": "^5.0.1"

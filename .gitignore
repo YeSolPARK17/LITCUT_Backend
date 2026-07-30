@@ -1,31 +1,27 @@
-node_modules/
-
 .env
-.env.*
-!.env.example
-
-logs/
+node_modules/
 *.log
+logs/
 
-coverage/
-dist/
-build/
+# Cloudflare Tunnel binary
+cloudflared.exe
 
-target/
-bin/target/
+# Non-backend directories
+drama_review/
+movie review/
+login-app/
 
+# Generated API spec files
+*.pdf
+*.html
+api-spec-pdf.css
+
+# Python scripts
+preprocess.py
+
+# Chrome PDF profile (spec generation)
+.chrome-pdf-profile*/
+
+# Eclipse workspace
+.metadata/
 .classpath
-.project
-.settings/
-
-*.sql
-db_backup/
-env_backup/
-
-.DS_Store
-Thumbs.db
-
-# 이전 Java/Maven 및 실험 코드
-bin/
-pom.xml
-src/main/java/
