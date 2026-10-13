@@ -2,7 +2,43 @@ const express = require('express');
 const contentController = require('../controllers/contentController');
 const recordController = require('../controllers/recordController');
 
+const imageController = require('../controllers/imageController');
+const imageUpload = require('../config/imageUpload');
+const imageUploadAuth = require('../middleware/imageUploadAuth');
+
 const router = express.Router();
+
+// Development-only S3 routes; requires IMAGE_UPLOAD_API_KEY.
+router.post(
+  '/images/scene',
+  imageUploadAuth,
+  (req, res, next) => {
+    imageUpload.single('image')(req, res, (error) => {
+      if (!error) return next();
+
+      return res.status(error.code === 'LIMIT_FILE_SIZE' ? 413 : 400).json({
+        success: false,
+        message:
+          error.code === 'LIMIT_FILE_SIZE'
+            ? '이미지는 최대 5MB까지 업로드할 수 있습니다.'
+            : '이미지 업로드 요청이 올바르지 않습니다.',
+      });
+    });
+  },
+  imageController.uploadSceneImage
+);
+// 개발용: S3 이미지 임시 URL 조회
+router.post(
+  '/images/scene/url',
+  imageUploadAuth,
+  imageController.getSceneImageUrl
+);
+
+
+
+
+router.get('/scene-records/:sceneRecordId/image', imageUploadAuth, imageController.getSceneRecordImage);
+
 
 router.get('/home', contentController.getHomeView);
 router.post('/contents', contentController.createContent);

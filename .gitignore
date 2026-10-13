@@ -1,4 +1,6 @@
 .env
+.env.*
+!.env.example
 node_modules/
 *.log
 logs/
@@ -25,3 +27,16 @@ preprocess.py
 # Eclipse workspace
 .metadata/
 .classpath
+
+# Private keys, AWS installers and local comparison/backup folders
+*.pem
+*.key
+.aws/
+AWSCLIV2.msi
+AWSCLIV2.pkg
+awscliv2.zip
+aws/
+backup/
+backups/
+LITCUT_S3_integration_*/
+LITCUT_S3_standalone_review_*/

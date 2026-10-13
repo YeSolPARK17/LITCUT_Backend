@@ -22,7 +22,7 @@ const corsMiddleware = cors({
   },
   credentials: corsCredentials,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'x-image-upload-key'],
   exposedHeaders: ['X-Request-Id'],
   maxAge: 600,
 });

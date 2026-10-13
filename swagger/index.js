@@ -969,4 +969,12 @@ const swaggerSpec = {
   },
 };
 
+const { imageSwaggerPaths, imageSwaggerComponents } = require('./imageSwagger');
+swaggerSpec.tags.push({ name: 'S3 이미지', description: 'Development-only scene image API' });
+Object.assign(swaggerSpec.paths, imageSwaggerPaths);
+swaggerSpec.components ||= {};
+swaggerSpec.components.securitySchemes ||= {};
+swaggerSpec.components.schemas ||= {};
+Object.assign(swaggerSpec.components.securitySchemes, imageSwaggerComponents.securitySchemes);
+Object.assign(swaggerSpec.components.schemas, imageSwaggerComponents.schemas);
 module.exports = swaggerSpec;
