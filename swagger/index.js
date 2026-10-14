@@ -215,6 +215,22 @@ const swaggerSpec = {
                   properties: {
                     content: { $ref: '#/components/schemas/ContentDetail' },
                     watchProviders: { type: 'array', description: '시청 가능한 OTT 플랫폼 목록', items: { type: 'object' } },
+                    ottProviders: {
+                      type: 'array', description: 'KR subscription providers; additive to legacy watchProviders',
+                      items: {
+                        type: 'object',
+                        required: ['providerId', 'name', 'logoUrl', 'availabilityType', 'watchUrl', 'fallbackUrl'],
+                        properties: {
+                          providerId: { type: 'integer', description: 'TMDB provider ID, not internal ott_id' },
+                          name: { type: 'string' },
+                          logoUrl: { type: 'string', format: 'uri', nullable: true },
+                          availabilityType: { type: 'string', enum: ['flatrate'] },
+                          watchUrl: { type: 'string', format: 'uri', nullable: true, description: 'Always null until verified official DB mapping exists' },
+                          fallbackUrl: { type: 'string', format: 'uri', nullable: true, description: 'Validated HTTPS TMDB KR watch-information page, not an OTT direct link' },
+                        },
+                      },
+                    },
+                    ottProvidersStatus: { type: 'string', enum: ['AVAILABLE', 'EMPTY', 'ERROR'], description: 'ERROR is an optional provider lookup failure and is not cached' },
                     casts: { type: 'array', description: '출연진 목록', items: { type: 'object' } },
                     videos: { type: 'array', description: '관련 영상(예고편 등) 목록', items: { type: 'object' } },
                     similarContents: { type: 'array', description: '유사 컨텐츠 목록 (contentId는 TMDB ID)', items: { $ref: '#/components/schemas/SimilarContent' } },

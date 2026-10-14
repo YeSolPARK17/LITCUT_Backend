@@ -542,6 +542,62 @@
                         "type": "object"
                       }
                     },
+                    "ottProviders": {
+                      "type": "array",
+                      "description": "KR subscription providers; additive to legacy watchProviders",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "providerId",
+                          "name",
+                          "logoUrl",
+                          "availabilityType",
+                          "watchUrl",
+                          "fallbackUrl"
+                        ],
+                        "properties": {
+                          "providerId": {
+                            "type": "integer",
+                            "description": "TMDB provider ID, not internal ott_id"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "logoUrl": {
+                            "type": "string",
+                            "format": "uri",
+                            "nullable": true
+                          },
+                          "availabilityType": {
+                            "type": "string",
+                            "enum": [
+                              "flatrate"
+                            ]
+                          },
+                          "watchUrl": {
+                            "type": "string",
+                            "format": "uri",
+                            "nullable": true,
+                            "description": "Always null until verified official DB mapping exists"
+                          },
+                          "fallbackUrl": {
+                            "type": "string",
+                            "format": "uri",
+                            "nullable": true,
+                            "description": "Validated HTTPS TMDB KR watch-information page, not an OTT direct link"
+                          }
+                        }
+                      }
+                    },
+                    "ottProvidersStatus": {
+                      "type": "string",
+                      "enum": [
+                        "AVAILABLE",
+                        "EMPTY",
+                        "ERROR"
+                      ],
+                      "description": "ERROR is an optional provider lookup failure and is not cached"
+                    },
                     "casts": {
                       "type": "array",
                       "description": "출연진 목록",
