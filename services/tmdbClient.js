@@ -2,6 +2,7 @@ const TMDB_BASE_URL = 'https://api.themoviedb.org/3';
 const TMDB_IMAGE_BASE_URL = 'https://image.tmdb.org/t/p/w500';
 const TMDB_PROFILE_BASE_URL = 'https://image.tmdb.org/t/p/w185';
 const cache = require('./memoryCache');
+const { toOttProviders, validateProviderResponse } = require('./ottProviders');
 
 const CACHE_TTL_MS = 1000 * 60 * 60 * 12;
 
@@ -13,7 +14,7 @@ const getApiKey = () => {
   return process.env.TMDB_API_KEY;
 };
 
-const requestTmdb = async (path, params = {}) => {
+const requestTmdb = async (path, params = {}, { timeoutMs } = {}) => {
   const url = new URL(`${TMDB_BASE_URL}${path}`);
   url.searchParams.set('api_key', getApiKey());
   url.searchParams.set('language', params.language || 'ko-KR');
@@ -24,7 +25,8 @@ const requestTmdb = async (path, params = {}) => {
     }
   }
 
-  const response = await fetch(url);
+  const response = await fetch(url, timeoutMs
+    ? { signal: AbortSignal.timeout(timeoutMs) } : undefined);
 
   if (!response.ok) {
     const details = await response.text();
@@ -226,7 +228,7 @@ const getContentPageDetailFromTmdb = async ({
     throw new Error('contentType must be MOVIE or DRAMA.');
   }
 
-  const cacheKey = `tmdb-page-detail:${contentType}:${contentId}:${castLimit}:${videoLimit}:${similarLimit}:${watchRegion}`;
+  const cacheKey = `tmdb-page-detail:v2:${contentType}:${contentId}:${castLimit}:${videoLimit}:${similarLimit}:${watchRegion}`;
   const cached = cache.get(cacheKey);
 
   if (cached) {
@@ -237,10 +239,13 @@ const getContentPageDetailFromTmdb = async ({
   }
 
   const ratingPath = contentType === 'MOVIE' ? 'release_dates' : 'content_ratings';
-  const [detail, ratings, providers, credits, videosData, similarData] = await Promise.all([
+  const [detail, ratings, providerResult, credits, videosData, similarData] = await Promise.all([
     requestTmdb(`/${mediaPath}/${contentId}`),
     requestTmdb(`/${mediaPath}/${contentId}/${ratingPath}`),
-    requestTmdb(`/${mediaPath}/${contentId}/watch/providers`),
+    requestTmdb(`/${mediaPath}/${contentId}/watch/providers`, {}, { timeoutMs: 5000 })
+      .then(validateProviderResponse)
+      .then((data) => ({ data, failed: false }))
+      .catch(() => ({ data: { results: {} }, failed: true })),
     requestTmdb(`/${mediaPath}/${contentId}/credits`),
     requestTmdb(`/${mediaPath}/${contentId}/videos`),
     requestTmdb(`/${mediaPath}/${contentId}/similar`, { page: 1 }),
@@ -267,9 +272,12 @@ const getContentPageDetailFromTmdb = async ({
     tagline: detail.tagline || '',
   };
 
+  const ottProviders = toOttProviders(providerResult.data, { contentId, contentType });
   const result = {
     content,
-    watchProviders: toWatchProviders(providers, watchRegion),
+    watchProviders: toWatchProviders(providerResult.data, watchRegion),
+    ottProviders,
+    ottProvidersStatus: providerResult.failed ? 'ERROR' : (ottProviders.length ? 'AVAILABLE' : 'EMPTY'),
     casts: (credits.cast || []).slice(0, castLimit).map(toCast),
     videos: (videosData.results || [])
       .filter((item) => item.site === 'YouTube' && item.key)
@@ -285,7 +293,8 @@ const getContentPageDetailFromTmdb = async ({
     source: 'TMDB',
   };
 
-  cache.set(cacheKey, result, CACHE_TTL_MS);
+  // A temporary provider failure must not become a normal 12-hour empty result.
+  if (!providerResult.failed) cache.set(cacheKey, result, CACHE_TTL_MS);
 
   return result;
 };
