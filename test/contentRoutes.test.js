@@ -367,6 +367,28 @@ test('잘못된 page, size, filter 값은 통일된 에러 형식으로 응답�
   }
 });
 
+for (const contentType of ['MOVIE', 'DRAMA']) {
+  for (const status of ['AVAILABLE', 'EMPTY', 'ERROR']) {
+    test(`OTT integration: ${contentType} ${status} preserves HEAD metadata contract`, async () => {
+      const providers = status === 'AVAILABLE' ? [{providerId:8,name:'Synthetic',logoUrl:null,availabilityType:'flatrate',watchUrl:null,fallbackUrl:null}] : [];
+      const {app} = loadApp({
+        dbRows:[{content_id:25,tmdb_id:101}],
+        tmdbPageDetail:{content:{contentId:101,title:'Synthetic',contentType},watchProviders:[],casts:[],videos:[],similarContents:[],source:'TMDB',ottProviders:providers,ottProvidersStatus:status},
+      });
+      const response = await requestJson(app, `/api/contents/${contentType}/25/detail`);
+      assert.equal(response.status,200);
+      assert.equal(response.body.content.contentId,25);
+      assert.equal(response.body.content.tmdbId,101);
+      assert.equal(response.body.content.contentType,contentType);
+      assert.deepEqual(response.body.ottProviders,providers);
+      assert.equal(response.body.ottProvidersStatus,status);
+      assert.equal(response.body.myRecord,null);
+      assert.equal(Object.hasOwn(response.body,'userState'),false);
+      for(const field of ['watchProviders','casts','videos','similarContents','source']) assert(Object.hasOwn(response.body,field));
+    });
+  }
+}
+
 test('detail page API returns all content page data', async () => {
   const { app } = loadApp({
     tmdbPageDetail: {
