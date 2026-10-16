@@ -1,6 +1,14 @@
 const fs = require('fs');
 const path = require('path');
 
+const REQUIRED_ENV_VARS = [
+  'DB_HOST',
+  'DB_PORT',
+  'DB_USER',
+  'DB_PASSWORD',
+  'DB_NAME',
+];
+
 const loadEnv = (envPath = path.join(__dirname, '..', '.env')) => {
   if (!fs.existsSync(envPath)) {
     return;
@@ -37,6 +45,25 @@ const loadEnv = (envPath = path.join(__dirname, '..', '.env')) => {
   }
 };
 
+const validateEnv = () => {
+  const missing = REQUIRED_ENV_VARS.filter(
+    (key) => !process.env[key] || !process.env[key].trim(),
+  );
+
+  if (missing.length > 0) {
+    throw new Error(
+      `Missing required environment variables: ${missing.join(', ')}. `
+      + 'Configure them in the runtime environment or a local .env file.',
+    );
+  }
+
+  const dbPort = Number(process.env.DB_PORT);
+  if (!Number.isInteger(dbPort) || dbPort < 1 || dbPort > 65535) {
+    throw new Error('DB_PORT must be an integer between 1 and 65535.');
+  }
+};
+
 module.exports = {
   loadEnv,
+  validateEnv,
 };

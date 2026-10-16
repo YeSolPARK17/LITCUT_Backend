@@ -4,15 +4,28 @@
   "main": "app.js",
   "scripts": {
     "start": "node app.js",
+    "start:overall-emotion-qa": "node scripts/start_overall_emotion_qa.js",
     "test": "node --test --test-isolation=none",
-    "docs:openapi": "node scripts/generate-openapi.js"
+    "docs:openapi": "node scripts/generate-openapi.js",
+    "db:migrate:demo": "node scripts/migrate_local_demo_support.js",
+    "db:seed:demo": "node scripts/seed_demo_data.js",
+    "db:reset:demo-records": "node scripts/reset_demo_records.js"
   },
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1149.0",
+    "@aws-sdk/s3-request-presigner": "^3.1149.0",
+    "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
+    "csv-parse": "^7.0.3",
     "express": "^5.2.1",
+    "file-type": "^16.5.4",
+    "google-auth-library": "^11.1.0",
+    "jsonwebtoken": "^9.0.3",
+    "multer": "^2.4.0",
     "mysql2": "^3.15.3",
+    "openai": "^7.32.0",
     "swagger-jsdoc": "^6.2.8",
     "swagger-ui-express": "^5.0.1"
   }

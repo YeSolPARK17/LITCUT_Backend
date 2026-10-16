@@ -1,7 +1,13 @@
 .env
+.env.*
+!.env.example
 node_modules/
 *.log
 logs/
+npm-debug.log*
+coverage/
+.DS_Store
+Thumbs.db
 
 # Cloudflare Tunnel binary
 cloudflared.exe
@@ -25,3 +31,13 @@ preprocess.py
 # Eclipse workspace
 .metadata/
 .classpath
+.settings/
+
+# Private keys and AWS installer artifacts
+*.pem
+*.key
+.aws/
+AWSCLIV2.msi
+AWSCLIV2.pkg
+awscliv2.zip
+aws/
