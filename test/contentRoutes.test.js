@@ -87,6 +87,14 @@ const loadApp = ({
         return [homeRecommendedDramaRows];
       }
 
+      if (sql.includes('ORDER BY c.popularity DESC, c.vote_average DESC, c.release_year DESC') && params.includes('MOVIE')) {
+        return [homePopularMovieRows];
+      }
+
+      if (sql.includes('ORDER BY c.popularity DESC, c.vote_average DESC, c.release_year DESC') && params.includes('DRAMA')) {
+        return [homePopularDramaRows];
+      }
+
       if (sql.includes('LEFT JOIN user_content_status') && params.includes('MOVIE')) {
         return [homePopularMovieRows];
       }
@@ -694,7 +702,7 @@ test('home view returns user, recent record, recommendations, and new contents',
         description: 'recent review text',
       },
     ],
-    homeRecommendedMovieRows: [
+    homePopularMovieRows: [
       {
         content_id: 2,
         title: 'Recommended Movie',
@@ -704,7 +712,7 @@ test('home view returns user, recent record, recommendations, and new contents',
         genres: 'Action, Comedy',
       },
     ],
-    homeRecommendedDramaRows: [
+    homePopularDramaRows: [
       {
         content_id: 4,
         title: 'Recommended Drama',
@@ -739,6 +747,13 @@ test('home view returns user, recent record, recommendations, and new contents',
   assert.equal(response.body.data.recommendedMovies[0].genre, 'Action, Comedy');
   assert.equal(response.body.data.recommendedMovies[0].genres, 'Action, Comedy');
   assert.equal(response.body.data.recommendedMovies[0].detailPath, '/api/contents/MOVIE/2/detail');
+  assert.equal(response.body.data.recommendedMovies[0].recommendationSource, 'POPULAR_FALLBACK');
+  assert.deepEqual(response.body.data.recommendationSources, {
+    recommendedMovies: 'POPULAR_FALLBACK',
+    recommendedDramas: 'POPULAR_FALLBACK',
+  });
+  assert.equal(response.body.data.onboardingStatus, 'UNAVAILABLE');
+  assert.equal(queryCalls.some(({ sql }) => sql.includes('FROM recommendation')), false);
   assert.equal(response.body.data.recommendedDramas[0].contentId, 4);
   assert.equal(response.body.data.recommendedDramas[0].genre, 'Drama, Mystery');
   assert.equal(response.body.data.recommendedDramas[0].detailPath, '/api/contents/DRAMA/4/detail');

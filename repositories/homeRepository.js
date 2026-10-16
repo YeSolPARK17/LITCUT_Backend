@@ -14,6 +14,16 @@ const HOME_CONTENT_SELECT = `
   ) AS genres
 `;
 
+// Card fields shared with the Android ContentSummary model. release_date is formatted in SQL
+// so the driver never turns a DATE into a timezone-shifted JS Date.
+const HOME_CANDIDATE_SELECT = `${HOME_CONTENT_SELECT.trimEnd()},
+  c.tmdb_id,
+  DATE_FORMAT(c.release_date, '%Y-%m-%d') AS release_date,
+  c.overview,
+  c.popularity,
+  c.vote_average
+`;
+
 const createHomeRepository = (db = pool) => {
   const queryUserByTableName = async ({ tableName, userId }) => {
     const [rows] = await db.query(
@@ -164,7 +174,97 @@ const createHomeRepository = (db = pool) => {
     return rows;
   };
 
-  return { getNewContents, getPopularContents, getRecentRecord, getRecommendedContents, getUserById };
+  // Home recommendation tiers. Both exclude contents the user already has a status row for
+  // (records and favorites create one) and any IDs chosen by earlier tiers or onboarding.
+  const buildExclusion = ({ userId, excludeIds }) => {
+    const ids = [...new Set((excludeIds || []).map(String))];
+    const sql = `
+          AND NOT EXISTS (
+            SELECT 1
+            FROM user_content_status ucs
+            WHERE ucs.user_id = ?
+              AND ucs.content_id = c.content_id
+              AND ucs.deleted_at IS NULL
+          )${ids.length ? `
+          AND c.content_id NOT IN (${ids.map(() => '?').join(', ')})` : ''}`;
+    return { sql, params: [userId, ...ids] };
+  };
+
+  const getOnboardingCandidates = async ({ userId, contentType, genreIds = [], ottIds = [], excludeIds = [], limit }) => {
+    if (!genreIds.length && !ottIds.length) return [];
+
+    const genreJoin = genreIds.length ? `
+        LEFT JOIN (
+          SELECT
+            cg.content_id,
+            COUNT(*) AS genre_match_count,
+            GROUP_CONCAT(g.genre_name ORDER BY g.genre_name SEPARATOR ', ') AS matched_genres
+          FROM content_genre cg
+          INNER JOIN genre g ON g.genre_id = cg.genre_id
+          WHERE cg.genre_id IN (${genreIds.map(() => '?').join(', ')})
+          GROUP BY cg.content_id
+        ) gm ON gm.content_id = c.content_id` : '';
+    const ottJoin = ottIds.length ? `
+        LEFT JOIN (
+          SELECT DISTINCT co.content_id
+          FROM content_ott co
+          WHERE co.ott_id IN (${ottIds.map(() => '?').join(', ')})
+        ) om ON om.content_id = c.content_id` : '';
+    const genreCount = genreIds.length ? 'COALESCE(gm.genre_match_count, 0)' : '0';
+    const ottMatch = ottIds.length ? 'CASE WHEN om.content_id IS NULL THEN 0 ELSE 1 END' : '0';
+    const anyMatch = [
+      genreIds.length && 'gm.content_id IS NOT NULL',
+      ottIds.length && 'om.content_id IS NOT NULL',
+    ].filter(Boolean).join(' OR ');
+    const exclusion = buildExclusion({ userId, excludeIds });
+
+    const [rows] = await db.query(
+      `
+        SELECT
+          ${HOME_CANDIDATE_SELECT.trim()},
+          ${genreCount} AS genre_match_count,
+          ${genreIds.length ? 'gm.matched_genres' : 'NULL'} AS matched_genres,
+          ${ottMatch} AS ott_match,
+          (${genreCount} * 2 + ${ottMatch}) AS match_score
+        FROM content c${genreJoin}${ottJoin}
+        WHERE c.deleted_at IS NULL
+          AND c.content_type = ?
+          AND (${anyMatch})${exclusion.sql}
+        ORDER BY match_score DESC, c.popularity DESC, c.vote_average DESC, c.content_id DESC
+        LIMIT ?
+      `,
+      [...genreIds, ...ottIds, contentType, ...exclusion.params, limit],
+    );
+
+    return rows;
+  };
+
+  const getPopularCandidates = async ({ userId, contentType, excludeIds = [], limit }) => {
+    const exclusion = buildExclusion({ userId, excludeIds });
+    const [rows] = await db.query(
+      `
+        SELECT ${HOME_CANDIDATE_SELECT.trim()}
+        FROM content c
+        WHERE c.deleted_at IS NULL
+          AND c.content_type = ?${exclusion.sql}
+        ORDER BY c.popularity DESC, c.vote_average DESC, c.release_year DESC, c.content_id DESC
+        LIMIT ?
+      `,
+      [contentType, ...exclusion.params, limit],
+    );
+
+    return rows;
+  };
+
+  return {
+    getNewContents,
+    getOnboardingCandidates,
+    getPopularCandidates,
+    getPopularContents,
+    getRecentRecord,
+    getRecommendedContents,
+    getUserById,
+  };
 };
 
 module.exports = { ...createHomeRepository(), createHomeRepository };
