@@ -1105,3 +1105,6 @@ const onboarding = require('./onboardingSwagger');
 swaggerSpec.tags.push({ name: 'Onboarding', description: 'Authenticated onboarding preferences and selectable options' });
 Object.assign(swaggerSpec.paths, onboarding.paths);
 Object.assign(swaggerSpec.components.schemas, onboarding.schemas);
+
+// Verified wire-contract corrections (errors, field rules, missing responses). Runs last.
+require('./latestContracts')(swaggerSpec);

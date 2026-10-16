@@ -1,0 +1,182 @@
+'use strict';
+
+// Documentation-only corrections applied on top of the generated spec. Every item here was
+// checked against the controllers/services on this branch (Codex Swagger review, 2026-10-16).
+// Deployment-status annotations are intentionally not part of the contract.
+module.exports = spec => {
+  const ref = name => ({ $ref: `#/components/schemas/${name}` });
+  const json = (schema, extra = {}) => ({ content: { 'application/json': { schema, ...extra } } });
+  const examples = codes => ({ examples: Object.fromEntries(codes.map(code => [code, { value: { success: false, code, message: code } }])) });
+  const schemas = spec.components.schemas;
+  const noStore = { 'Cache-Control': { description: '사용자별 응답 캐시 방지', schema: { type: 'string', enum: ['no-store'] } } };
+
+  schemas.ApiError = {
+    type: 'object', required: ['success', 'code', 'message'],
+    properties: { success: { type: 'boolean', enum: [false] }, code: { type: 'string' }, message: { type: 'string' } },
+  };
+
+  // ── Auth (routes/authRoutes.js, services/authService.js, config/auth.js, app.js error handler)
+  const userId = { type: 'string', pattern: '^[1-9][0-9]*$', description: '내부 사용자 BIGINT ID의 10진 문자열' };
+  schemas.User.properties.id = { ...userId };
+  schemas.Me.properties.user.properties.id = { ...userId };
+  // profileUser() always emits every field; missing values are null, never omitted.
+  schemas.Me.properties.user.required = ['id', 'nickname', 'name', 'birthDate', 'gender', 'profileImageUrl'];
+  schemas.Refresh.properties.refreshToken.pattern = '^[A-Za-z0-9_-]{43}$';
+  for (const [path, item] of Object.entries(spec.paths)) {
+    if (!path.startsWith('/api/auth/')) continue;
+    for (const op of Object.values(item)) {
+      op.responses['500'] ||= { description: 'INTERNAL_SERVER_ERROR: 내부 처리 오류', ...json(ref('AuthError'), examples(['INTERNAL_SERVER_ERROR'])) };
+      op.responses['503'] = { description: 'AUTH_NOT_CONFIGURED / AUTH_CONFIG_INVALID. 소셜 로그인은 SOCIAL_NOT_CONFIGURED / SOCIAL_PROVIDER_UNAVAILABLE 가능', ...json(ref('AuthError'), examples(['AUTH_NOT_CONFIGURED', 'AUTH_CONFIG_INVALID'])) };
+      for (const status of ['200', '201']) if (op.responses[status]) op.responses[status].headers = { ...noStore };
+    }
+  }
+  spec.paths['/api/auth/social/kakao'].post.description = '카카오 SDK accessToken을 서버에서 검증합니다. 연결된 활성 회원은 Tokens, 미가입 카카오 계정은 requiresSignup=true와 일회용 socialSignupToken을 반환합니다. 클라이언트 userId로 로그인하지 않습니다. 온보딩 상태는 이 응답에 포함되지 않으며 로그인 후 GET /api/onboarding으로 조회합니다.';
+  spec.paths['/api/auth/social/signup'].post.description = '미가입 소셜 로그인에서 받은 socialSignupToken과 nickname으로 가입합니다(201 Tokens). SMS 인증은 필수가 아닙니다. name/birthDate/gender는 선택 필드이며 null을 허용합니다. grant는 만료·일회성이고 닉네임 중복은 409 NICKNAME_UNAVAILABLE입니다. 가입 직후 온보딩 프로필이 없으므로 GET /api/onboarding은 REQUIRED입니다.';
+  const refresh = spec.paths['/api/auth/token/refresh'].post;
+  refresh.description = '43자 base64url refreshToken을 보내 새 accessToken/refreshToken으로 교체합니다. 이미 사용한 refreshToken을 다시 보내면 세션을 해지하고 INVALID_REFRESH_TOKEN(401)을 반환합니다. 형식 오류는 INVALID_TOKEN(401)입니다.';
+  refresh.responses['401'] = { description: 'INVALID_TOKEN / INVALID_REFRESH_TOKEN', ...json(ref('AuthError'), examples(['INVALID_TOKEN', 'INVALID_REFRESH_TOKEN'])) };
+  spec.paths['/api/auth/me'].get.description = 'JWT 인증 사용자 프로필만 반환합니다. user.id는 문자열이고 name/birthDate/gender/profileImageUrl은 값이 없으면 null입니다. 전화번호·이메일·온보딩 상태·비밀정보는 포함하지 않습니다. 온보딩 상태는 GET /api/onboarding으로 조회합니다.';
+
+  // ── Onboarding (services/onboardingService.js, controllers/onboardingController.js, routes/onboardingRoutes.js)
+  schemas.InternalId = {
+    type: 'string', pattern: '^[1-9][0-9]{0,19}$', maxLength: 20, example: '1201',
+    description: '양의 uint64 내부 DB ID를 10진 문자열로 전달합니다(최댓값 18446744073709551615). 숫자형, 0, 선행 0, 범위 초과는 400입니다. TMDB ID가 아닙니다.',
+  };
+  const prefs = schemas.OnboardingPreferences;
+  for (const name of ['interestedContentIds', 'genreIds', 'ottIds']) prefs.properties[name].items = ref('InternalId');
+  prefs.description = '5개 필드를 모두 보내 전체 교체합니다. 각 배열은 비어 있으면 안 되며 중복을 허용하지 않습니다. options API가 반환한 내부 ID와 분위기 코드를 사용합니다. userId 및 추가 필드는 거부합니다.';
+  const object = (properties, required = Object.keys(properties)) => ({ type: 'object', required, properties });
+  schemas.OnboardingPendingResponse = object({
+    success: { type: 'boolean', enum: [true] },
+    status: { type: 'string', enum: ['REQUIRED', 'LEGACY_SKIPPED'] },
+    preferences: { type: 'object', nullable: true, enum: [null], description: '미완료·기존 사용자 면제 상태에서는 null입니다. completedAt 필드는 생략됩니다.' },
+  });
+  schemas.OnboardingCompletedResponse = object({
+    success: { type: 'boolean', enum: [true] },
+    status: { type: 'string', enum: ['COMPLETED'] },
+    completedAt: { type: 'string', format: 'date-time', nullable: true, description: '최초 완료 시각(UTC). 다시 저장해도 유지합니다.' },
+    preferences: ref('OnboardingPreferences'),
+  });
+  schemas.OnboardingStateResponse = {
+    description: 'REQUIRED: 신규·프로필 없음. COMPLETED: 저장 완료. LEGACY_SKIPPED: 기존 사용자 면제. 앱은 REQUIRED일 때만 초기 온보딩을 표시합니다.',
+    oneOf: [ref('OnboardingPendingResponse'), ref('OnboardingCompletedResponse')],
+  };
+  schemas.OnboardingNamedOption = object({ id: ref('InternalId'), name: { type: 'string' }, displayName: { type: 'string' } });
+  schemas.OnboardingContentTypeOption = object({ code: { type: 'string', enum: ['MOVIE', 'DRAMA', 'BOTH'] }, displayName: { type: 'string' } });
+  schemas.OnboardingMoodOption = object({ code: structuredClone(prefs.properties.moodCodes.items), displayName: { type: 'string' } });
+  schemas.OnboardingContentOption = object({
+    contentId: ref('InternalId'), title: { type: 'string' }, contentType: { type: 'string', enum: ['MOVIE', 'DRAMA'] },
+    releaseYear: { type: 'integer', nullable: true }, posterUrl: { type: 'string', nullable: true },
+  });
+  schemas.OnboardingContentPage = object({
+    contents: { type: 'array', items: ref('OnboardingContentOption') },
+    page: { type: 'integer', minimum: 0, maximum: 1000000 }, size: { type: 'integer', minimum: 1, maximum: 50 },
+    totalElements: { type: 'integer', minimum: 0 }, totalPages: { type: 'integer', minimum: 0 }, hasNext: { type: 'boolean' },
+  });
+  schemas.OnboardingOptionsResponse = object({
+    success: { type: 'boolean', enum: [true] },
+    options: object({
+      preferredContentTypes: { type: 'array', items: ref('OnboardingContentTypeOption') },
+      genres: { type: 'array', items: ref('OnboardingNamedOption') },
+      moodCodes: { type: 'array', items: ref('OnboardingMoodOption') },
+      ottProviders: { type: 'array', items: ref('OnboardingNamedOption') },
+      interestedContents: ref('OnboardingContentPage'),
+    }),
+  });
+  const onboardingError = (description, codes) => ({ description, ...json(ref('ApiError'), examples(codes)) });
+  const operationIds = { '/api/onboarding': { get: 'getOnboardingState', put: 'replaceOnboardingPreferences' }, '/api/onboarding/options': { get: 'getOnboardingOptions' } };
+  for (const [path, item] of Object.entries(operationIds)) {
+    for (const [method, operationId] of Object.entries(item)) {
+      const op = spec.paths[path][method];
+      op.operationId = operationId;
+      op.description = 'Authorization: Bearer <accessToken> 필수. 사용자는 검증된 JWT로만 식별하며 userId를 보내지 않습니다.';
+      op.responses['200'].headers = { ...noStore };
+      op.responses['401'] = onboardingError('인증 헤더 누락·형식 오류, 만료·변조 토큰, 해지된 세션, 비활성 사용자', ['AUTHENTICATION_REQUIRED', 'INVALID_ACCESS_TOKEN']);
+      op.responses['500'] = { description: '온보딩 처리·DB 오류. 내부 상세는 반환하지 않습니다.', ...json(ref('ApiError'), { examples: { INTERNAL_ERROR: { value: { success: false, code: 'INTERNAL_ERROR', message: 'Request could not be completed.' } } } }) };
+      op.responses['503'] = onboardingError('인증 서버 설정 누락 또는 잘못된 설정', ['AUTH_NOT_CONFIGURED', 'AUTH_CONFIG_INVALID']);
+    }
+  }
+  const put = spec.paths['/api/onboarding'].put;
+  put.description += ' 전체 교체이며 같은 요청을 다시 보내도 안전합니다. 이미 완료한 사용자는 최초 완료 시각을 유지합니다.';
+  put.responses['400'] = {
+    description: 'INVALID_REQUEST: 누락·추가 필드, 빈 배열, 중복, 잘못된 타입·값, 개수 초과(작품 50·장르 20·분위기 12·OTT 20). UNKNOWN_REFERENCE_ID: 없거나 삭제된 작품·장르·OTT 또는 비활성 분위기. INVALID_JSON: JSON 구문 오류(전역 body parser).',
+    ...json(ref('ApiError'), { examples: {
+      INVALID_REQUEST: { value: { success: false, code: 'INVALID_REQUEST', message: 'INVALID_REQUEST' } },
+      UNKNOWN_REFERENCE_ID: { value: { success: false, code: 'UNKNOWN_REFERENCE_ID', message: 'UNKNOWN_REFERENCE_ID' } },
+      INVALID_JSON: { value: { success: false, code: 'INVALID_JSON', message: 'Request body must be valid JSON.' } },
+    } }),
+  };
+  put.responses['413'] = { description: 'JSON 본문 크기 제한 초과(전역 body parser)', ...json(ref('ApiError'), { examples: { PAYLOAD_TOO_LARGE: { value: { success: false, code: 'PAYLOAD_TOO_LARGE', message: 'Request body is too large.' } } } }) };
+  const options = spec.paths['/api/onboarding/options'].get;
+  options.description += ' 장르·OTT·분위기·작품은 현재 DB 옵션이며 빈 목록일 수 있습니다. 작품 검색은 DB만 조회하고 TMDB 저장을 일으키지 않습니다. 알 수 없는 query 키는 400입니다. 장르·OTT는 이름순으로 정렬됩니다.';
+  options.parameters.find(p => p.name === 'page').schema.maximum = 1000000;
+  options.parameters.find(p => p.name === 'contentQuery').description = '앞뒤 공백을 제거한 검색어, 최대 100자. 생략하거나 빈 문자열이면 검색어 제한 없음.';
+  const contentType = options.parameters.find(p => p.name === 'contentType');
+  contentType.schema.enum = ['MOVIE', 'DRAMA', ''];
+  contentType.description = '생략하거나 빈 문자열이면 영화·드라마 전체. BOTH는 이 필터에서 허용하지 않습니다.';
+  options.responses['400'] = onboardingError('알 수 없는 query 키, 잘못된 필터·페이지·크기', ['INVALID_REQUEST']);
+
+  // ── Content search (controllers/contentController.js getContents / findContentsFromDb)
+  const search = spec.paths['/api/contents'].get;
+  search.description = 'DB 검색 및 장르·OTT 이름 필터. keyword가 query보다 우선합니다. DB 결과가 없으면 TMDB 검색 결과를 저장하고 같은 필터로 DB를 다시 조회합니다(source=TMDB_SAVED_TO_DB, upstream에 TMDB 총계). totalElements는 필터를 적용한 DB 콘텐츠 수입니다. genre·platform은 이름 조건이며 온보딩 genreIds/ottIds 필터가 아닙니다.';
+  search.parameters.push(
+    { name: 'keyword', in: 'query', description: 'query의 별칭. 둘 다 있으면 keyword 우선.', schema: { type: 'string' } },
+    { name: 'releaseYear', in: 'query', schema: { type: 'integer', minimum: 1900, maximum: 2155 } },
+  );
+  search.parameters.find(p => p.name === 'size').schema.maximum = 50;
+  const result = search.responses['200'].content['application/json'].schema.properties;
+  delete result.success; // getContents responds without a success wrapper
+  Object.assign(result, {
+    totalPages: { type: 'integer' }, hasNext: { type: 'boolean' },
+    sort: { type: 'string', enum: ['latest', 'title', 'popularity', 'rating', 'releaseYear'] },
+    filters: { type: 'object', properties: { query: { type: 'string', nullable: true }, contentType: { type: 'string', nullable: true }, releaseYear: { type: 'integer', nullable: true }, genre: { type: 'string', nullable: true }, platform: { type: 'string', nullable: true } } },
+    source: { type: 'string', enum: ['DB', 'TMDB_SAVED_TO_DB'] },
+    upstream: { type: 'object', description: 'source=TMDB_SAVED_TO_DB일 때만', properties: { totalElements: { type: 'integer' }, totalPages: { type: 'integer' } } },
+  });
+  search.responses['400'] = { description: 'INVALID_PAGE / INVALID_SIZE / INVALID_FILTER / INVALID_SORT', ...json(ref('ApiError'), examples(['INVALID_PAGE', 'INVALID_SIZE', 'INVALID_FILTER', 'INVALID_SORT'])) };
+  search.responses['500'] = { description: 'CONTENT_LOOKUP_ERROR', ...json(ref('ApiError'), examples(['CONTENT_LOOKUP_ERROR'])) };
+
+  // ── Home (controllers/contentController.js getHomeView, services/homeService.js)
+  const home = spec.paths['/api/home'].get;
+  // user.user_id comes from the DB driver (number); without a user row the token ID string is echoed.
+  home.responses['200'].content['application/json'].schema.properties.data.properties.user.properties.userId = {
+    oneOf: [{ type: 'integer', minimum: 1 }, { type: 'string', pattern: '^[1-9][0-9]*$' }],
+    description: '사용자 행이 있으면 DB의 정수 ID, 없으면 토큰의 사용자 ID 문자열',
+  };
+  home.responses['500'] = { description: 'HOME_LOOKUP_ERROR', ...json(ref('ApiError'), examples(['HOME_LOOKUP_ERROR'])) };
+
+  // ── Content detail (getContentPageDetail, services/tmdbClient.js, services/ottProviders.js)
+  const detail = spec.paths['/api/contents/{contentType}/{contentId}/detail'].get;
+  detail.description += ' contentId는 내부 ID 조회를 우선하고 없으면 TMDB ID로 해석합니다. 응답 content.contentId는 내부 DB ID, tmdbId는 TMDB ID입니다. content.genres는 TMDB 장르 객체이며 온보딩 genreIds와 다릅니다. ottProviders는 KR flatrate만이고 watchUrl은 공식 링크 매핑이 없어 null입니다(fallbackUrl 사용).';
+  const detailProps = detail.responses['200'].content['application/json'].schema.properties;
+  if (detailProps.myRecord) detailProps.myRecord.description = '공개 상세에서는 항상 null';
+  detailProps.userState = { type: 'object', nullable: true, description: '공개 상세에서는 항상 null' };
+  detail.responses['500'] = { description: 'CONTENT_DETAIL_LOOKUP_ERROR: DB 오류', ...json(ref('ApiError'), examples(['CONTENT_DETAIL_LOOKUP_ERROR'])) };
+  schemas.ContentDetail.properties.tmdbId = { type: 'integer', description: 'TMDB 원본 ID' };
+  if (schemas.ContentDetail.properties.posterUrl) schemas.ContentDetail.properties.posterUrl.nullable = true;
+  schemas.ContentDetail.properties.genres.items = { type: 'object', properties: { id: { type: 'integer', description: 'TMDB 장르 ID(온보딩 내부 genreIds와 다름)' }, name: { type: 'string' } } };
+
+  // ── Emotions and records (controllers/recordController.js)
+  spec.paths['/api/emotions'].get.description = '감정 칩 5종 목록입니다. DB의 5개 행이 모두 있으면 DB 값을, 아니면 구현의 기본 5개를 반환합니다. 총평과 회차 기록의 emotionIds에 쓰는 ID이며 온보딩 moodCodes와 별개입니다.';
+  for (const [resource, id, schema] of [
+    ['scene-records', 'sceneRecordId', 'SceneRecord'],
+    ['overall-reviews', 'overallReviewId', 'OverallReviewRecord'],
+    ['episode-records', 'episodeRecordId', 'EpisodeRecord'],
+  ]) {
+    const op = spec.paths[`/api/${resource}/{${id}}`].get;
+    op.responses['200'] = { description: '본인 소유의 삭제되지 않은 기록. 응답 키는 record입니다.', ...json({ type: 'object', required: ['success', 'record'], properties: { success: { type: 'boolean', enum: [true] }, record: ref(schema) } }) };
+    op.responses['400'] = { description: 'INVALID_REQUEST: 기록 ID 형식 오류', ...json(ref('ApiError'), examples(['INVALID_REQUEST'])) };
+    op.responses['500'] = { description: 'DATABASE_ERROR', ...json(ref('ApiError'), examples(['DATABASE_ERROR'])) };
+  }
+  const scene = spec.components.requestBodies.SceneRecord.content['application/json'].schema;
+  scene.required = ['sceneTitle', 'sceneTime'];
+  scene.description = 'JWT 사용자 본인의 기록. sceneTime은 초 단위 정수입니다.';
+  for (const path of ['/api/contents/{contentId}/overall-reviews', '/api/overall-reviews/{overallReviewId}']) {
+    for (const method of ['post', 'patch']) {
+      const op = spec.paths[path]?.[method];
+      if (!op) continue;
+      op.description = `${op.description || ''} emotionIds는 서로 다른 양의 정수 배열입니다. 생성 시 생략하면 [], 수정 시 생략하면 유지, []이면 모두 해제합니다. 존재하지 않는 감정 ID는 INVALID_EMOTION_IDS(400)입니다.`.trim();
+      op.responses['400'] = { description: 'INVALID_REQUEST / INVALID_EMOTION_IDS', ...json(ref('ApiError'), examples(['INVALID_REQUEST', 'INVALID_EMOTION_IDS'])) };
+    }
+  }
+};
