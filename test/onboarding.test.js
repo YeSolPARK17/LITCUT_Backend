@@ -306,3 +306,19 @@ test('missing Bearer authentication is rejected with 401 before onboarding handl
   assert.equal(received.status, 401);
   assert.equal(received.code, 'AUTHENTICATION_REQUIRED');
 });
+
+test('every seeded OTT name maps to its Android label (Disney+ keeps the plus sign key)', async () => {
+  const seeded = ['Netflix', 'TVING', 'Coupang Play', 'Disney+', 'WATCHA', 'Wavve', 'Laftel', 'Apple TV+', 'Amazon Prime Video'];
+  const service = createOnboardingService({ repository: {
+    async getOptions() {
+      return {
+        genres: [], moods: [],
+        ottProviders: seeded.map((name, index) => ({ ott_id: BigInt(index + 1), ott_name: name })),
+        interestedContents: { contents: [], page: 0, size: 20, totalElements: 0, totalPages: 0, hasNext: false },
+      };
+    },
+  } });
+  const options = await service.options('7');
+  assert.deepEqual(options.ottProviders.map(item => item.displayName),
+    ['넷플릭스', '티빙', '쿠팡플레이', '디즈니+', '왓챠', '웨이브', '라프텔', 'Apple TV', '아마존 프라임']);
+});
