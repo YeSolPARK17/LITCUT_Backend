@@ -1,0 +1,91 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises');
+const os=require('node:os');
+const path=require('node:path');
+const crypto=require('node:crypto');
+const jwt=require('jsonwebtoken');
+const express=require('express');
+const {createOpenAIChatClient}=require('../services/openaiChatClient');
+const {createChatRecommendationService,readAlgorithmRows}=require('../services/chatRecommendationService');
+const {createChatService}=require('../services/chatService');
+const {createChatRouter}=require('../routes/chatRoutes');
+const {createAuthenticate}=require('../middleware/authenticate');
+const {createAuthService}=require('../services/authService');
+const {createMemoryRepository}=require('./helpers/authMemoryRepository');
+const {getAuthConfig}=require('../config/auth');
+const intent={contentType:'MOVIE',genres:['Drama'],keywords:[]};
+const item={contentId:'25',title:'Synthetic movie',contentType:'MOVIE',genres:'Drama',posterUrl:null,detailPath:'/api/contents/MOVIE/25/detail',source:'TFIDF_PROFILE',algorithmReason:'similarity'};
+function fakeAI(){return {configured(){},async understand(){return structuredClone(intent);},async explain(m,i,items){return {reply:'추천합니다.',reasons:items.map(c=>({contentId:c.contentId,reason:'선호 장르와 관련된 작품입니다.'}))};}};}
+const rejects=(fn,code)=>assert.rejects(fn,e=>e.code===code);
+
+test('chat is disabled or unconfigured without constructing SDK',async()=>{
+  let calls=0;const clientFactory=()=>{calls++;throw Error('must not construct');};
+  await rejects(()=>createOpenAIChatClient({env:{},clientFactory}).understand('hi'),'CHAT_DISABLED');
+  await rejects(()=>createOpenAIChatClient({env:{OPENAI_CHAT_ENABLED:'true'},clientFactory}).understand('hi'),'OPENAI_NOT_CONFIGURED');assert.equal(calls,0);
+});
+test('SDK adapter uses environment model, Responses schema, no storage/retries/logging',async()=>{
+  let options;const requests=[];const ai=createOpenAIChatClient({env:{OPENAI_CHAT_ENABLED:'true',OPENAI_API_KEY:'synthetic-not-a-key',OPENAI_TEXT_MODEL:'synthetic-model'},clientFactory:o=>{options=o;return {responses:{async create(body){requests.push(body);return {status:'completed',output_text:JSON.stringify(intent)};}}};}});
+  assert.deepEqual(await ai.understand('영화 추천'),intent);await ai.explain('hi',intent,[item]);
+  assert.equal(options.logLevel,'off');assert.equal(options.maxRetries,0);assert.equal(options.timeout,20000);
+  for(const body of requests){assert.equal(body.model,'synthetic-model');assert.equal(body.store,false);assert.equal(body.text.format.strict,true);assert.equal(body.text.format.type,'json_schema');assert(!JSON.stringify(body).includes('synthetic-not-a-key'));assert(!body.input.includes('userId'));}
+});
+test('provider errors, malformed, incomplete and refused responses are sanitized',async()=>{
+  for(const [response,error,code]of [[null,{status:429,message:'secret'},'OPENAI_RATE_LIMITED'],[null,{status:401,message:'secret'},'OPENAI_UNAVAILABLE'],[{status:'completed',output_text:'bad-json'},null,'OPENAI_UNAVAILABLE'],[{status:'incomplete',output_text:'{}'},null,'OPENAI_INVALID_RESPONSE'],[{status:'completed',output:[]},null,'OPENAI_INVALID_RESPONSE']]){
+    const ai=createOpenAIChatClient({env:{OPENAI_CHAT_ENABLED:'true',OPENAI_API_KEY:'synthetic',OPENAI_TEXT_MODEL:'mock'},clientFactory:()=>({responses:{async create(){if(error)throw error;return response;}}})});
+    await assert.rejects(()=>ai.understand('hi'),e=>e.code===code&&!e.message.includes('secret'));
+  }
+});
+test('TF-IDF output scopes REAL_DB user, excludes synthetic users and binds content lookup',async()=>{
+  const calls=[],rows=[{user_id:'1',user_source:'REAL_DB',rank:'1',recommended_tmdb_id:'100',recommended_type:'MOVIE'},
+    {user_id:'2',user_source:'REAL_DB',rank:'1',recommended_tmdb_id:'200',recommended_type:'MOVIE'},
+    {user_id:'1',user_source:'SYNTHETIC_TEST',rank:'1',recommended_tmdb_id:'300',recommended_type:'MOVIE'}];
+  const service=createChatRecommendationService({readRows:async()=>rows,db:{async query(options,args){calls.push({options,args});return [[{content_id:'25',title:'Movie',content_type:'MOVIE',genres:'Drama'}]];}},repository:{async getRecommendedContents(){throw Error('unexpected');}}});
+  const result=await service.recommend({userId:'1',intent,limit:5});assert.equal(result.length,1);assert.equal(result[0].source,'TFIDF_PROFILE');assert.equal(calls.length,1);assert.deepEqual(calls[0].args,['100','MOVIE']);assert.match(calls[0].options.sql,/deleted_at IS NULL/);
+});
+test('CSV parses BOM/quoted fields and handles absent output without writes',async()=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'litcut-chat-')),filename=path.join(dir,'output.csv');
+  try{await fs.writeFile(filename,'\uFEFFuser_id,recommended_title\n1,"A, B"\n');assert.equal((await readAlgorithmRows(filename))[0].recommended_title,'A, B');assert.deepEqual(await readAlgorithmRows(path.join(dir,'missing.csv')),[]);}
+  finally{await fs.unlink(filename);await fs.rmdir(dir);}
+});
+test('stored/cold-start recommendations reuse repository, deduplicate and apply preferences',async()=>{
+  for(const missing of [false,true]){
+    const calls=[],row={content_id:25,title:'Keyword movie',content_type:'MOVIE',genres:'Drama'};
+    const service=createChatRecommendationService({readRows:async()=>[],repository:{async getRecommendedContents(input){calls.push(input);if(missing)throw {code:'ER_NO_SUCH_TABLE'};return [row,row];},async getPopularContents(){return [row];}}});
+    const result=await service.recommend({userId:'9007199254740993',intent,limit:5});assert.equal(result.length,1);assert.equal(result[0].source,missing?'POPULAR_FALLBACK':'STORED_RECOMMENDATION');assert.equal(calls[0].userId,'9007199254740993');
+    assert.equal((await service.recommend({userId:'1',intent:{...intent,genres:['Comedy']},limit:5})).length,0);
+    assert.equal((await service.recommend({userId:'1',intent:{...intent,keywords:['missing']},limit:5})).length,0);
+  }
+});
+test('chat preserves candidate order and rejects hallucinated IDs or malformed intent',async()=>{
+  const ai=fakeAI(),items=[item,{...item,contentId:'26'}],recommendations={async recommend(){return items;}};
+  const output=await createChatService({ai,recommendations}).chat('1',{message:'영화 추천',limit:2});assert.deepEqual(output.recommendations.map(c=>c.contentId),['25','26']);assert.equal(output.recommendations[0].algorithmReason,undefined);
+  ai.explain=async()=>({reply:'ok',reasons:[{contentId:'unknown',reason:'made up'},{contentId:'25',reason:'ok'}]});await rejects(()=>createChatService({ai,recommendations}).chat('1',{message:'hi'}),'OPENAI_INVALID_RESPONSE');
+  ai.understand=async()=>({contentType:'SQL',genres:[],keywords:[]});await rejects(()=>createChatService({ai,recommendations}).chat('1',{message:'hi'}),'OPENAI_INVALID_RESPONSE');
+});
+test('invalid input, empty results and DB errors do not leak or perform extra inference',async()=>{
+  const ai=fakeAI();let calls=0;const service=createChatService({ai,recommendations:{async recommend(){calls++;return [];}}});
+  for(const body of [{},{message:''},{message:'x'.repeat(2001)},{message:'hi',limit:0},{message:'hi',limit:'5'}])await assert.rejects(()=>service.chat('1',body));assert.equal(calls,0);
+  assert.deepEqual((await service.chat('1',{message:'hi'})).recommendations,[]);
+  await rejects(()=>createChatService({ai,recommendations:{async recommend(){throw Error('DB secret');}}}).chat('1',{message:'hi'}),'RECOMMENDATIONS_UNAVAILABLE');
+});
+test('per-user chat limit resets without DB writes',async()=>{
+  let now=0;const service=createChatService({clock:()=>now,ai:fakeAI(),recommendations:{async recommend(){return [];}}});
+  for(let i=0;i<10;i++)await service.chat('1',{message:'hi'});await rejects(()=>service.chat('1',{message:'hi'}),'CHAT_RATE_LIMITED');now=60001;await service.chat('1',{message:'hi'});
+});
+test('HTTP chat aliases require real JWT, reject foreign identity and do not expose demo',async()=>{
+  const repo=createMemoryRepository(),config=getAuthConfig({JWT_SECRET:crypto.randomBytes(32).toString('hex'),AUTH_OTP_SECRET:crypto.randomBytes(32).toString('hex')});
+  await repo.createUser({nickname:'synthetic'},null);const sid=crypto.randomUUID();await repo.addSession(sid,'1',new Date(Date.now()+3600000));
+  const token=jwt.sign({sid},config.jwtSecret,{algorithm:'HS256',subject:'1',issuer:config.issuer,audience:config.audience,expiresIn:300});
+  const auth=createAuthService({repository:repo,config}),calls=[],app=express();app.use(express.json());
+  const router=createChatRouter({authenticate:createAuthenticate(()=>auth),service:{async chat(id){calls.push(id);return {success:true,reply:'mock',recommendations:[]};}}});app.use(['/chat','/api/chat'],router);
+  const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});
+  const call=(route,bearer,body={message:'hi'})=>fetch(`http://127.0.0.1:${server.address().port}${route}`,{method:'POST',headers:{'Content-Type':'application/json',...(bearer?{Authorization:`Bearer ${bearer}`}:{})},body:JSON.stringify(body)});
+  try{for(const route of ['/chat','/api/chat']){assert.equal((await call(route)).status,401);assert.equal((await call(route,'forged')).status,401);assert.equal((await call(route,token,{message:'hi',userId:'2'})).status,403);assert.equal((await call(route,token)).status,200);}assert.deepEqual(calls,['1','1']);assert.equal((await call('/api/demo/chat',token)).status,404);await auth.logout({sessionId:sid});assert.equal((await call('/chat',token)).status,401);}
+  finally{await new Promise(resolve=>server.close(resolve));}
+});
+test('messages omit labeled secrets and Swagger declares JWT on both paths',async()=>{
+  const ai=fakeAI();let message;ai.understand=async m=>{message=m;return intent;};
+  await createChatService({ai,recommendations:{async recommend(){return [];}}}).chat('1',{message:'phone:01000000000 password:private'});assert(!message.includes('01000000000'));assert(!message.includes('private'));
+  const spec=require('../swagger');for(const route of ['/chat','/api/chat'])assert.deepEqual(spec.paths[route].post.security,[{bearerAuth:[]}]);assert(spec.components.schemas.ChatResponse);
+});

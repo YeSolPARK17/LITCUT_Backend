@@ -1017,3 +1017,7 @@ Object.assign(swaggerSpec.paths, imageSwaggerPaths);
 Object.assign(swaggerSpec.components.securitySchemes, imageSwaggerComponents.securitySchemes);
 Object.assign(swaggerSpec.components.schemas, imageSwaggerComponents.schemas);
 module.exports = swaggerSpec;
+const chat = require('./chatSwagger');
+swaggerSpec.tags.push({name:'Chat',description:'Authenticated recommendation conversations'});
+Object.assign(swaggerSpec.paths,chat.paths);
+Object.assign(swaggerSpec.components.schemas,chat.schemas);

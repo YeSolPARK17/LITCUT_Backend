@@ -1,0 +1,34 @@
+const { fail } = require('../utils/authError');
+const { createOpenAIChatClient } = require('./openaiChatClient');
+const { createChatRecommendationService } = require('./chatRecommendationService');
+const { redactText } = require('../utils/redact');
+
+const createChatService = ({ai=createOpenAIChatClient(),recommendations=createChatRecommendationService(),clock=Date.now}={}) => {
+  const requests=new Map();
+  return {
+    async chat(userId,body) {
+      if(typeof body?.message!=='string'||!body.message.trim()||body.message.length>2000)fail(400,'INVALID_CHAT_MESSAGE');
+      const limit=body.limit===undefined?5:body.limit;
+      if(!Number.isInteger(limit)||limit<1||limit>10)fail(400,'INVALID_CHAT_LIMIT');
+      if(!/^[1-9][0-9]{0,19}$/.test(String(userId)))fail(401,'AUTHENTICATION_REQUIRED');
+      ai.configured();
+      const now=clock();for(const [id,r]of requests)if(r.expires<=now)requests.delete(id);
+      if(!requests.has(userId)&&requests.size>=5000)fail(503,'CHAT_BUSY');
+      const rate=requests.get(userId)||{hits:0,expires:now+60000};requests.set(userId,rate);
+      if(++rate.hits>10)fail(429,'CHAT_RATE_LIMITED');
+      const message=redactText(body.message.trim());
+      const intent=await ai.understand(message);
+      if(!intent||!['ANY','MOVIE','DRAMA'].includes(intent.contentType)||!Array.isArray(intent.genres)||!Array.isArray(intent.keywords)||
+        [...intent.genres,...intent.keywords].some(s=>typeof s!=='string'||!s.trim()||s.length>80)||intent.genres.length>5||intent.keywords.length>5)fail(502,'OPENAI_INVALID_RESPONSE');
+      let items;
+      try{items=await recommendations.recommend({userId:String(userId),intent,limit});}catch{fail(503,'RECOMMENDATIONS_UNAVAILABLE');}
+      if(!items.length)return {success:true,reply:'조건에 맞는 추천 콘텐츠가 없습니다. 조건을 조금 바꿔 주세요.',intent,recommendations:[]};
+      const explanation=await ai.explain(message,intent,items);
+      if(!explanation||typeof explanation.reply!=='string'||!explanation.reply.trim()||explanation.reply.length>2000||!Array.isArray(explanation.reasons)||explanation.reasons.length!==items.length)fail(502,'OPENAI_INVALID_RESPONSE');
+      const reasons=new Map();
+      for(const r of explanation.reasons){if(!r||!items.some(i=>i.contentId===r.contentId)||reasons.has(r.contentId)||typeof r.reason!=='string'||!r.reason.trim()||r.reason.length>500)fail(502,'OPENAI_INVALID_RESPONSE');reasons.set(r.contentId,redactText(r.reason));}
+      return {success:true,reply:redactText(explanation.reply),intent,recommendations:items.map(({algorithmReason,...item})=>({...item,reason:reasons.get(item.contentId)}))};
+    },
+  };
+};
+module.exports = {createChatService};

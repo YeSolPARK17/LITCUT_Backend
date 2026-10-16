@@ -160,6 +160,7 @@ app.get('/api-docs.json', (req, res) => {
 });
 
 app.use('/api/auth', require('./routes/authRoutes'));
+app.use(['/chat','/api/chat'], require('./routes/chatRoutes'));
 app.use('/api', contentRoutes);
 app.use('/api-docs', swaggerUi.serveFiles(swaggerSpec), swaggerUi.setup(swaggerSpec));
 app.get('/record-api-docs', (req, res) => res.redirect('/api-docs'));
