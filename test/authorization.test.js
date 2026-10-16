@@ -70,10 +70,14 @@ async function fixture(env = {}) {
   };
   const connection={execute:run,query:run,beginTransaction:async()=>calls.push({sql:'BEGIN'}),commit:async()=>calls.push({sql:'COMMIT'}),rollback:async()=>calls.push({sql:'ROLLBACK'}),release:()=>calls.push({sql:'RELEASE'})};
   const pool={query:run,execute:run,getConnection:async()=>connection};
-  const paths=['../config/db','../controllers/contentController','../controllers/recordController','../controllers/favoriteController','../routes/contentRoutes','../services/homeService','../repositories/homeRepository','../services/tmdbClient'];
+  const paths=['../config/db','../controllers/contentController','../controllers/recordController','../controllers/favoriteController','../routes/contentRoutes','../services/homeService','../repositories/homeRepository','../services/homeOnboardingAdapter','../repositories/onboardingRepository','../services/tmdbClient'];
   const saved=paths.map(p=>[require.resolve(p),require.cache[require.resolve(p)]]);
   for(const [p] of saved)delete require.cache[p];
   require.cache[require.resolve('../config/db')]={exports:pool};
+  // The real adapter loads the onboarding repository lazily on the first request, after this
+  // fixture restores the module cache, so it would bind the real DB pool. Pin "no profile" instead.
+  const homeOnboardingAdapter=require('../services/homeOnboardingAdapter');
+  require.cache[require.resolve('../services/homeOnboardingAdapter')]={exports:{...homeOnboardingAdapter,...homeOnboardingAdapter.createHomeOnboardingAdapter({getOnboarding:async()=>null})}};
   require.cache[require.resolve('../services/tmdbClient')]={exports:{getContentPageDetailFromTmdb:async()=>({content:{contentId:25,tmdbId:25,contentType:'MOVIE',title:'Public'},casts:[],videos:[],watchProviders:[]}),getContentDetailsFromTmdb:async()=>({content:{contentId:25}}),getContentsFromTmdb:async()=>({contents:[],totalElements:0}),getVideosFromTmdb:async()=>({videos:[]})}};
   const { createContentRouter }=require('../routes/contentRoutes');
   const app=express();app.use(express.json());

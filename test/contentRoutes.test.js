@@ -7,6 +7,9 @@ const routesPath = require.resolve('../routes/contentRoutes');
 const dbPath = require.resolve('../config/db');
 const homeServicePath = require.resolve('../services/homeService');
 const homeRepositoryPath = require.resolve('../repositories/homeRepository');
+// The home adapter memoizes the onboarding repository, which captures config/db at load time.
+const homeOnboardingAdapterPath = require.resolve('../services/homeOnboardingAdapter');
+const onboardingRepositoryPath = require.resolve('../repositories/onboardingRepository');
 const tmdbPath = require.resolve('../services/tmdbClient');
 const youtubePath = require.resolve('../services/youtubeClient');
 const authenticatePath = require.resolve('../middleware/authenticate');
@@ -14,7 +17,7 @@ const realAuthenticate = require('../middleware/authenticate');
 const securityPath = require.resolve('../config/security');
 
 const clearAppModules = () => {
-  for (const modulePath of [appPath, controllerPath, routesPath, dbPath, homeServicePath, homeRepositoryPath, tmdbPath, youtubePath, securityPath]) {
+  for (const modulePath of [appPath, controllerPath, routesPath, dbPath, homeServicePath, homeRepositoryPath, homeOnboardingAdapterPath, onboardingRepositoryPath, tmdbPath, youtubePath, securityPath]) {
     delete require.cache[modulePath];
   }
 };
@@ -752,7 +755,8 @@ test('home view returns user, recent record, recommendations, and new contents',
     recommendedMovies: 'POPULAR_FALLBACK',
     recommendedDramas: 'POPULAR_FALLBACK',
   });
-  assert.equal(response.body.data.onboardingStatus, 'UNAVAILABLE');
+  // Onboarding is mounted in this branch; the mocked DB has no profile row, so the user is REQUIRED.
+  assert.equal(response.body.data.onboardingStatus, 'REQUIRED');
   assert.equal(queryCalls.some(({ sql }) => sql.includes('FROM recommendation')), false);
   assert.equal(response.body.data.recommendedDramas[0].contentId, 4);
   assert.equal(response.body.data.recommendedDramas[0].genre, 'Drama, Mystery');
