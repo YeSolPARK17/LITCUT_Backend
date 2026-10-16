@@ -148,16 +148,81 @@ for(const query of [{archiveStatus:'WATCHED'},{archiveStatus:''},{archiveStatus:
 test('archive requires authentication before SQL',async()=>{
   const f=fixture([]);const r=await f.get({},null);assert.equal(r.statusCode,401);assert.equal(f.calls.length,0);
 });
-test('full, record-only Swagger and saved OpenAPI describe the same independent archive contract',()=>{
-  for(const spec of [require('../swagger/index'),require('../swagger/recordSwagger'),require('../openapi.json')]) {
-    const operation=spec.paths['/api/records/contents'].get;
-    const params=Object.fromEntries(operation.parameters.filter(p=>p.name).map(p=>[p.name,p]));
-    assert.deepEqual(params.archiveStatus.schema.enum,['IN_PROGRESS','COMPLETED']);assert(params.contentType);assert(params.watchStatus);assert.equal(params.sort,undefined);
-    const props=spec.components.schemas.RecordedContent.properties;
-    assert(props.archiveStatus);assert(props.firstRecordAt);assert(props.latestRecordAt);assert.equal(props.watchStatus.nullable,true);
-    assert.match(operation.description,/firstRecordAt ASC, contentId ASC/);assert.match(operation.description,/Independent of watchStatus/);
-    assert.match(spec.paths['/api/contents/{contentType}/{contentId}/detail']?.get.description || 'Public TMDB metadata',/Public/);
-    const me=spec.paths['/api/contents/{contentType}/{contentId}/me'].get;
+test('full, record-only Swagger and saved OpenAPI describe the same independent archive contract',async()=>{
+  const specs=[require('../swagger/index'),require('../swagger/recordSwagger'),require('../openapi.json')];
+  // Compare wire contracts, excluding localized prose and illustrative examples.
+  const contract=value=>{
+    if(Array.isArray(value))return value.map(contract);
+    if(!value || typeof value!=='object')return value;
+    return Object.fromEntries(Object.entries(value)
+      .filter(([key])=>!['summary','description','example','examples'].includes(key))
+      .map(([key,item])=>[key,contract(item)]));
+  };
+  const archivePath='/api/records/contents';
+  const mePath='/api/contents/{contentType}/{contentId}/me';
+  const full=specs[0];
+  for(const spec of specs) {
+    const path=spec.paths[archivePath];
+    assert.deepEqual(Object.keys(path),['get']);
+    const operation=path.get;
+    assert.deepEqual(contract(operation),contract(full.paths[archivePath].get));
+    assert.deepEqual(operation.security,[{bearerAuth:[]}]);
+    assert.equal(operation['x-access-policy'],'AUTH_REQUIRED');
+    assert.deepEqual(spec.components.securitySchemes.bearerAuth,{type:'http',scheme:'bearer',bearerFormat:'JWT'});
+    const parameters=operation.parameters.map(parameter=>parameter.$ref
+      ? spec.components.parameters[parameter.$ref.split('/').at(-1)] : parameter);
+    const params=Object.fromEntries(parameters.map(parameter=>[parameter.name,parameter]));
+    assert.deepEqual(Object.keys(params).sort(),['archiveStatus','contentType','page','size','watchStatus']);
+    assert.deepEqual(params.archiveStatus.schema,{type:'string',enum:['IN_PROGRESS','COMPLETED']});
+    assert.equal(params.archiveStatus.required,false);
+    assert.deepEqual(params.contentType.schema.enum,['MOVIE','DRAMA']);
+    assert.deepEqual(params.watchStatus.schema.enum,['WANT_TO_WATCH','WATCHING','WATCHED','DROPPED','NOT_INTERESTED']);
+    for(const name of ['page','size'])assert.deepEqual(contract(params[name]),contract(full.components.parameters[name]));
+    assert.deepEqual(Object.keys(operation.responses).sort(),['200','400','401','403','404','500']);
+    const response=operation.responses['200'].content['application/json'].schema;
+    assert.equal(response.properties.contents.type,'array');
+    assert.deepEqual(response.properties.contents.items,{$ref:'#/components/schemas/RecordedContent'});
+    const schema=spec.components.schemas.RecordedContent;
+    assert.deepEqual(contract(schema),contract(full.components.schemas.RecordedContent));
+    assert.deepEqual(schema.properties.archiveStatus.enum,['IN_PROGRESS','COMPLETED']);
+    for(const name of ['firstRecordAt','latestRecordAt'])assert.deepEqual(contract(schema.properties[name]),{type:'string',format:'date-time'});
+    assert.equal(schema.properties.watchStatus.nullable,true);
+    const me=spec.paths[mePath].get;
+    assert.deepEqual(contract(me),contract(full.paths[mePath].get));
+    assert.deepEqual(me.security,[{bearerAuth:[]}]);
+    assert.equal(me['x-access-policy'],'OWNER_ONLY');
     assert(me.responses['200'].content['application/json'].schema.properties.myRecord.properties.overallReview.properties.emotionIds);
+    const detail=spec.paths['/api/contents/{contentType}/{contentId}/detail'];
+    if(detail) {
+      assert.deepEqual(detail.get.security,[]);
+      assert.equal(detail.get['x-access-policy'],'PUBLIC');
+    }
+  }
+  assert.deepEqual(specs[2],full);
+
+  // Exercise the controller with the SQL-contract fake: no real DB is used.
+  // fixture() verifies ORDER BY firstRecordAt ASC, c.content_id ASC in the query.
+  const f=fixture([
+    record('SCENE',{contentId:1,createdAt:created(3)}),
+    record('OVERALL',{contentId:2,createdAt:created(1),updatedAt:created(18)}),
+    record('EPISODE',{contentId:3,createdAt:created(1)}),
+  ],{
+    contents:[1,2,3].map(contentId=>({contentId,contentType:'MOVIE'})),
+    states:[{userId:'7',contentId:1,watchStatus:'WATCHED'},{userId:'7',contentId:2,watchStatus:'WATCHING'}],
+  });
+  const rows=(await f.get()).body.contents;
+  assert.deepEqual(rows.map(row=>row.contentId),[2,3,1]);
+  assert.deepEqual(rows.map(row=>row.archiveStatus),['COMPLETED','IN_PROGRESS','IN_PROGRESS']);
+  for(const [query,userId,code] of [
+    [{archiveStatus:'WATCHED'},'7','INVALID_FILTER'],
+    [{page:'-1'},'7','INVALID_PAGE'],
+    [{size:'101'},'7','INVALID_SIZE'],
+    [{},null,'AUTHENTICATION_REQUIRED'],
+  ]) {
+    const invalid=fixture([]);
+    const result=await invalid.get(query,userId);
+    assert.equal(result.statusCode,userId===null?401:400);
+    assert.equal(result.body.code,code);
+    assert.equal(invalid.calls.length,0);
   }
 });

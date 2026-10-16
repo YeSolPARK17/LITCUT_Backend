@@ -1,6 +1,6 @@
 // All values are bound parameters. No SQL/table names come from requests.
 const PROFILE_COLUMNS = { nickname:'nickname', name:'name', birthDate:'birth_date', gender:'gender', profileImageUrl:'profile_image_url' };
-const createAuthRepository = pool => {
+const createAuthRepository = (pool, { recentContentEnabled = () => process.env.RECENT_CONTENT_ENABLED === 'true' } = {}) => {
   // UTC only in this repository; do not alter legacy connection time settings.
   const params = args => args.map(value => value instanceof Date ? value.toISOString().replace('T',' ').replace('Z','') : value);
   const options = sql => ({sql,timezone:'Z',supportBigNumbers:true,bigNumberStrings:true});
@@ -54,7 +54,12 @@ const createAuthRepository = pool => {
     revokeUserRefresh: (uid,db) => execute('UPDATE auth_refresh_token rt INNER JOIN auth_session s ON s.session_id=rt.session_id SET rt.used=true WHERE s.user_id=?',[uid],db),
     deleteSocial: (uid,db) => execute('DELETE FROM user_social_account WHERE user_id=?',[uid],db),
     // active_email is generated from deleted_at, so it becomes NULL here automatically.
-    withdrawUser: (uid,db) => execute("UPDATE `user` SET status='DELETED',deleted_at=UTC_TIMESTAMP(),nickname=CONCAT('deleted_',user_id),name=NULL,phone=NULL,phone_verified_at=NULL,birth_date=NULL,gender=NULL,profile_image_url=NULL WHERE user_id=? AND status='ACTIVE' AND deleted_at IS NULL",[uid],db),
+    async withdrawUser(uid,db) {
+      // Enabled only after the history migration/privacy policy has been approved.
+      // Runs in withdrawal's existing transaction while the user row is locked.
+      if (recentContentEnabled()) await execute('DELETE FROM user_content_view_history WHERE user_id=?',[uid],db);
+      return execute("UPDATE `user` SET status='DELETED',deleted_at=UTC_TIMESTAMP(),nickname=CONCAT('deleted_',user_id),name=NULL,phone=NULL,phone_verified_at=NULL,birth_date=NULL,gender=NULL,profile_image_url=NULL WHERE user_id=? AND status='ACTIVE' AND deleted_at IS NULL",[uid],db);
+    },
     addRefresh: (hash,sid,expiry,db) => execute('INSERT INTO auth_refresh_token(token_hash,session_id,expires_at) VALUES (?,?,?)',[hash,sid,expiry],db),
     refresh: (hash,db,lock=false) => one('SELECT * FROM auth_refresh_token WHERE token_hash=?'+(lock?' FOR UPDATE':''),[hash],db),
     useRefresh: (hash,db) => execute('UPDATE auth_refresh_token SET used=true WHERE token_hash=?',[hash],db),

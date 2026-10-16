@@ -2,6 +2,7 @@ const express = require('express');
 const contentController = require('../controllers/contentController');
 const recordController = require('../controllers/recordController');
 const favoriteController = require('../controllers/favoriteController');
+const recentContentController = require('../controllers/recentContentController').createRecentContentController();
 const imageController = require('../controllers/imageController');
 const imageUpload = require('../config/imageUpload');
 const imageUploadAuth = require('../middleware/imageUploadAuth');
@@ -47,6 +48,8 @@ const personal = [demo ? createDemoOnly(env) : authenticate,authorizeUser];
 
 router.get('/home', ...personal, contentController.getHomeView);
 router.get('/favorites', ...personal, favoriteController.listFavorites);
+router.get('/recent-contents', ...personal, recentContentController.list);
+router.put('/contents/:contentId/view-history', ...personal, recentContentController.record);
 router.get('/contents/tmdb/:contentType/:tmdbId/user-state', ...personal, favoriteController.getTmdbState);
 router.put('/contents/tmdb/:contentType/:tmdbId/user-state', ...personal, favoriteController.putTmdbState);
 router.post('/contents', ...personal, requireAdmin);

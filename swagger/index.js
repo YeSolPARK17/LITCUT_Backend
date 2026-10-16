@@ -76,14 +76,14 @@ const swaggerSpec = {
                 examples: {
                   ONBOARDING_PREFERENCE: { summary: '온보딩을 마친 사용자', value: { success: true, data: {
                     user: { userId: 7, nickname: 'OO' }, recentRecord: null,
-                    recommendedMovies: [{ contentId: 2, title: 'Recommended Movie', posterUrl: null, contentType: 'MOVIE', releaseYear: 2024, genre: '액션, 코미디', genres: '액션, 코미디', detailPath: '/api/contents/MOVIE/2/detail', tmdbId: 1001, releaseDate: '2024-05-01', overview: '줄거리', popularity: 87.5, voteAverage: 8.1, recommendationSource: 'ONBOARDING_PREFERENCE', reason: '선호 장르: 액션' }],
+                    recommendedMovies: [{ contentId: 2, title: '추천 영화', posterUrl: null, contentType: 'MOVIE', releaseYear: 2024, genre: '액션, 코미디', genres: '액션, 코미디', detailPath: '/api/contents/MOVIE/2/detail', tmdbId: 1001, releaseDate: '2024-05-01', overview: '줄거리', popularity: 87.5, voteAverage: 8.1, recommendationSource: 'ONBOARDING_PREFERENCE', reason: '선호 장르: 액션' }],
                     recommendedDramas: [],
                     recommendationSources: { recommendedMovies: 'ONBOARDING_PREFERENCE', recommendedDramas: 'EMPTY' },
                     onboardingStatus: 'COMPLETED', newContents: [],
                   } } },
                   POPULAR_FALLBACK: { summary: '온보딩 전 사용자', value: { success: true, data: {
                     user: { userId: 8, nickname: 'new' }, recentRecord: null,
-                    recommendedMovies: [{ contentId: 3, title: 'Popular Movie', posterUrl: null, contentType: 'MOVIE', releaseYear: 2023, genre: null, genres: null, detailPath: '/api/contents/MOVIE/3/detail', tmdbId: 1002, releaseDate: '2023-01-01', overview: null, popularity: 120.3, voteAverage: 7.4, recommendationSource: 'POPULAR_FALLBACK', reason: null }],
+                    recommendedMovies: [{ contentId: 3, title: '인기 영화', posterUrl: null, contentType: 'MOVIE', releaseYear: 2023, genre: null, genres: null, detailPath: '/api/contents/MOVIE/3/detail', tmdbId: 1002, releaseDate: '2023-01-01', overview: null, popularity: 120.3, voteAverage: 7.4, recommendationSource: 'POPULAR_FALLBACK', reason: null }],
                     recommendedDramas: [],
                     recommendationSources: { recommendedMovies: 'POPULAR_FALLBACK', recommendedDramas: 'EMPTY' },
                     onboardingStatus: 'REQUIRED', newContents: [],
@@ -253,21 +253,21 @@ const swaggerSpec = {
                     content: { $ref: '#/components/schemas/ContentDetail' },
                     watchProviders: { type: 'array', description: '시청 가능한 OTT 플랫폼 목록', items: { type: 'object' } },
                     ottProviders: {
-                      type: 'array', description: 'KR subscription providers; additive to legacy watchProviders',
+                      type: 'array', description: '한국(KR) 구독형 OTT 목록. 기존 watchProviders와 함께 추가로 제공합니다.',
                       items: {
                         type: 'object',
                         required: ['providerId', 'name', 'logoUrl', 'availabilityType', 'watchUrl', 'fallbackUrl'],
                         properties: {
-                          providerId: { type: 'integer', description: 'TMDB provider ID, not internal ott_id' },
+                          providerId: { type: 'integer', description: 'TMDB 제공업체 ID. 내부 ott_id와 다릅니다.' },
                           name: { type: 'string' },
                           logoUrl: { type: 'string', format: 'uri', nullable: true },
                           availabilityType: { type: 'string', enum: ['flatrate'] },
-                          watchUrl: { type: 'string', format: 'uri', nullable: true, description: 'Always null until verified official DB mapping exists' },
-                          fallbackUrl: { type: 'string', format: 'uri', nullable: true, description: 'Validated HTTPS TMDB KR watch-information page, not an OTT direct link' },
+                          watchUrl: { type: 'string', format: 'uri', nullable: true, description: '검증된 공식 링크가 DB에 매핑되기 전까지 항상 null입니다.' },
+                          fallbackUrl: { type: 'string', format: 'uri', nullable: true, description: '검증된 TMDB 한국 시청 정보 페이지의 HTTPS 주소. OTT 직접 연결 주소가 아닙니다.' },
                         },
                       },
                     },
-                    ottProvidersStatus: { type: 'string', enum: ['AVAILABLE', 'EMPTY', 'ERROR'], description: 'ERROR is an optional provider lookup failure and is not cached' },
+                    ottProvidersStatus: { type: 'string', enum: ['AVAILABLE', 'EMPTY', 'ERROR'], description: 'ERROR는 부가 정보인 OTT 조회에 실패한 상태이며 캐시하지 않습니다.' },
                     casts: { type: 'array', description: '출연진 목록', items: { type: 'object' } },
                     videos: { type: 'array', description: '관련 영상(예고편 등) 목록', items: { type: 'object' } },
                     similarContents: { type: 'array', description: '유사 컨텐츠 목록 (contentId는 TMDB ID)', items: { $ref: '#/components/schemas/SimilarContent' } },
@@ -778,7 +778,7 @@ const swaggerSpec = {
         description: '홈 화면 추천 및 신규 컨텐츠 카드 요약 정보',
         properties: {
           contentId: { type: 'integer', example: 2 },
-          title: { type: 'string', example: 'Recommended Movie' },
+          title: { type: 'string', example: '추천 영화' },
           posterUrl: { type: 'string', nullable: true, example: 'https://example.com/recommended-movie.jpg' },
           contentType: { type: 'string', enum: ['MOVIE', 'DRAMA'], example: 'MOVIE' },
           releaseYear: { type: 'integer', nullable: true, example: 2024 },
@@ -1083,28 +1083,30 @@ const swaggerSpec = {
 };
 
 const auth = require('./authSwagger');
-swaggerSpec.tags.push({name:'Auth',description:'Phone authentication and verified social identities'});
+swaggerSpec.tags.push({name:'인증·회원',description:'휴대전화 인증 및 소셜 계정 인증·회원 관리'});
 Object.assign(swaggerSpec.paths,auth.paths);
-swaggerSpec.tags.push({name:'Favorites',description:'User-scoped favorites with explicit TMDB identities'});
+swaggerSpec.tags.push({name:'즐겨찾기',description:'TMDB 식별자를 사용하는 내 즐겨찾기 관리'});
 Object.assign(swaggerSpec.paths,require('./favoriteSwagger'));
 swaggerSpec.components ||= {};
 swaggerSpec.components.schemas = {...swaggerSpec.components.schemas,...auth.schemas};
 swaggerSpec.components.securitySchemes = {...swaggerSpec.components.securitySchemes,bearerAuth:{type:'http',scheme:'bearer',bearerFormat:'JWT'}};
 require('./authorizationSwagger')(swaggerSpec);
 const { imageSwaggerPaths, imageSwaggerComponents } = require('./imageSwagger');
-swaggerSpec.tags.push({ name: 'S3 이미지', description: 'Development-only scene image API' });
+swaggerSpec.tags.push({ name: 'S3 이미지', description: '개발용 명장면 이미지 API' });
 Object.assign(swaggerSpec.paths, imageSwaggerPaths);
 Object.assign(swaggerSpec.components.securitySchemes, imageSwaggerComponents.securitySchemes);
 Object.assign(swaggerSpec.components.schemas, imageSwaggerComponents.schemas);
 module.exports = swaggerSpec;
 const chat = require('./chatSwagger');
-swaggerSpec.tags.push({name:'Chat',description:'Authenticated recommendation conversations'});
+swaggerSpec.tags.push({name:'챗봇',description:'JWT 인증 기반 콘텐츠 추천 대화'});
 Object.assign(swaggerSpec.paths,chat.paths);
 Object.assign(swaggerSpec.components.schemas,chat.schemas);
 const onboarding = require('./onboardingSwagger');
-swaggerSpec.tags.push({ name: 'Onboarding', description: 'Authenticated onboarding preferences and selectable options' });
+swaggerSpec.tags.push({ name: '온보딩', description: '내 온보딩 취향 및 선택지 조회·관리' });
 Object.assign(swaggerSpec.paths, onboarding.paths);
 Object.assign(swaggerSpec.components.schemas, onboarding.schemas);
 
 // Verified wire-contract corrections (errors, field rules, missing responses). Runs last.
 require('./latestContracts')(swaggerSpec);
+swaggerSpec.tags.push({ name: '최근 본 콘텐츠', description: '승인 후 활성화하는 사용자별 작품 열람 이력' });
+Object.assign(swaggerSpec.paths, require('./recentContentSwagger').paths);

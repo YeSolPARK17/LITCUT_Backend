@@ -29,34 +29,34 @@ const idLabel = { type: 'object', properties: { id: { type: 'string' }, name: { 
 const paths = {
   '/api/onboarding': {
     get: {
-      tags: ['Onboarding'],
-      summary: 'Get the authenticated user onboarding state and preferences',
+      tags: ['온보딩'],
+      summary: '내 온보딩 상태 및 취향 조회',
       security: [{ bearerAuth: [] }],
       responses: {
-        200: { description: 'REQUIRED, COMPLETED, or LEGACY_SKIPPED state', content: { 'application/json': { schema: { $ref: '#/components/schemas/OnboardingStateResponse' }, examples: {
+        200: { description: '온보딩 상태 반환 성공(REQUIRED, COMPLETED, LEGACY_SKIPPED)', content: { 'application/json': { schema: { $ref: '#/components/schemas/OnboardingStateResponse' }, examples: {
           REQUIRED: { value: { success: true, status: 'REQUIRED', preferences: null } },
           COMPLETED: { value: { success: true, status: 'COMPLETED', completedAt: '2026-10-16T01:00:00.000Z', preferences: completedPreferencesExample } },
           LEGACY_SKIPPED: { value: { success: true, status: 'LEGACY_SKIPPED', preferences: null } },
         } } } },
-        401: { description: 'Bearer authentication required' },
+        401: { description: 'Bearer 토큰 인증 필요' },
       },
     },
     put: {
-      tags: ['Onboarding'],
-      summary: 'Replace the authenticated user onboarding preferences',
+      tags: ['온보딩'],
+      summary: '온보딩 취향 저장 및 수정',
       security: [{ bearerAuth: [] }],
       requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/OnboardingPreferences' } } } },
       responses: {
-        200: { description: 'Preferences saved; repeated identical requests are safe', content: { 'application/json': { schema: { $ref: '#/components/schemas/OnboardingCompletedResponse' }, example: { success: true, status: 'COMPLETED', completedAt: '2026-10-16T01:00:00.000Z', preferences: completedPreferencesExample } } } },
-        400: { description: 'Invalid selection, duplicate, missing required selection, or unknown reference ID' },
-        401: { description: 'Bearer authentication required' },
+        200: { description: '취향 저장 성공. 동일한 요청을 반복해도 안전합니다.', content: { 'application/json': { schema: { $ref: '#/components/schemas/OnboardingCompletedResponse' }, example: { success: true, status: 'COMPLETED', completedAt: '2026-10-16T01:00:00.000Z', preferences: completedPreferencesExample } } } },
+        400: { description: '선택 값 오류·중복·필수 선택 누락 또는 알 수 없는 참조 ID' },
+        401: { description: 'Bearer 토큰 인증 필요' },
       },
     },
   },
   '/api/onboarding/options': {
     get: {
-      tags: ['Onboarding'],
-      summary: 'List content types, genres, moods, OTT providers, and interested content options',
+      tags: ['온보딩'],
+      summary: '콘텐츠 유형·장르·분위기·OTT·관심 작품 선택지 조회',
       security: [{ bearerAuth: [] }],
       parameters: [
         { name: 'contentQuery', in: 'query', schema: { type: 'string', maxLength: 100 } },
@@ -65,9 +65,9 @@ const paths = {
         { name: 'size', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 } },
       ],
       responses: {
-        200: { description: 'DB-backed genre, OTT, and content options with fixed mood codes', content: { 'application/json': { schema: { $ref: '#/components/schemas/OnboardingOptionsResponse' }, example: optionsExample } } },
-        400: { description: 'Invalid filters' },
-        401: { description: 'Bearer authentication required' },
+        200: { description: 'DB 기반 장르·OTT·작품 선택지 및 정해진 분위기 코드 반환 성공', content: { 'application/json': { schema: { $ref: '#/components/schemas/OnboardingOptionsResponse' }, example: optionsExample } } },
+        400: { description: '잘못된 필터' },
+        401: { description: 'Bearer 토큰 인증 필요' },
       },
     },
   },
@@ -87,14 +87,14 @@ const schemas = {
           ottProviders: { type: 'array', items: idLabel },
           interestedContents: {
             type: 'object',
-            description: 'One page of selectable contents (soft-deleted contents excluded), filtered by contentQuery/contentType.',
+            description: 'contentQuery/contentType으로 조회한 선택 가능한 작품의 한 페이지. 삭제된 작품은 제외합니다.',
             properties: {
               contents: {
                 type: 'array',
                 items: {
                   type: 'object',
                   properties: {
-                    contentId: { type: 'string', pattern: '^[1-9][0-9]*$', description: 'Internal content ID as a decimal string (BIGINT-safe); send it in interestedContentIds.' },
+                    contentId: { type: 'string', pattern: '^[1-9][0-9]*$', description: 'BIGINT 정밀도를 유지하는 내부 콘텐츠 ID의 10진 문자열. interestedContentIds에 이 값을 전달합니다.' },
                     title: { type: 'string' },
                     contentType: { type: 'string', enum: ['MOVIE', 'DRAMA'] },
                     releaseYear: { type: 'integer', nullable: true },

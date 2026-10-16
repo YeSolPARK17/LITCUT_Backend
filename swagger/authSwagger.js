@@ -1,10 +1,10 @@
 const ref = name => ({ $ref:`#/components/schemas/${name}` });
 const object = (properties,required=Object.keys(properties)) => ({ type:'object',properties,required,additionalProperties:false });
 const string = { type:'string' };
-const phone = { type:'string',pattern:'^010[0-9]{8}$',description:'Korean mobile number, digits only. No real phone examples.' };
-const password = { type:'string',format:'password',minLength:10,writeOnly:true,description:'10+ characters with letter, digit and symbol; maximum 72 UTF-8 bytes.' };
-const token = { type:'string',writeOnly:true,description:'Opaque credential. Never log.' };
-const profile = { name:string,nickname:{type:'string',maxLength:100,description:'Trimmed; 1-100 characters, no control characters. Must not start with "deleted_" (case-insensitive) - reserved for withdrawn accounts; violations return 400 INVALID_NICKNAME.'},phone,verificationToken:token,birthDate:{type:'string',format:'date'},gender:{type:'string',enum:['MALE','FEMALE','OTHER','UNSPECIFIED']} };
+const phone = { type:'string',pattern:'^010[0-9]{8}$',description:'숫자만 사용하는 국내 휴대전화 번호. 실제 전화번호는 예시에 사용하지 않습니다.' };
+const password = { type:'string',format:'password',minLength:10,writeOnly:true,description:'영문자·숫자·특수문자를 포함한 10자 이상 문자열. UTF-8 기준 최대 72바이트입니다.' };
+const token = { type:'string',writeOnly:true,description:'내부 내용을 해석하지 않고 전달하는 인증 정보. 로그에 남기지 마세요.' };
+const profile = { name:string,nickname:{type:'string',maxLength:100,description:'앞뒤 공백을 제거한 1~100자 문자열이며 제어 문자는 허용하지 않습니다. 탈퇴 계정용 접두어인 deleted_로 시작할 수 없습니다(대소문자 구분 없음). 위반하면 400 INVALID_NICKNAME을 반환합니다.'},phone,verificationToken:token,birthDate:{type:'string',format:'date'},gender:{type:'string',enum:['MALE','FEMALE','OTHER','UNSPECIFIED']} };
 const optionalProfile = { nickname:profile.nickname,name:{...string,nullable:true},birthDate:{...profile.birthDate,nullable:true},gender:{...profile.gender,nullable:true} };
 const schemas = {
   Phone:object({phone}), VerifyPhone:object({phone,code:{type:'string',pattern:'^[0-9]{6}$',writeOnly:true}}),
@@ -29,72 +29,72 @@ const schemas = {
 };
 const paths = {};
 const add = (path,summary,request,response,secured=false,created=false) => {
-  paths[`/api/auth${path}`] = { post:{ tags:['Auth'],summary,
+  paths[`/api/auth${path}`] = { post:{ tags:['인증·회원'],summary,
     ...(secured?{security:[{bearerAuth:[]}]}:{}),
     ...(request?{requestBody:{required:true,content:{'application/json':{schema:ref(request)}}}}:{}),
-    responses:{ [created?201:200]:{description:'Success',content:{'application/json':{schema:typeof response==='string'?ref(response):response}}},
-      ...Object.fromEntries([400,401,403,409,429,503].map(status=>[status,{description:status===429?'Rate limited':'Request rejected',content:{'application/json':{schema:ref('AuthError')}}}])) },
+    responses:{ [created?201:200]:{description:'요청 처리 성공',content:{'application/json':{schema:typeof response==='string'?ref(response):response}}},
+      ...Object.fromEntries([400,401,403,409,429,503].map(status=>[status,{description:status===429?'요청 횟수 제한 초과':'요청 거부',content:{'application/json':{schema:ref('AuthError')}}}])) },
   } };
 };
-add('/phone/send-code','Send Phone Verification','Phone','Delivery');
-add('/phone/verify-code','Verify Phone','VerifyPhone','Verification');
-add('/phone/login','Passwordless phone login; verified new users complete signup','PhoneLogin',{oneOf:[ref('Tokens'),ref('PhonePending')]});
-add('/phone/signup','Complete passwordless phone signup','PhoneSignup','Tokens',false,true);
-add('/signup','Signup','Signup','SignupResult',false,true);
-add('/login','Login','Login','Tokens');
-add('/token/refresh','Refresh Token (rotation; replay revokes session)','Refresh','Tokens');
-add('/logout','Logout (revoke this session)',null,'Success',true);
-add('/password/send-code','Forgot Password: send verification','Phone','Delivery');
-add('/password/verify-code','Forgot Password: verify phone','VerifyPhone','Verification');
-add('/password/reset','Reset Password (revokes all sessions)','Reset','Success');
-for (const provider of ['kakao','naver','google']) add(`/social/${provider}`,`${provider} Login`,provider==='google'?'SocialId':'SocialAccess',{oneOf:[ref('Tokens'),ref('SocialPending')]});
-add('/social/signup','Complete social signup; nickname required, SMS not required','SocialSignup','Tokens',false,true);
+add('/phone/send-code','휴대전화 인증번호 발송','Phone','Delivery');
+add('/phone/verify-code','휴대전화 인증번호 확인','VerifyPhone','Verification');
+add('/phone/login','휴대전화 인증 로그인 및 신규 회원 가입 안내','PhoneLogin',{oneOf:[ref('Tokens'),ref('PhonePending')]});
+add('/phone/signup','휴대전화 인증 회원가입 완료','PhoneSignup','Tokens',false,true);
+add('/signup','회원가입','Signup','SignupResult',false,true);
+add('/login','로그인','Login','Tokens');
+add('/token/refresh','토큰 재발급 및 교체(재사용 시 세션 해지)','Refresh','Tokens');
+add('/logout','로그아웃(현재 세션 해지)',null,'Success',true);
+add('/password/send-code','비밀번호 재설정 인증번호 발송','Phone','Delivery');
+add('/password/verify-code','비밀번호 재설정 휴대전화 인증','VerifyPhone','Verification');
+add('/password/reset','비밀번호 재설정(모든 세션 해지)','Reset','Success');
+for (const provider of ['kakao','naver','google']) add(`/social/${provider}`,`${{kakao:'카카오',naver:'네이버',google:'구글'}[provider]} 로그인`,provider==='google'?'SocialId':'SocialAccess',{oneOf:[ref('Tokens'),ref('SocialPending')]});
+add('/social/signup','소셜 회원가입 완료(닉네임 필수, SMS 인증 불필요)','SocialSignup','Tokens',false,true);
 for (const path of ['/signup','/login','/password/send-code','/password/verify-code','/password/reset']) {
   paths[`/api/auth${path}`].post.deprecated = true;
 }
-add('/social/link/send-code','Send separate linking verification','Phone','Delivery',true);
-add('/social/link/verify-code','Verify linking phone','VerifyPhone','Verification',true);
-add('/social/link','Link verified identity to current user','SocialLink','Success',true);
-paths['/api/auth/check-nickname']={get:{tags:['Auth'],summary:'Check Nickname',parameters:[{name:'nickname',in:'query',required:true,schema:{type:'string',maxLength:100,description:'Trimmed; 1-100 characters, no control characters. Must not start with "deleted_" (case-insensitive) - reserved for withdrawn accounts; violations return 400 INVALID_NICKNAME.'}}],responses:{200:{description:'Availability',content:{'application/json':{schema:ref('Available')}}},400:{description:'Invalid nickname (INVALID_NICKNAME), including the reserved deleted_ prefix'},429:{description:'Rate limited'}}}};
+add('/social/link/send-code','계정 연결용 인증번호 별도 발송','Phone','Delivery',true);
+add('/social/link/verify-code','계정 연결용 휴대전화 인증','VerifyPhone','Verification',true);
+add('/social/link','인증된 소셜 계정을 내 계정에 연결','SocialLink','Success',true);
+paths['/api/auth/check-nickname']={get:{tags:['인증·회원'],summary:'닉네임 중복 확인',parameters:[{name:'nickname',in:'query',required:true,schema:{type:'string',maxLength:100,description:'앞뒤 공백을 제거한 1~100자 문자열이며 제어 문자는 허용하지 않습니다. 탈퇴 계정용 접두어인 deleted_로 시작할 수 없습니다(대소문자 구분 없음). 위반하면 400 INVALID_NICKNAME을 반환합니다.'}}],responses:{200:{description:'닉네임 사용 가능 여부',content:{'application/json':{schema:ref('Available')}}},400:{description:'예약된 deleted_ 접두어 등 닉네임 규칙 위반(INVALID_NICKNAME)'},429:{description:'요청 횟수 제한 초과'}}}};
 schemas.ProfileUpdate = {
   type:'object',additionalProperties:false,minProperties:1,
-  description:'Partial update. Omitted field = unchanged; null = cleared. nickname cannot be null. Any other field (id, email, phone, status, password, ...) is rejected with 400 FIELD_NOT_EDITABLE.',
+  description:'일부 필드만 수정합니다. 생략한 필드는 유지하고 null을 보낸 필드는 초기화합니다. nickname에는 null을 사용할 수 없습니다. id, email, phone, status, password 등 수정 허용 목록에 없는 필드는 400 FIELD_NOT_EDITABLE로 거부합니다.',
   properties:{
-    nickname:{type:'string',minLength:1,maxLength:100,description:'Trimmed; 1-100 characters, no control characters (same rule as signup). Must not start with "deleted_" (case-insensitive). Unique across users; the caller\'s own current nickname is allowed.'},
-    name:{type:'string',minLength:1,maxLength:100,nullable:true,description:'Trimmed; 1-100 characters, no control characters.'},
-    birthDate:{type:'string',format:'date',nullable:true,description:'YYYY-MM-DD, a real calendar date from 1900-01-01 to today (Asia/Seoul).'},
+    nickname:{type:'string',minLength:1,maxLength:100,description:'가입 시와 같이 앞뒤 공백을 제거한 1~100자 문자열이며 제어 문자는 허용하지 않습니다. deleted_로 시작할 수 없습니다(대소문자 구분 없음). 다른 사용자와 중복될 수 없으며 본인의 현재 닉네임은 사용할 수 있습니다.'},
+    name:{type:'string',minLength:1,maxLength:100,nullable:true,description:'앞뒤 공백을 제거한 1~100자 문자열. 제어 문자는 허용하지 않습니다.'},
+    birthDate:{type:'string',format:'date',nullable:true,description:'YYYY-MM-DD 형식의 실제 날짜. 1900-01-01부터 한국 시간(Asia/Seoul) 기준 오늘까지 허용합니다.'},
     gender:{type:'string',enum:['MALE','FEMALE','OTHER','UNSPECIFIED'],nullable:true},
-    profileImageUrl:{type:'string',format:'uri',maxLength:500,nullable:true,description:'Absolute https URL without whitespace or user:password credentials. Upload is not handled by this API.'},
+    profileImageUrl:{type:'string',format:'uri',maxLength:500,nullable:true,description:'공백이나 user:password 인증 정보가 없는 HTTPS 절대 주소. 이 API는 이미지 업로드를 처리하지 않습니다.'},
   },
   example:{nickname:'litcut',name:null,birthDate:'2000-01-31',gender:'FEMALE',profileImageUrl:'https://cdn.example.com/profile.png'},
 };
 const meExample = {user:{id:'1',nickname:'litcut',name:null,birthDate:'2000-01-31',gender:'FEMALE',profileImageUrl:'https://cdn.example.com/profile.png'}};
 const authError = (description,examples) => ({description,content:{'application/json':{schema:ref('AuthError'),
   examples:Object.fromEntries(examples.map(code=>[code,{value:{success:false,code,message:code}}]))}}});
-const unauthenticated = authError('No/invalid Bearer token, or the account was withdrawn/deactivated',['AUTHENTICATION_REQUIRED','INVALID_ACCESS_TOKEN']);
-const rateLimited = authError('Too many auth requests from this IP',['RATE_LIMITED']);
+const unauthenticated = authError('Bearer 토큰이 없거나 유효하지 않음, 또는 탈퇴·비활성 계정',['AUTHENTICATION_REQUIRED','INVALID_ACCESS_TOKEN']);
+const rateLimited = authError('해당 IP의 인증 요청 횟수 제한 초과',['RATE_LIMITED']);
 paths['/api/auth/me']={
-  get:{tags:['Auth'],summary:'Current authenticated user',security:[{bearerAuth:[]}],responses:{
-    200:{description:'Current user',content:{'application/json':{schema:ref('Me'),example:meExample}}},401:unauthenticated}},
-  patch:{tags:['Auth'],summary:'Update my profile',security:[{bearerAuth:[]}],
-    description:'Updates only the supplied fields in one transaction and returns the same body as GET /api/auth/me. birthDate is stored as a DATE and returned without timezone shift.',
+  get:{tags:['인증·회원'],summary:'내 회원정보 조회',security:[{bearerAuth:[]}],responses:{
+    200:{description:'내 회원정보 조회 성공',content:{'application/json':{schema:ref('Me'),example:meExample}}},401:unauthenticated}},
+  patch:{tags:['인증·회원'],summary:'내 회원정보 수정',security:[{bearerAuth:[]}],
+    description:'요청에 포함된 필드만 하나의 트랜잭션으로 수정하며 GET /api/auth/me와 같은 구조로 반환합니다. birthDate는 DATE로 저장하고 시간대 변환 없이 반환합니다.',
     requestBody:{required:true,content:{'application/json':{schema:ref('ProfileUpdate'),examples:{
-      rename:{summary:'Change nickname only',value:{nickname:'new-nick'}},
-      clear:{summary:'Clear optional fields',value:{name:null,birthDate:null,gender:null,profileImageUrl:null}},
+      rename:{summary:'닉네임만 수정',value:{nickname:'new-nick'}},
+      clear:{summary:'선택 필드 초기화',value:{name:null,birthDate:null,gender:null,profileImageUrl:null}},
     }}}},
     responses:{
-      200:{description:'Updated profile (GET /me shape)',content:{'application/json':{schema:ref('Me'),example:meExample}}},
-      400:authError('Invalid body or field value',['INVALID_REQUEST','INVALID_JSON','EMPTY_PROFILE_UPDATE','FIELD_NOT_EDITABLE','INVALID_NICKNAME','INVALID_NAME','INVALID_BIRTH_DATE','INVALID_GENDER','INVALID_PROFILE_IMAGE_URL']),
+      200:{description:'회원정보 수정 성공(GET /api/auth/me와 같은 응답 구조)',content:{'application/json':{schema:ref('Me'),example:meExample}}},
+      400:authError('요청 본문 또는 필드 값 오류',['INVALID_REQUEST','INVALID_JSON','EMPTY_PROFILE_UPDATE','FIELD_NOT_EDITABLE','INVALID_NICKNAME','INVALID_NAME','INVALID_BIRTH_DATE','INVALID_GENDER','INVALID_PROFILE_IMAGE_URL']),
       401:unauthenticated,
-      409:authError('Nickname already used by another account',['NICKNAME_UNAVAILABLE']),
+      409:authError('다른 계정에서 사용 중인 닉네임',['NICKNAME_UNAVAILABLE']),
       429:rateLimited,
     }},
-  delete:{tags:['Auth'],summary:'Withdraw my account',security:[{bearerAuth:[]}],
-    description:'QA policy, one transaction: user.status=DELETED and deleted_at set; name, phone, phone_verified_at, birth_date, gender, profile_image_url cleared; nickname becomes deleted_<userId>; every session revoked and every refresh token invalidated; social links removed so the same Kakao account can sign up again as a new user. Viewing records, favorites, recommendations and onboarding preferences are kept. Kakao unlink is not performed. No re-authentication is required; the app must confirm first. Afterwards every existing access token returns 401 INVALID_ACCESS_TOKEN and refresh returns 401 INVALID_REFRESH_TOKEN.',
+  delete:{tags:['인증·회원'],summary:'회원 탈퇴',security:[{bearerAuth:[]}],
+    description:'현재 QA 정책에 따라 하나의 트랜잭션으로 처리합니다. user.status를 DELETED로 변경하고 deleted_at을 설정합니다. name, phone, phone_verified_at, birth_date, gender, profile_image_url을 비우고 nickname을 deleted_<userId>로 변경합니다. 모든 세션과 Refresh Token을 무효화하고 소셜 계정 연결 정보를 삭제하므로 같은 카카오 계정으로 새로 가입할 수 있습니다. 감상 기록·즐겨찾기·추천·온보딩 취향은 보존합니다. 카카오 연결 해제는 수행하지 않습니다. 재인증은 요구하지 않으며 앱에서 먼저 탈퇴 의사를 확인해야 합니다. 탈퇴 후 기존 Access Token 요청은 401 INVALID_ACCESS_TOKEN, 토큰 재발급은 401 INVALID_REFRESH_TOKEN을 반환합니다.',
     responses:{
-      200:{description:'Withdrawn',content:{'application/json':{schema:ref('Success'),example:{success:true}}}},
+      200:{description:'회원 탈퇴 완료',content:{'application/json':{schema:ref('Success'),example:{success:true}}}},
       401:unauthenticated,
-      409:authError('Account state changed concurrently; nothing was changed',['ACCOUNT_CONFLICT']),
+      409:authError('동시 요청으로 계정 상태가 변경되어 처리하지 않음',['ACCOUNT_CONFLICT']),
       429:rateLimited,
     }},
 };

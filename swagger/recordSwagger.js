@@ -5,28 +5,28 @@ const recordSwaggerSpec = {
   info: {
     title: 'Content Record API',
     version: '1.0.0',
-    description: 'APIs for scene records, overall reviews, and episode records.',
+    description: '명장면·총평·회차 감상 기록 API 명세',
   },
   servers: [
     {
       url: publicBaseUrl,
-      description: 'Current server',
+      description: '현재 서버',
     },
   ],
   tags: [
     {
-      name: 'Content Records',
+      name: '감상 기록',
     },
   ],
   paths: {
     '/api/emotions': {
       get: {
-        tags: ['Content Records'],
-        summary: 'Get emotion options',
-        description: 'Returns the fixed five emotion chip options used by episode record forms.',
+        tags: ['감상 기록'],
+        summary: '감정 선택지 조회',
+        description: '회차 감상 기록에서 사용하는 감정 칩 5종을 반환합니다.',
         responses: {
           200: {
-            description: 'Emotion option list',
+            description: '감정 선택지 목록 반환 성공',
             content: {
               'application/json': {
                 schema: {
@@ -42,15 +42,15 @@ const recordSwaggerSpec = {
               },
             },
           },
-          500: { description: 'Database error' },
+          500: { description: 'DB 오류' },
         },
       },
     },
     '/api/contents/{contentId}/records': {
       get: {
-        tags: ['Content Records'],
-        summary: 'Get all records for content',
-        description: 'Returns the latest 5 overall reviews, latest 5 scene records, and latest 5 episode records for one user and content. Use this to initialize the record tab on the content detail page.',
+        tags: ['감상 기록'],
+        summary: '작품별 내 감상 기록 모아보기',
+        description: '한 사용자와 작품에 대한 최신 총평·명장면·회차 기록을 종류별로 최대 5개씩 반환합니다. 작품 상세 화면의 기록 탭을 처음 표시할 때 사용합니다.',
         parameters: [
           { $ref: '#/components/parameters/contentId' },
           {
@@ -62,7 +62,7 @@ const recordSwaggerSpec = {
         ],
         responses: {
           200: {
-            description: 'Grouped content records',
+            description: '종류별 감상 기록 반환 성공',
             content: {
               'application/json': {
                 schema: {
@@ -88,16 +88,16 @@ const recordSwaggerSpec = {
               },
             },
           },
-          400: { description: 'Invalid request' },
-          500: { description: 'Database error' },
+          400: { description: '잘못된 요청' },
+          500: { description: 'DB 오류' },
         },
       },
     },
     '/api/records/contents': {
       get: {
-        tags: ['Content Records'],
-        summary: 'Get my recorded contents',
-        description: 'Returns paginated contents that have at least one record by the given user. Each content includes record counts and the latest record timestamp.',
+        tags: ['감상 기록'],
+        summary: '내 기록이 있는 작품 목록 조회',
+        description: '사용자 본인의 기록이 하나 이상 있는 작품을 페이지별로 반환합니다. 각 작품에는 기록 수와 최근 기록 시각이 포함됩니다.',
         parameters: [
           {
             name: 'userId',
@@ -110,7 +110,7 @@ const recordSwaggerSpec = {
         ],
         responses: {
           200: {
-            description: 'Recorded content list',
+            description: '기록한 작품 목록 반환 성공',
             content: {
               'application/json': {
                 schema: {
@@ -130,21 +130,21 @@ const recordSwaggerSpec = {
               },
             },
           },
-          400: { description: 'Invalid request' },
-          500: { description: 'Database error' },
+          400: { description: '잘못된 요청' },
+          500: { description: 'DB 오류' },
         },
       },
     },
     '/api/contents/{contentId}/watch-status': {
       put: {
-        tags: ['Content Records'],
-        summary: 'Set content watch status',
-        description: 'Sets one user status for one content. The same user/content pair is updated when it already exists.',
+        tags: ['감상 기록'],
+        summary: '작품 시청 상태 저장',
+        description: '사용자별 작품 시청 상태를 저장합니다. 같은 사용자·작품의 상태가 이미 있으면 수정합니다.',
         parameters: [{ $ref: '#/components/parameters/contentId' }],
         requestBody: { $ref: '#/components/requestBodies/WatchStatus' },
         responses: {
           200: {
-            description: 'Watch status saved',
+            description: '시청 상태 저장 성공',
             content: {
               'application/json': {
                 schema: {
@@ -160,61 +160,61 @@ const recordSwaggerSpec = {
               },
             },
           },
-          400: { description: 'Invalid request or status' },
-          500: { description: 'Database error' },
+          400: { description: '요청 또는 시청 상태 값 오류' },
+          500: { description: 'DB 오류' },
         },
       },
     },
     '/api/contents/{contentId}/scene-records': {
       post: {
-        tags: ['Content Records'],
-        summary: 'Create scene record',
+        tags: ['감상 기록'],
+        summary: '명장면 기록 작성',
         parameters: [{ $ref: '#/components/parameters/contentId' }],
         requestBody: { $ref: '#/components/requestBodies/SceneRecord' },
-        responses: { 201: { description: 'Created' }, 400: { description: 'Invalid request' }, 500: { description: 'Database error' } },
+        responses: { 201: { description: '생성 성공' }, 400: { description: '잘못된 요청' }, 500: { description: 'DB 오류' } },
       },
       get: {
-        tags: ['Content Records'],
-        summary: 'Get scene records',
+        tags: ['감상 기록'],
+        summary: '명장면 기록 목록 조회',
         parameters: [
           { $ref: '#/components/parameters/contentId' },
           { $ref: '#/components/parameters/userId' },
           { $ref: '#/components/parameters/page' },
           { $ref: '#/components/parameters/size' },
         ],
-        responses: { 200: { description: 'Scene record list' }, 400: { description: 'Invalid request' }, 500: { description: 'Database error' } },
+        responses: { 200: { description: '명장면 기록 목록 반환 성공' }, 400: { description: '잘못된 요청' }, 500: { description: 'DB 오류' } },
       },
     },
     '/api/scene-records/{sceneRecordId}': {
       patch: {
-        tags: ['Content Records'],
-        summary: 'Update scene record',
+        tags: ['감상 기록'],
+        summary: '명장면 기록 수정',
         parameters: [{ $ref: '#/components/parameters/sceneRecordId' }],
         requestBody: { $ref: '#/components/requestBodies/SceneRecordPatch' },
-        responses: { 200: { description: 'Updated' }, 404: { description: 'Not found' }, 500: { description: 'Database error' } },
+        responses: { 200: { description: '수정 성공' }, 404: { description: '대상 없음' }, 500: { description: 'DB 오류' } },
       },
       delete: {
-        tags: ['Content Records'],
-        summary: 'Delete scene record',
+        tags: ['감상 기록'],
+        summary: '명장면 기록 삭제',
         parameters: [{ $ref: '#/components/parameters/sceneRecordId' }],
-        responses: { 200: { description: 'Deleted' }, 404: { description: 'Not found' }, 500: { description: 'Database error' } },
+        responses: { 200: { description: '삭제 성공' }, 404: { description: '대상 없음' }, 500: { description: 'DB 오류' } },
       },
     },
     '/api/contents/{contentId}/overall-reviews': {
       post: {
-        tags: ['Content Records'],
-        summary: 'Create overall review',
+        tags: ['감상 기록'],
+        summary: '총평 작성',
         parameters: [{ $ref: '#/components/parameters/contentId' }],
         requestBody: { $ref: '#/components/requestBodies/OverallReview' },
         responses: {
-          201: { description: 'Created' },
-          400: { description: 'Invalid request or unknown emotionIds' },
-          500: { description: 'Database error' },
+          201: { description: '생성 성공' },
+          400: { description: '잘못된 요청 또는 알 수 없는 emotionIds' },
+          500: { description: 'DB 오류' },
         },
       },
       get: {
-        tags: ['Content Records'],
-        summary: 'Get overall reviews',
+        tags: ['감상 기록'],
+        summary: '총평 목록 조회',
         parameters: [
           { $ref: '#/components/parameters/contentId' },
           { $ref: '#/components/parameters/userId' },
@@ -222,48 +222,48 @@ const recordSwaggerSpec = {
           { $ref: '#/components/parameters/size' },
         ],
         responses: {
-          200: { description: 'Overall review list, including emotionIds (empty array when none)', content: { 'application/json': { schema: { $ref: '#/components/schemas/OverallReviewListResponse' } } } },
-          400: { description: 'Invalid request' },
-          500: { description: 'Database error' },
+          200: { description: '총평 목록 반환 성공. emotionIds를 포함하며 선택한 감정이 없으면 빈 배열입니다.', content: { 'application/json': { schema: { $ref: '#/components/schemas/OverallReviewListResponse' } } } },
+          400: { description: '잘못된 요청' },
+          500: { description: 'DB 오류' },
         },
       },
     },
     '/api/overall-reviews/{overallReviewId}': {
       get: {
-        tags: ['Content Records'],
-        summary: 'Get overall review',
+        tags: ['감상 기록'],
+        summary: '총평 조회',
         parameters: [{ $ref: '#/components/parameters/overallReviewId' }],
         responses: {
-          200: { description: 'Overall review with emotionIds', content: { 'application/json': { schema: { $ref: '#/components/schemas/OverallReviewDetailResponse' } } } },
-          404: { description: 'Not found' },
-          500: { description: 'Database error' },
+          200: { description: 'emotionIds를 포함한 총평 반환 성공', content: { 'application/json': { schema: { $ref: '#/components/schemas/OverallReviewDetailResponse' } } } },
+          404: { description: '대상 없음' },
+          500: { description: 'DB 오류' },
         },
       },
       patch: {
-        tags: ['Content Records'],
-        summary: 'Update overall review',
+        tags: ['감상 기록'],
+        summary: '총평 수정',
         parameters: [{ $ref: '#/components/parameters/overallReviewId' }],
         requestBody: { $ref: '#/components/requestBodies/OverallReviewPatch' },
-        responses: { 200: { description: 'Updated' }, 404: { description: 'Not found' }, 500: { description: 'Database error' } },
+        responses: { 200: { description: '수정 성공' }, 404: { description: '대상 없음' }, 500: { description: 'DB 오류' } },
       },
       delete: {
-        tags: ['Content Records'],
-        summary: 'Delete overall review',
+        tags: ['감상 기록'],
+        summary: '총평 삭제',
         parameters: [{ $ref: '#/components/parameters/overallReviewId' }],
-        responses: { 200: { description: 'Deleted' }, 404: { description: 'Not found' }, 500: { description: 'Database error' } },
+        responses: { 200: { description: '삭제 성공' }, 404: { description: '대상 없음' }, 500: { description: 'DB 오류' } },
       },
     },
     '/api/contents/{contentId}/episode-records': {
       post: {
-        tags: ['Content Records'],
-        summary: 'Create episode record',
+        tags: ['감상 기록'],
+        summary: '회차 감상 기록 작성',
         parameters: [{ $ref: '#/components/parameters/contentId' }],
         requestBody: { $ref: '#/components/requestBodies/EpisodeRecord' },
-        responses: { 201: { description: 'Created' }, 400: { description: 'Invalid request' }, 500: { description: 'Database error' } },
+        responses: { 201: { description: '생성 성공' }, 400: { description: '잘못된 요청' }, 500: { description: 'DB 오류' } },
       },
       get: {
-        tags: ['Content Records'],
-        summary: 'Get episode records',
+        tags: ['감상 기록'],
+        summary: '회차 감상 기록 목록 조회',
         parameters: [
           { $ref: '#/components/parameters/contentId' },
           { $ref: '#/components/parameters/userId' },
@@ -271,22 +271,22 @@ const recordSwaggerSpec = {
           { $ref: '#/components/parameters/page' },
           { $ref: '#/components/parameters/size' },
         ],
-        responses: { 200: { description: 'Episode record list' }, 400: { description: 'Invalid request' }, 500: { description: 'Database error' } },
+        responses: { 200: { description: '회차 감상 기록 목록 반환 성공' }, 400: { description: '잘못된 요청' }, 500: { description: 'DB 오류' } },
       },
     },
     '/api/episode-records/{episodeRecordId}': {
       patch: {
-        tags: ['Content Records'],
-        summary: 'Update episode record',
+        tags: ['감상 기록'],
+        summary: '회차 감상 기록 수정',
         parameters: [{ $ref: '#/components/parameters/episodeRecordId' }],
         requestBody: { $ref: '#/components/requestBodies/EpisodeRecordPatch' },
-        responses: { 200: { description: 'Updated' }, 404: { description: 'Not found' }, 500: { description: 'Database error' } },
+        responses: { 200: { description: '수정 성공' }, 404: { description: '대상 없음' }, 500: { description: 'DB 오류' } },
       },
       delete: {
-        tags: ['Content Records'],
-        summary: 'Delete episode record',
+        tags: ['감상 기록'],
+        summary: '회차 감상 기록 삭제',
         parameters: [{ $ref: '#/components/parameters/episodeRecordId' }],
-        responses: { 200: { description: 'Deleted' }, 404: { description: 'Not found' }, 500: { description: 'Database error' } },
+        responses: { 200: { description: '삭제 성공' }, 404: { description: '대상 없음' }, 500: { description: 'DB 오류' } },
       },
     },
   },
@@ -322,7 +322,7 @@ const recordSwaggerSpec = {
           userId: { type: 'integer', example: 1 },
           contentId: { type: 'integer', example: 1 },
           reviewText: { type: 'string', example: 'Great movie' },
-          emotionIds: { type: 'array', items: { type: 'integer' }, example: [1, 3], description: 'Emotion IDs attached to this overall review. Empty when no emotions are selected.' },
+          emotionIds: { type: 'array', items: { type: 'integer' }, example: [1, 3], description: '총평에 저장된 감정 ID 목록. 선택한 감정이 없으면 빈 배열입니다.' },
           createdAt: { type: 'string', format: 'date-time' },
           updatedAt: { type: 'string', format: 'date-time' },
         },
@@ -382,7 +382,7 @@ const recordSwaggerSpec = {
         type: 'string',
         enum: ['WANT_TO_WATCH', 'WATCHING', 'WATCHED', 'DROPPED', 'NOT_INTERESTED'],
         example: 'WATCHING',
-        description: '보고싶어요, 보는 중, 다 봄, 하차, 관심없음 also accepted in requests.',
+        description: '요청 시 보고싶어요, 보는 중, 다 봄, 하차, 관심없음도 사용할 수 있습니다.',
       },
     },
     parameters: {
@@ -405,11 +405,11 @@ const recordSwaggerSpec = {
       },
       OverallReview: {
         required: true,
-        content: { 'application/json': { schema: { type: 'object', required: ['userId', 'reviewText'], properties: { userId: { type: 'integer', example: 1 }, reviewText: { type: 'string', example: '전체적으로 좋았다.' }, emotionIds: { type: 'array', items: { type: 'integer', minimum: 1 }, uniqueItems: true, example: [1, 3], description: 'Optional. Omit or send [] for no emotions.' } } } } },
+        content: { 'application/json': { schema: { type: 'object', required: ['userId', 'reviewText'], properties: { userId: { type: 'integer', example: 1 }, reviewText: { type: 'string', example: '전체적으로 좋았다.' }, emotionIds: { type: 'array', items: { type: 'integer', minimum: 1 }, uniqueItems: true, example: [1, 3], description: '선택 필드. 감정을 선택하지 않으면 생략하거나 []를 보냅니다.' } } } } },
       },
       OverallReviewPatch: {
         required: true,
-        content: { 'application/json': { schema: { type: 'object', required: ['reviewText'], description: 'emotionIds omitted preserves current emotions; [] clears all emotions.', properties: { reviewText: { type: 'string', example: '수정된 총평' }, emotionIds: { type: 'array', items: { type: 'integer', minimum: 1 }, uniqueItems: true, example: [2] } } } } },
+        content: { 'application/json': { schema: { type: 'object', required: ['reviewText'], description: 'emotionIds를 생략하면 기존 감정을 유지하고 []를 보내면 모두 해제합니다.', properties: { reviewText: { type: 'string', example: '수정된 총평' }, emotionIds: { type: 'array', items: { type: 'integer', minimum: 1 }, uniqueItems: true, example: [2] } } } } },
       },
       EpisodeRecord: {
         required: true,

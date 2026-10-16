@@ -8,12 +8,12 @@ const options = {
     info: {
       title: 'Contents API',
       version: '1.0.0',
-      description: 'Movie and drama content list API documentation',
+      description: '영화·드라마 콘텐츠 목록 API 명세',
     },
     servers: [
       {
         url: publicBaseUrl,
-        description: 'Current server',
+        description: '현재 서버',
       },
     ],
   },

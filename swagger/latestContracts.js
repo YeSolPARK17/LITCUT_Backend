@@ -34,7 +34,7 @@ module.exports = spec => {
   spec.paths['/api/auth/social/signup'].post.description = '미가입 소셜 로그인에서 받은 socialSignupToken과 nickname으로 가입합니다(201 Tokens). SMS 인증은 필수가 아닙니다. name/birthDate/gender는 선택 필드이며 null을 허용합니다. grant는 만료·일회성이고 닉네임 중복은 409 NICKNAME_UNAVAILABLE입니다. 가입 직후 온보딩 프로필이 없으므로 GET /api/onboarding은 REQUIRED입니다.';
   const refresh = spec.paths['/api/auth/token/refresh'].post;
   refresh.description = '43자 base64url refreshToken을 보내 새 accessToken/refreshToken으로 교체합니다. 이미 사용한 refreshToken을 다시 보내면 세션을 해지하고 INVALID_REFRESH_TOKEN(401)을 반환합니다. 형식 오류는 INVALID_TOKEN(401)입니다.';
-  refresh.responses['401'] = { description: 'INVALID_TOKEN / INVALID_REFRESH_TOKEN', ...json(ref('AuthError'), examples(['INVALID_TOKEN', 'INVALID_REFRESH_TOKEN'])) };
+  refresh.responses['401'] = { description: '토큰 형식 오류 또는 유효하지 않은 Refresh Token(INVALID_TOKEN / INVALID_REFRESH_TOKEN)', ...json(ref('AuthError'), examples(['INVALID_TOKEN', 'INVALID_REFRESH_TOKEN'])) };
   spec.paths['/api/auth/me'].get.description = 'JWT 인증 사용자 프로필만 반환합니다. user.id는 문자열이고 name/birthDate/gender/profileImageUrl은 값이 없으면 null입니다. 전화번호·이메일·온보딩 상태·비밀정보는 포함하지 않습니다. 온보딩 상태는 GET /api/onboarding으로 조회합니다.';
 
   // ── Onboarding (services/onboardingService.js, controllers/onboardingController.js, routes/onboardingRoutes.js)
@@ -133,8 +133,8 @@ module.exports = spec => {
     source: { type: 'string', enum: ['DB', 'TMDB_SAVED_TO_DB'] },
     upstream: { type: 'object', description: 'source=TMDB_SAVED_TO_DB일 때만', properties: { totalElements: { type: 'integer' }, totalPages: { type: 'integer' } } },
   });
-  search.responses['400'] = { description: 'INVALID_PAGE / INVALID_SIZE / INVALID_FILTER / INVALID_SORT', ...json(ref('ApiError'), examples(['INVALID_PAGE', 'INVALID_SIZE', 'INVALID_FILTER', 'INVALID_SORT'])) };
-  search.responses['500'] = { description: 'CONTENT_LOOKUP_ERROR', ...json(ref('ApiError'), examples(['CONTENT_LOOKUP_ERROR'])) };
+  search.responses['400'] = { description: '페이지·크기·필터·정렬 값 오류(INVALID_PAGE / INVALID_SIZE / INVALID_FILTER / INVALID_SORT)', ...json(ref('ApiError'), examples(['INVALID_PAGE', 'INVALID_SIZE', 'INVALID_FILTER', 'INVALID_SORT'])) };
+  search.responses['500'] = { description: '콘텐츠 목록 조회 실패(CONTENT_LOOKUP_ERROR)', ...json(ref('ApiError'), examples(['CONTENT_LOOKUP_ERROR'])) };
 
   // ── Home (controllers/contentController.js getHomeView, services/homeService.js)
   const home = spec.paths['/api/home'].get;
@@ -143,10 +143,11 @@ module.exports = spec => {
     oneOf: [{ type: 'integer', minimum: 1 }, { type: 'string', pattern: '^[1-9][0-9]*$' }],
     description: '사용자 행이 있으면 DB의 정수 ID, 없으면 토큰의 사용자 ID 문자열',
   };
-  home.responses['500'] = { description: 'HOME_LOOKUP_ERROR', ...json(ref('ApiError'), examples(['HOME_LOOKUP_ERROR'])) };
+  home.responses['500'] = { description: '홈 화면 조회 실패(HOME_LOOKUP_ERROR)', ...json(ref('ApiError'), examples(['HOME_LOOKUP_ERROR'])) };
 
   // ── Content detail (getContentPageDetail, services/tmdbClient.js, services/ottProviders.js)
   const detail = spec.paths['/api/contents/{contentType}/{contentId}/detail'].get;
+  detail.description += ' OTT 로고는 응답 ottProviders의 name·logoUrl을 사용하며 KR 구독형 flatrate만 표시합니다. AVAILABLE은 목록 있음, EMPTY는 정보 없음, ERROR는 선택적 OTT 조회 실패입니다. EMPTY·ERROR여도 작품 상세를 표시하고 없는 플랫폼을 생성하지 않습니다. 클릭은 검증된 watchUrl 또는 fallbackUrl만 사용하며 둘 다 null이면 비활성화합니다. 시청 제공 정보의 출처를 JustWatch로 표기해야 합니다.';
   detail.description += ' contentId는 내부 ID 조회를 우선하고 없으면 TMDB ID로 해석합니다. 응답 content.contentId는 내부 DB ID, tmdbId는 TMDB ID입니다. content.genres는 TMDB 장르 객체이며 온보딩 genreIds와 다릅니다. ottProviders는 KR flatrate만이고 watchUrl은 공식 링크 매핑이 없어 null입니다(fallbackUrl 사용).';
   const detailProps = detail.responses['200'].content['application/json'].schema.properties;
   if (detailProps.myRecord) detailProps.myRecord.description = '공개 상세에서는 항상 null';
@@ -166,7 +167,7 @@ module.exports = spec => {
     const op = spec.paths[`/api/${resource}/{${id}}`].get;
     op.responses['200'] = { description: '본인 소유의 삭제되지 않은 기록. 응답 키는 record입니다.', ...json({ type: 'object', required: ['success', 'record'], properties: { success: { type: 'boolean', enum: [true] }, record: ref(schema) } }) };
     op.responses['400'] = { description: 'INVALID_REQUEST: 기록 ID 형식 오류', ...json(ref('ApiError'), examples(['INVALID_REQUEST'])) };
-    op.responses['500'] = { description: 'DATABASE_ERROR', ...json(ref('ApiError'), examples(['DATABASE_ERROR'])) };
+    op.responses['500'] = { description: 'DB 처리 오류(DATABASE_ERROR)', ...json(ref('ApiError'), examples(['DATABASE_ERROR'])) };
   }
   const scene = spec.components.requestBodies.SceneRecord.content['application/json'].schema;
   scene.required = ['sceneTitle', 'sceneTime'];
@@ -176,7 +177,7 @@ module.exports = spec => {
       const op = spec.paths[path]?.[method];
       if (!op) continue;
       op.description = `${op.description || ''} emotionIds는 서로 다른 양의 정수 배열입니다. 생성 시 생략하면 [], 수정 시 생략하면 유지, []이면 모두 해제합니다. 존재하지 않는 감정 ID는 INVALID_EMOTION_IDS(400)입니다.`.trim();
-      op.responses['400'] = { description: 'INVALID_REQUEST / INVALID_EMOTION_IDS', ...json(ref('ApiError'), examples(['INVALID_REQUEST', 'INVALID_EMOTION_IDS'])) };
+      op.responses['400'] = { description: '요청 값 또는 감정 ID 오류(INVALID_REQUEST / INVALID_EMOTION_IDS)', ...json(ref('ApiError'), examples(['INVALID_REQUEST', 'INVALID_EMOTION_IDS'])) };
     }
   }
 };
