@@ -85,7 +85,30 @@ const schemas = {
           genres: { type: 'array', items: idLabel },
           moodCodes: { type: 'array', items: codeLabel },
           ottProviders: { type: 'array', items: idLabel },
-          interestedContents: { type: 'object' },
+          interestedContents: {
+            type: 'object',
+            description: 'One page of selectable contents (soft-deleted contents excluded), filtered by contentQuery/contentType.',
+            properties: {
+              contents: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    contentId: { type: 'string', pattern: '^[1-9][0-9]*$', description: 'Internal content ID as a decimal string (BIGINT-safe); send it in interestedContentIds.' },
+                    title: { type: 'string' },
+                    contentType: { type: 'string', enum: ['MOVIE', 'DRAMA'] },
+                    releaseYear: { type: 'integer', nullable: true },
+                    posterUrl: { type: 'string', nullable: true },
+                  },
+                },
+              },
+              page: { type: 'integer', minimum: 0 },
+              size: { type: 'integer', minimum: 1, maximum: 50 },
+              totalElements: { type: 'integer', minimum: 0 },
+              totalPages: { type: 'integer', minimum: 0 },
+              hasNext: { type: 'boolean' },
+            },
+          },
         },
       },
     },
