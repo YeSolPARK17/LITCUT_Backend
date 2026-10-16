@@ -1,0 +1,29 @@
+# Keep local datasets until their exact sources and redistribution rights are verified.
+/data/raw/*
+!/data/raw/README.md
+/data/processed/*
+!/data/processed/README.md
+/mapping/*.csv
+/mapping/backups/
+/output/
+# Historical reports contain dataset-derived examples. Preserve locally only.
+/reports/*.md
+!/reports/execution_validation.md
+# Python environments, caches, serialized models and private configuration.
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.cache/
+*.pkl
+*.pickle
+*.joblib
+*.npy
+*.npz
+*.h5
+*.onnx
+.env
+.env.*
+*.log

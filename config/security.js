@@ -5,27 +5,36 @@ const parseList = (value) => (value || '')
   .map((item) => item.trim())
   .filter(Boolean);
 
-const corsOrigins = parseList(process.env.CORS_ORIGINS || '*');
-const corsCredentials = process.env.CORS_CREDENTIALS === 'true';
-
-const isOriginAllowed = (origin) => {
-  if (!origin) {
-    return true;
+const isExplicitOrigin = (value) => {
+  try {
+    const url = new URL(value);
+    return ['http:', 'https:'].includes(url.protocol)
+      && !value.includes('*') && url.origin === value;
+  } catch {
+    return false;
   }
-
-  return corsOrigins.includes('*') || corsOrigins.includes(origin);
 };
 
-const corsMiddleware = cors({
-  origin(origin, callback) {
-    callback(null, isOriginAllowed(origin));
-  },
-  credentials: corsCredentials,
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
-  exposedHeaders: ['X-Request-Id'],
-  maxAge: 600,
-});
+const createCorsMiddleware = (env = process.env) => {
+  const production = env.NODE_ENV === 'production';
+  let origins = parseList(env.CORS_ORIGINS || (production ? '' : '*'));
+  // Fail closed for the entire production allowlist, including mixed valid/invalid lists.
+  // Requests without Origin (native clients) continue; this is NOT authorization.
+  if (production && !origins.every(isExplicitOrigin)) origins = [];
+
+  return cors({
+    origin(origin, callback) {
+      callback(null, !origin || origins.includes(origin) || (!production && origins.includes('*')));
+    },
+    credentials: env.CORS_CREDENTIALS === 'true',
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id', 'x-image-upload-key'],
+    exposedHeaders: ['X-Request-Id'],
+    maxAge: 600,
+  });
+};
+
+const corsMiddleware = createCorsMiddleware();
 
 const securityHeaders = (req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -37,6 +46,7 @@ const securityHeaders = (req, res, next) => {
 };
 
 module.exports = {
+  createCorsMiddleware,
   corsMiddleware,
   securityHeaders,
 };

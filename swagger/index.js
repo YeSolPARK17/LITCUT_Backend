@@ -545,6 +545,19 @@ const swaggerSpec = {
       },
     },
     '/api/overall-reviews/{overallReviewId}': {
+      get: {
+        tags: ['총평'],
+        summary: '총평 단건 조회',
+        parameters: [{ $ref: '#/components/parameters/overallReviewId' }],
+        responses: {
+          200: {
+            description: '감정 ID 배열을 포함한 총평',
+            content: { 'application/json': { schema: { type: 'object', properties: { success: { type: 'boolean', example: true }, record: { $ref: '#/components/schemas/OverallReviewRecord' } } } } },
+          },
+          404: { description: '총평을 찾을 수 없음' },
+          500: { description: '서버 오류' },
+        },
+      },
       patch: {
         tags: ['총평'],
         summary: '총평 수정',
@@ -792,6 +805,7 @@ const swaggerSpec = {
           userId: { type: 'integer', example: 1 },
           contentId: { type: 'integer', example: 1 },
           reviewText: { type: 'string', description: '감상평 내용', example: '전반적으로 몰입도가 높고 연출이 뛰어난 작품' },
+          emotionIds: { type: 'array', items: { type: 'integer', minimum: 1 }, uniqueItems: true, description: '총평에 연결된 감정 ID. 감정이 없으면 빈 배열.', example: [1, 3] },
           createdAt: { type: 'string', format: 'date-time' },
           updatedAt: { type: 'string', format: 'date-time' },
         },
@@ -892,6 +906,7 @@ const swaggerSpec = {
               properties: {
                 userId: { type: 'integer', example: 1, description: '사용자 ID' },
                 reviewText: { type: 'string', example: '전체적으로 인상적인 작품이었습니다.', description: '총평 내용' },
+                emotionIds: { type: 'array', items: { type: 'integer', minimum: 1 }, uniqueItems: true, example: [1, 3], description: '선택 항목. 생략 또는 빈 배열은 감정 없음.' },
               },
             },
           },
@@ -904,8 +919,10 @@ const swaggerSpec = {
             schema: {
               type: 'object',
               required: ['reviewText'],
+              description: 'emotionIds를 생략하면 기존 감정을 유지하고, 빈 배열을 보내면 전체 해제합니다.',
               properties: {
                 reviewText: { type: 'string', example: '수정된 총평 내용입니다.', description: '수정할 총평 내용' },
+                emotionIds: { type: 'array', items: { type: 'integer', minimum: 1 }, uniqueItems: true, example: [2], description: '교체할 감정 ID 목록' },
               },
             },
           },
@@ -969,4 +986,18 @@ const swaggerSpec = {
   },
 };
 
+const auth = require('./authSwagger');
+swaggerSpec.tags.push({name:'Auth',description:'Phone authentication and verified social identities'});
+Object.assign(swaggerSpec.paths,auth.paths);
+swaggerSpec.tags.push({name:'Favorites',description:'User-scoped favorites with explicit TMDB identities'});
+Object.assign(swaggerSpec.paths,require('./favoriteSwagger'));
+swaggerSpec.components ||= {};
+swaggerSpec.components.schemas = {...swaggerSpec.components.schemas,...auth.schemas};
+swaggerSpec.components.securitySchemes = {...swaggerSpec.components.securitySchemes,bearerAuth:{type:'http',scheme:'bearer',bearerFormat:'JWT'}};
+require('./authorizationSwagger')(swaggerSpec);
+const { imageSwaggerPaths, imageSwaggerComponents } = require('./imageSwagger');
+swaggerSpec.tags.push({ name: 'S3 이미지', description: 'Development-only scene image API' });
+Object.assign(swaggerSpec.paths, imageSwaggerPaths);
+Object.assign(swaggerSpec.components.securitySchemes, imageSwaggerComponents.securitySchemes);
+Object.assign(swaggerSpec.components.schemas, imageSwaggerComponents.schemas);
 module.exports = swaggerSpec;

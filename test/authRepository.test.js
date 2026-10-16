@@ -1,0 +1,25 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createAuthRepository } = require('../repositories/authRepository');
+test('auth SQL binds injection payloads and preserves UTC/big integer IDs',async()=>{
+  const calls=[];const pool={async execute(options,args){calls.push({options,args});return [[{user_id:'9007199254740993'}]];}};
+  const repo=createAuthRepository(pool);const attack="x' OR 1=1 --";
+  const user=await repo.userByPhone(attack);assert.equal(user.user_id,'9007199254740993');assert(!calls[0].options.sql.includes(attack));assert.deepEqual(calls[0].args,[attack]);assert.equal(calls[0].options.timezone,'Z');assert.equal(calls[0].options.bigNumberStrings,true);
+  await repo.addProof('hash','phone','SIGNUP',new Date('2026-10-04T01:02:03.456Z'));
+  assert.equal(calls[1].args[3],'2026-10-04 01:02:03.456');
+});
+
+test('social signup has no verified phone timestamp; phone signup binds verified identity',async()=>{
+  const calls=[];const repo=createAuthRepository({async execute(options,args){calls.push({options,args});return [{insertId:1}];}});
+  await repo.createUser({nickname:'social',phone:null,name:null,birthDate:null,gender:null},null);
+  assert.match(calls[0].options.sql,/CASE WHEN \? IS NULL THEN NULL ELSE UTC_TIMESTAMP/);
+  assert.deepEqual(calls[0].args,[null,'social',null,null,null,null,null]);
+  await repo.createUser({nickname:'phone',phone:'01000000000',name:null,birthDate:null,gender:null},null);
+  assert.deepEqual(calls[1].args,[null,'phone','01000000000','01000000000',null,null,null]);
+});
+test('auth transactions commit successful work, roll back errors, always release',async()=>{
+  const events=[];const connection={async beginTransaction(){events.push('begin');},async commit(){events.push('commit');},async rollback(){events.push('rollback');},release(){events.push('release');}};
+  const repo=createAuthRepository({async getConnection(){return connection;}});
+  assert.equal(await repo.transaction(async db=>{assert.equal(db,connection);return 7;}),7);
+  await assert.rejects(()=>repo.transaction(async()=>{throw new Error('synthetic');}));assert.deepEqual(events,['begin','commit','release','begin','rollback','release']);
+});

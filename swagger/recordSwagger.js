@@ -206,7 +206,11 @@ const recordSwaggerSpec = {
         summary: 'Create overall review',
         parameters: [{ $ref: '#/components/parameters/contentId' }],
         requestBody: { $ref: '#/components/requestBodies/OverallReview' },
-        responses: { 201: { description: 'Created' }, 400: { description: 'Invalid request' }, 500: { description: 'Database error' } },
+        responses: {
+          201: { description: 'Created' },
+          400: { description: 'Invalid request or unknown emotionIds' },
+          500: { description: 'Database error' },
+        },
       },
       get: {
         tags: ['Content Records'],
@@ -217,10 +221,24 @@ const recordSwaggerSpec = {
           { $ref: '#/components/parameters/page' },
           { $ref: '#/components/parameters/size' },
         ],
-        responses: { 200: { description: 'Overall review list' }, 400: { description: 'Invalid request' }, 500: { description: 'Database error' } },
+        responses: {
+          200: { description: 'Overall review list, including emotionIds (empty array when none)', content: { 'application/json': { schema: { $ref: '#/components/schemas/OverallReviewListResponse' } } } },
+          400: { description: 'Invalid request' },
+          500: { description: 'Database error' },
+        },
       },
     },
     '/api/overall-reviews/{overallReviewId}': {
+      get: {
+        tags: ['Content Records'],
+        summary: 'Get overall review',
+        parameters: [{ $ref: '#/components/parameters/overallReviewId' }],
+        responses: {
+          200: { description: 'Overall review with emotionIds', content: { 'application/json': { schema: { $ref: '#/components/schemas/OverallReviewDetailResponse' } } } },
+          404: { description: 'Not found' },
+          500: { description: 'Database error' },
+        },
+      },
       patch: {
         tags: ['Content Records'],
         summary: 'Update overall review',
@@ -304,8 +322,26 @@ const recordSwaggerSpec = {
           userId: { type: 'integer', example: 1 },
           contentId: { type: 'integer', example: 1 },
           reviewText: { type: 'string', example: 'Great movie' },
+          emotionIds: { type: 'array', items: { type: 'integer' }, example: [1, 3], description: 'Emotion IDs attached to this overall review. Empty when no emotions are selected.' },
           createdAt: { type: 'string', format: 'date-time' },
           updatedAt: { type: 'string', format: 'date-time' },
+        },
+      },
+      OverallReviewListResponse: {
+        type: 'object',
+        properties: {
+          success: { type: 'boolean', example: true },
+          overallReviews: { type: 'array', items: { $ref: '#/components/schemas/OverallReviewRecord' } },
+          page: { type: 'integer', example: 0 },
+          size: { type: 'integer', example: 20 },
+          totalElements: { type: 'integer', example: 1 },
+        },
+      },
+      OverallReviewDetailResponse: {
+        type: 'object',
+        properties: {
+          success: { type: 'boolean', example: true },
+          record: { $ref: '#/components/schemas/OverallReviewRecord' },
         },
       },
       EpisodeRecord: {
@@ -369,11 +405,11 @@ const recordSwaggerSpec = {
       },
       OverallReview: {
         required: true,
-        content: { 'application/json': { schema: { type: 'object', required: ['userId', 'reviewText'], properties: { userId: { type: 'integer', example: 1 }, reviewText: { type: 'string', example: '전체적으로 좋았다.' } } } } },
+        content: { 'application/json': { schema: { type: 'object', required: ['userId', 'reviewText'], properties: { userId: { type: 'integer', example: 1 }, reviewText: { type: 'string', example: '전체적으로 좋았다.' }, emotionIds: { type: 'array', items: { type: 'integer', minimum: 1 }, uniqueItems: true, example: [1, 3], description: 'Optional. Omit or send [] for no emotions.' } } } } },
       },
       OverallReviewPatch: {
         required: true,
-        content: { 'application/json': { schema: { type: 'object', required: ['reviewText'], properties: { reviewText: { type: 'string', example: '수정된 총평' } } } } },
+        content: { 'application/json': { schema: { type: 'object', required: ['reviewText'], description: 'emotionIds omitted preserves current emotions; [] clears all emotions.', properties: { reviewText: { type: 'string', example: '수정된 총평' }, emotionIds: { type: 'array', items: { type: 'integer', minimum: 1 }, uniqueItems: true, example: [2] } } } } },
       },
       EpisodeRecord: {
         required: true,
@@ -411,4 +447,4 @@ const recordSwaggerSpec = {
   },
 };
 
-module.exports = recordSwaggerSpec;
+module.exports = require('./authorizationSwagger')(recordSwaggerSpec);

@@ -1,0 +1,35 @@
+// Transactional fake used only in tests; production always uses MySQL.
+const createMemoryRepository = () => {
+  let state = { users:[],challenges:{},proofs:{},grants:{},social:[],sessions:{},refresh:{},rates:{} };
+  let tail = Promise.resolve();
+  const repo = {
+    get state() { return state; },
+    transaction(work) {
+      const next = tail.then(async () => { const before=structuredClone(state);try{return await work(repo);}catch(e){state=before;throw e;} });
+      tail=next.catch(()=>{});return next;
+    },
+    async userByPhone(p) { return state.users.find(u=>u.phone===p)||null; },
+    async userById(id) { return state.users.find(u=>String(u.user_id)===String(id))||null; },
+    async userByNickname(n) { return state.users.find(u=>u.nickname.toLowerCase()===n.toLowerCase())||null; },
+    async createUser(p,password) {const u={...p,user_id:String(state.users.length+1),password,status:'ACTIVE',deleted_at:null};state.users.push(u);return u;},
+    async password(id,hash) {(await repo.userById(id)).password=hash;},
+    async challenge(p,purpose) {return state.challenges[p+purpose] ||= {phone:p,purpose,code_hash:'',sent_at:new Date(0),expires_at:new Date(0),attempts:0,used:true};},
+    async saveChallenge(p,purpose,hash,expires_at,sent_at) {Object.assign(await repo.challenge(p,purpose),{code_hash:hash,expires_at,sent_at,attempts:0,used:false});},
+    async attempt(p,purpose) {(await repo.challenge(p,purpose)).attempts++;},
+    async useChallenge(p,purpose) {(await repo.challenge(p,purpose)).used=true;},
+    async invalidateProofs(p,purpose) {for(const r of Object.values(state.proofs))if(r.phone===p&&r.purpose===purpose)r.consumed=true;},
+    async addProof(h,phone,purpose,expires_at) {state.proofs[h]={phone,purpose,expires_at,consumed:false};},
+    async proof(h) {return state.proofs[h]||null;}, async useProof(h) {state.proofs[h].consumed=true;},
+    async social(provider,id) {return state.social.find(s=>s.provider===provider&&s.provider_user_id===id)||null;},
+    async addSocial(user_id,provider,id) {if(state.social.some(s=>s.provider===provider&&(s.provider_user_id===id||String(s.user_id)===String(user_id))))throw Object.assign(new Error(),{code:'ER_DUP_ENTRY'});state.social.push({user_id,provider,provider_user_id:id});},
+    async addGrant(h,provider,provider_user_id,expires_at) {state.grants[h]={provider,provider_user_id,expires_at,consumed:false};},
+    async grant(h) {return state.grants[h]||null;},async useGrant(h) {state.grants[h].consumed=true;},
+    async addSession(session_id,user_id,expires_at) {state.sessions[session_id]={session_id,user_id,expires_at,revoked:false};},
+    async session(sid) {return state.sessions[sid]||null;},async revokeSession(sid) {if(state.sessions[sid])state.sessions[sid].revoked=true;},
+    async revokeUser(uid) {for(const s of Object.values(state.sessions))if(String(s.user_id)===String(uid))s.revoked=true;},
+    async addRefresh(h,session_id,expires_at) {state.refresh[h]={session_id,expires_at,used:false};},
+    async refresh(h) {return state.refresh[h]||null;},async useRefresh(h) {state.refresh[h].used=true;},
+    async rate(key,limit,seconds,now) {let r=state.rates[key];if(!r||r.expires<=now)r=state.rates[key]={hits:0,expires:new Date(+now+seconds*1000)};return ++r.hits<=limit;},
+  };return repo;
+};
+module.exports = { createMemoryRepository };

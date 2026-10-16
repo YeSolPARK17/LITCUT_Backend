@@ -43,6 +43,18 @@
     {
       "name": "회차 기록",
       "description": "드라마 회차별 감상 기록 및 감정 태그"
+    },
+    {
+      "name": "Auth",
+      "description": "Phone authentication and verified social identities"
+    },
+    {
+      "name": "S3 이미지",
+      "description": "Development-only scene image API"
+    },
+    {
+      "name": "Chat",
+      "description": "Authenticated recommendation conversations"
     }
   ],
   "paths": {
@@ -52,19 +64,8 @@
           "홈"
         ],
         "summary": "홈 화면 데이터 조회",
-        "description": "앱 홈 화면에 필요한 사용자 정보, 최근 기록, 추천 영화/드라마, 신규 컨텐츠를 한 번에 반환합니다.",
-        "parameters": [
-          {
-            "name": "userId",
-            "in": "query",
-            "required": true,
-            "description": "사용자 ID",
-            "schema": {
-              "type": "integer",
-              "example": 7
-            }
-          }
-        ],
+        "description": "Uses the authenticated user only. Legacy userId is unnecessary; a mismatched value receives 403. Foreign and missing records both receive 404.",
+        "parameters": [],
         "responses": {
           "200": {
             "description": "홈 화면 데이터 반환 성공",
@@ -130,10 +131,25 @@
           "400": {
             "description": "잘못된 요청 (userId 누락 또는 유효하지 않음)"
           },
+          "401": {
+            "description": "Access token missing, invalid, revoked or expired"
+          },
+          "403": {
+            "description": "Requested user identity differs from authenticated user"
+          },
+          "404": {
+            "description": "Resource not found or not owned by the authenticated user"
+          },
           "500": {
             "description": "서버 오류"
           }
-        }
+        },
+        "x-access-policy": "AUTH_REQUIRED",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/contents": {
@@ -269,14 +285,16 @@
           "500": {
             "description": "서버 오류"
           }
-        }
+        },
+        "x-access-policy": "PUBLIC",
+        "security": []
       },
       "post": {
         "tags": [
           "컨텐츠"
         ],
         "summary": "컨텐츠 DB 등록",
-        "description": "TMDB 컨텐츠를 앱 DB에 직접 등록합니다. 내부 관리용 API입니다.",
+        "description": "Disabled: no administrator role exists. Authenticated requests receive 403.",
         "requestBody": {
           "required": true,
           "content": {
@@ -291,12 +309,12 @@
                 "properties": {
                   "tmdbId": {
                     "type": "integer",
-                    "example": 100001,
+                    "example": 496243,
                     "description": "TMDB 컨텐츠 ID"
                   },
                   "title": {
                     "type": "string",
-                    "example": "테스트 영화"
+                    "example": "기생충"
                   },
                   "contentType": {
                     "type": "string",
@@ -308,15 +326,42 @@
                   },
                   "releaseYear": {
                     "type": "integer",
-                    "example": 2026
+                    "example": 2019,
+                    "description": "출시 연도"
+                  },
+                  "releaseDate": {
+                    "type": "string",
+                    "example": "2019-05-30",
+                    "description": "출시일 (YYYY-MM-DD)"
                   },
                   "overview": {
                     "type": "string",
-                    "example": "줄거리 설명"
+                    "example": "가난한 기택 가족이 부유한 박사장 가족 집에 들어가며 벌어지는 이야기."
                   },
                   "posterUrl": {
                     "type": "string",
-                    "example": "https://example.com/poster.jpg"
+                    "example": "https://image.tmdb.org/t/p/w500/poster.jpg"
+                  },
+                  "genres": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "example": [
+                      "드라마",
+                      "스릴러"
+                    ],
+                    "description": "장르 목록 (content_genre 테이블에 저장)"
+                  },
+                  "popularity": {
+                    "type": "number",
+                    "example": 87.5,
+                    "description": "TMDB 인기도 점수"
+                  },
+                  "voteAverage": {
+                    "type": "number",
+                    "example": 8.5,
+                    "description": "TMDB 평균 평점 (0~10)"
                   }
                 }
               }
@@ -330,10 +375,26 @@
           "400": {
             "description": "잘못된 요청 (필수 파라미터 누락)"
           },
+          "401": {
+            "description": "Access token missing, invalid, revoked or expired"
+          },
+          "403": {
+            "description": "Administrator access disabled"
+          },
+          "404": {
+            "description": "Resource not found or not owned by the authenticated user"
+          },
           "500": {
             "description": "서버 오류"
           }
-        }
+        },
+        "parameters": [],
+        "x-access-policy": "ADMIN_ONLY",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/contents/autocomplete": {
@@ -432,7 +493,9 @@
           "500": {
             "description": "서버 오류"
           }
-        }
+        },
+        "x-access-policy": "PUBLIC",
+        "security": []
       }
     },
     "/api/contents/{contentType}/{contentId}": {
@@ -478,7 +541,9 @@
           "502": {
             "description": "TMDB API 오류"
           }
-        }
+        },
+        "x-access-policy": "PUBLIC",
+        "security": []
       }
     },
     "/api/contents/{contentType}/{contentId}/detail": {
@@ -487,7 +552,7 @@
           "컨텐츠"
         ],
         "summary": "컨텐츠 페이지 전체 데이터 조회",
-        "description": "컨텐츠 상세 페이지에 필요한 모든 데이터를 한 번에 반환합니다. 컨텐츠 메타데이터, OTT 플랫폼 제공 정보, 출연진, 관련 영상, 유사 컨텐츠, 내 기록을 포함합니다.",
+        "description": "Public TMDB content metadata: content.title/contentType/posterUrl/releaseDate/releaseYear/genres/overview and related casts/videos/providers. A TMDB poster may be null. myRecord and userState remain null; fetch authenticated /me for personal data and /contents/{contentId}/records for up to 5 records per kind. Existing DB content is not automatically refreshed by this endpoint.",
         "parameters": [
           {
             "name": "contentType",
@@ -512,16 +577,6 @@
               "type": "integer",
               "example": 496243
             }
-          },
-          {
-            "name": "userId",
-            "in": "query",
-            "required": false,
-            "description": "사용자 ID (입력 시 내 기록 포함)",
-            "schema": {
-              "type": "integer",
-              "example": 1
-            }
           }
         ],
         "responses": {
@@ -541,6 +596,62 @@
                       "items": {
                         "type": "object"
                       }
+                    },
+                    "ottProviders": {
+                      "type": "array",
+                      "description": "KR subscription providers; additive to legacy watchProviders",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "providerId",
+                          "name",
+                          "logoUrl",
+                          "availabilityType",
+                          "watchUrl",
+                          "fallbackUrl"
+                        ],
+                        "properties": {
+                          "providerId": {
+                            "type": "integer",
+                            "description": "TMDB provider ID, not internal ott_id"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "logoUrl": {
+                            "type": "string",
+                            "format": "uri",
+                            "nullable": true
+                          },
+                          "availabilityType": {
+                            "type": "string",
+                            "enum": [
+                              "flatrate"
+                            ]
+                          },
+                          "watchUrl": {
+                            "type": "string",
+                            "format": "uri",
+                            "nullable": true,
+                            "description": "Always null until verified official DB mapping exists"
+                          },
+                          "fallbackUrl": {
+                            "type": "string",
+                            "format": "uri",
+                            "nullable": true,
+                            "description": "Validated HTTPS TMDB KR watch-information page, not an OTT direct link"
+                          }
+                        }
+                      }
+                    },
+                    "ottProvidersStatus": {
+                      "type": "string",
+                      "enum": [
+                        "AVAILABLE",
+                        "EMPTY",
+                        "ERROR"
+                      ],
+                      "description": "ERROR is an optional provider lookup failure and is not cached"
                     },
                     "casts": {
                       "type": "array",
@@ -566,7 +677,7 @@
                     "myRecord": {
                       "type": "object",
                       "nullable": true,
-                      "description": "내 시청 기록 (userId 없으면 null)"
+                      "description": "Always null on public metadata endpoint"
                     },
                     "source": {
                       "type": "string",
@@ -583,7 +694,9 @@
           "502": {
             "description": "TMDB API 오류"
           }
-        }
+        },
+        "x-access-policy": "PUBLIC",
+        "security": []
       }
     },
     "/api/videos": {
@@ -689,7 +802,9 @@
           "500": {
             "description": "서버 오류"
           }
-        }
+        },
+        "x-access-policy": "PUBLIC",
+        "security": []
       }
     },
     "/api/emotions": {
@@ -725,7 +840,10 @@
           "500": {
             "description": "서버 오류"
           }
-        }
+        },
+        "parameters": [],
+        "x-access-policy": "PUBLIC",
+        "security": []
       }
     },
     "/api/contents/{contentId}/watch-status": {
@@ -734,7 +852,7 @@
           "시청 상태"
         ],
         "summary": "시청 상태 저장",
-        "description": "컨텐츠에 대한 사용자의 시청 상태를 저장합니다. 동일한 userId/contentId 조합이 이미 있으면 업데이트합니다. 영문/한글 상태명 모두 지원합니다.",
+        "description": "Uses the authenticated user only. Legacy userId is unnecessary; a mismatched value receives 403. Foreign and missing records both receive 404.",
         "parameters": [
           {
             "$ref": "#/components/parameters/contentId"
@@ -779,10 +897,25 @@
           "400": {
             "description": "잘못된 요청 (유효하지 않은 시청 상태)"
           },
+          "401": {
+            "description": "Access token missing, invalid, revoked or expired"
+          },
+          "403": {
+            "description": "Requested user identity differs from authenticated user"
+          },
+          "404": {
+            "description": "Resource not found or not owned by the authenticated user"
+          },
           "500": {
             "description": "서버 오류"
           }
-        }
+        },
+        "x-access-policy": "AUTH_REQUIRED",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/records/contents": {
@@ -791,23 +924,54 @@
           "감상 기록"
         ],
         "summary": "내가 기록한 컨텐츠 목록 조회",
-        "description": "해당 사용자가 명장면·총평·회차 기록 중 하나라도 작성한 컨텐츠 목록을 반환합니다. 각 컨텐츠별 기록 수와 최신 기록 시각을 포함합니다.",
+        "description": "Authenticated user records only; deleted records/content are excluded. COMPLETED means at least one active overall review; IN_PROGRESS means scene/episode records without an active overall review. No active records means no list entry. Independent of watchStatus. Ordered by firstRecordAt ASC, contentId ASC (oldest first); text/emotion edits do not reorder entries. Deleting the earliest record recalculates firstRecordAt from remaining active records. No sort parameter. Filters combine before pagination and totalElements counts filtered contents.",
         "parameters": [
-          {
-            "name": "userId",
-            "in": "query",
-            "required": true,
-            "description": "사용자 ID",
-            "schema": {
-              "type": "integer",
-              "example": 1
-            }
-          },
           {
             "$ref": "#/components/parameters/page"
           },
           {
             "$ref": "#/components/parameters/size"
+          },
+          {
+            "name": "archiveStatus",
+            "in": "query",
+            "required": false,
+            "description": "Record completion, independent of viewing status. Omit for both states.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "IN_PROGRESS",
+                "COMPLETED"
+              ]
+            }
+          },
+          {
+            "name": "contentType",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "MOVIE",
+                "DRAMA"
+              ]
+            }
+          },
+          {
+            "name": "watchStatus",
+            "in": "query",
+            "required": false,
+            "description": "Optional legacy viewing filter only; does not determine archiveStatus.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "WANT_TO_WATCH",
+                "WATCHING",
+                "WATCHED",
+                "DROPPED",
+                "NOT_INTERESTED"
+              ]
+            }
           }
         ],
         "responses": {
@@ -852,10 +1016,25 @@
           "400": {
             "description": "잘못된 요청"
           },
+          "401": {
+            "description": "Access token missing, invalid, revoked or expired"
+          },
+          "403": {
+            "description": "Requested user identity differs from authenticated user"
+          },
+          "404": {
+            "description": "Resource not found or not owned by the authenticated user"
+          },
           "500": {
             "description": "서버 오류"
           }
-        }
+        },
+        "x-access-policy": "AUTH_REQUIRED",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/contents/{contentId}/records": {
@@ -864,20 +1043,10 @@
           "감상 기록"
         ],
         "summary": "컨텐츠별 기록 미리보기 조회",
-        "description": "컨텐츠 상세 페이지의 기록 탭 초기 데이터로 사용합니다. 총평·명장면·회차 기록 각 최신 5개씩 반환합니다.",
+        "description": "Uses the authenticated user only. Legacy userId is unnecessary; a mismatched value receives 403. Foreign and missing records both receive 404.",
         "parameters": [
           {
             "$ref": "#/components/parameters/contentId"
-          },
-          {
-            "name": "userId",
-            "in": "query",
-            "required": true,
-            "description": "사용자 ID",
-            "schema": {
-              "type": "integer",
-              "example": 1
-            }
           }
         ],
         "responses": {
@@ -929,10 +1098,25 @@
           "400": {
             "description": "잘못된 요청"
           },
+          "401": {
+            "description": "Access token missing, invalid, revoked or expired"
+          },
+          "403": {
+            "description": "Requested user identity differs from authenticated user"
+          },
+          "404": {
+            "description": "Resource not found or not owned by the authenticated user"
+          },
           "500": {
             "description": "서버 오류"
           }
-        }
+        },
+        "x-access-policy": "OWNER_ONLY",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/contents/{contentId}/scene-records": {
@@ -941,7 +1125,7 @@
           "명장면 기록"
         ],
         "summary": "명장면 기록 생성",
-        "description": "컨텐츠에서 인상적인 장면을 기록합니다. 장면 제목, 재생 시간(초), 이미지 URL, 한줄 감상을 저장할 수 있습니다.",
+        "description": "Uses the authenticated user only. Legacy userId is unnecessary; a mismatched value receives 403. Foreign and missing records both receive 404.",
         "parameters": [
           {
             "$ref": "#/components/parameters/contentId"
@@ -974,23 +1158,35 @@
           "400": {
             "description": "잘못된 요청 (필수 파라미터 누락)"
           },
+          "401": {
+            "description": "Access token missing, invalid, revoked or expired"
+          },
+          "403": {
+            "description": "Requested user identity differs from authenticated user"
+          },
+          "404": {
+            "description": "Resource not found or not owned by the authenticated user"
+          },
           "500": {
             "description": "서버 오류"
           }
-        }
+        },
+        "x-access-policy": "AUTH_REQUIRED",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       },
       "get": {
         "tags": [
           "명장면 기록"
         ],
         "summary": "명장면 기록 목록 조회",
-        "description": "컨텐츠에 저장된 명장면 기록을 조회합니다. userId 입력 시 해당 사용자의 기록만 반환합니다.",
+        "description": "Uses the authenticated user only. Legacy userId is unnecessary; a mismatched value receives 403. Foreign and missing records both receive 404.",
         "parameters": [
           {
             "$ref": "#/components/parameters/contentId"
-          },
-          {
-            "$ref": "#/components/parameters/userId"
           },
           {
             "$ref": "#/components/parameters/page"
@@ -1037,10 +1233,25 @@
           "400": {
             "description": "잘못된 요청"
           },
+          "401": {
+            "description": "Access token missing, invalid, revoked or expired"
+          },
+          "403": {
+            "description": "Requested user identity differs from authenticated user"
+          },
+          "404": {
+            "description": "Resource not found or not owned by the authenticated user"
+          },
           "500": {
             "description": "서버 오류"
           }
-        }
+        },
+        "x-access-policy": "OWNER_ONLY",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/scene-records/{sceneRecordId}": {
@@ -1049,7 +1260,7 @@
           "명장면 기록"
         ],
         "summary": "명장면 기록 수정",
-        "description": "기존 명장면 기록을 부분 수정합니다. 전달된 필드만 업데이트되며, 수정할 필드를 하나 이상 포함해야 합니다.",
+        "description": "Uses the authenticated user only. Legacy userId is unnecessary; a mismatched value receives 403. Foreign and missing records both receive 404.",
         "parameters": [
           {
             "$ref": "#/components/parameters/sceneRecordId"
@@ -1082,20 +1293,32 @@
           "400": {
             "description": "잘못된 요청 (수정 필드 없음)"
           },
+          "401": {
+            "description": "Access token missing, invalid, revoked or expired"
+          },
+          "403": {
+            "description": "Requested user identity differs from authenticated user"
+          },
           "404": {
             "description": "기록을 찾을 수 없음"
           },
           "500": {
             "description": "서버 오류"
           }
-        }
+        },
+        "x-access-policy": "OWNER_ONLY",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       },
       "delete": {
         "tags": [
           "명장면 기록"
         ],
         "summary": "명장면 기록 삭제",
-        "description": "명장면 기록을 소프트 삭제합니다. (deleted_at 갱신)",
+        "description": "Uses the authenticated user only. Legacy userId is unnecessary; a mismatched value receives 403. Foreign and missing records both receive 404.",
         "parameters": [
           {
             "$ref": "#/components/parameters/sceneRecordId"
@@ -1122,11 +1345,57 @@
               }
             }
           },
+          "401": {
+            "description": "Access token missing, invalid, revoked or expired"
+          },
+          "403": {
+            "description": "Requested user identity differs from authenticated user"
+          },
           "404": {
             "description": "기록을 찾을 수 없음"
           },
           "500": {
             "description": "서버 오류"
+          }
+        },
+        "x-access-policy": "OWNER_ONLY",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "get": {
+        "tags": [
+          "Records"
+        ],
+        "summary": "Get own record",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-access-policy": "OWNER_ONLY",
+        "parameters": [
+          {
+            "name": "sceneRecordId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Own record"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Record not found or not owned"
           }
         }
       }
@@ -1137,7 +1406,7 @@
           "총평"
         ],
         "summary": "총평 생성",
-        "description": "컨텐츠에 대한 전체 감상평을 작성합니다.",
+        "description": "Uses the authenticated user only. Legacy userId is unnecessary; a mismatched value receives 403. Foreign and missing records both receive 404.",
         "parameters": [
           {
             "$ref": "#/components/parameters/contentId"
@@ -1170,23 +1439,35 @@
           "400": {
             "description": "잘못된 요청 (필수 파라미터 누락)"
           },
+          "401": {
+            "description": "Access token missing, invalid, revoked or expired"
+          },
+          "403": {
+            "description": "Requested user identity differs from authenticated user"
+          },
+          "404": {
+            "description": "Resource not found or not owned by the authenticated user"
+          },
           "500": {
             "description": "서버 오류"
           }
-        }
+        },
+        "x-access-policy": "AUTH_REQUIRED",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       },
       "get": {
         "tags": [
           "총평"
         ],
         "summary": "총평 목록 조회",
-        "description": "컨텐츠에 작성된 총평 목록을 조회합니다. userId 입력 시 해당 사용자의 총평만 반환합니다.",
+        "description": "Uses the authenticated user only. Legacy userId is unnecessary; a mismatched value receives 403. Foreign and missing records both receive 404.",
         "parameters": [
           {
             "$ref": "#/components/parameters/contentId"
-          },
-          {
-            "$ref": "#/components/parameters/userId"
           },
           {
             "$ref": "#/components/parameters/page"
@@ -1233,10 +1514,25 @@
           "400": {
             "description": "잘못된 요청"
           },
+          "401": {
+            "description": "Access token missing, invalid, revoked or expired"
+          },
+          "403": {
+            "description": "Requested user identity differs from authenticated user"
+          },
+          "404": {
+            "description": "Resource not found or not owned by the authenticated user"
+          },
           "500": {
             "description": "서버 오류"
           }
-        }
+        },
+        "x-access-policy": "OWNER_ONLY",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/overall-reviews/{overallReviewId}": {
@@ -1245,7 +1541,7 @@
           "총평"
         ],
         "summary": "총평 수정",
-        "description": "작성한 총평의 내용을 수정합니다.",
+        "description": "Uses the authenticated user only. Legacy userId is unnecessary; a mismatched value receives 403. Foreign and missing records both receive 404.",
         "parameters": [
           {
             "$ref": "#/components/parameters/overallReviewId"
@@ -1278,20 +1574,32 @@
           "400": {
             "description": "잘못된 요청 (reviewText 누락)"
           },
+          "401": {
+            "description": "Access token missing, invalid, revoked or expired"
+          },
+          "403": {
+            "description": "Requested user identity differs from authenticated user"
+          },
           "404": {
             "description": "총평을 찾을 수 없음"
           },
           "500": {
             "description": "서버 오류"
           }
-        }
+        },
+        "x-access-policy": "OWNER_ONLY",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       },
       "delete": {
         "tags": [
           "총평"
         ],
         "summary": "총평 삭제",
-        "description": "작성한 총평을 소프트 삭제합니다. (deleted_at 갱신)",
+        "description": "Uses the authenticated user only. Legacy userId is unnecessary; a mismatched value receives 403. Foreign and missing records both receive 404.",
         "parameters": [
           {
             "$ref": "#/components/parameters/overallReviewId"
@@ -1318,11 +1626,57 @@
               }
             }
           },
+          "401": {
+            "description": "Access token missing, invalid, revoked or expired"
+          },
+          "403": {
+            "description": "Requested user identity differs from authenticated user"
+          },
           "404": {
             "description": "총평을 찾을 수 없음"
           },
           "500": {
             "description": "서버 오류"
+          }
+        },
+        "x-access-policy": "OWNER_ONLY",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "get": {
+        "tags": [
+          "Records"
+        ],
+        "summary": "Get own record",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-access-policy": "OWNER_ONLY",
+        "parameters": [
+          {
+            "name": "overallReviewId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Own record"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Record not found or not owned"
           }
         }
       }
@@ -1333,7 +1687,7 @@
           "회차 기록"
         ],
         "summary": "회차 기록 생성",
-        "description": "드라마 특정 회차에 대한 감상 기록을 작성합니다. 감정 칩(emotionIds)을 함께 저장할 수 있습니다.",
+        "description": "Uses the authenticated user only. Legacy userId is unnecessary; a mismatched value receives 403. Foreign and missing records both receive 404.",
         "parameters": [
           {
             "$ref": "#/components/parameters/contentId"
@@ -1366,23 +1720,35 @@
           "400": {
             "description": "잘못된 요청 (필수 파라미터 누락)"
           },
+          "401": {
+            "description": "Access token missing, invalid, revoked or expired"
+          },
+          "403": {
+            "description": "Requested user identity differs from authenticated user"
+          },
+          "404": {
+            "description": "Resource not found or not owned by the authenticated user"
+          },
           "500": {
             "description": "서버 오류"
           }
-        }
+        },
+        "x-access-policy": "AUTH_REQUIRED",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       },
       "get": {
         "tags": [
           "회차 기록"
         ],
         "summary": "회차 기록 목록 조회",
-        "description": "컨텐츠의 회차 기록 목록을 조회합니다. userId로 내 기록만 필터링하거나, episodeNumber로 특정 회차만 조회할 수 있습니다.",
+        "description": "Uses the authenticated user only. Legacy userId is unnecessary; a mismatched value receives 403. Foreign and missing records both receive 404.",
         "parameters": [
           {
             "$ref": "#/components/parameters/contentId"
-          },
-          {
-            "$ref": "#/components/parameters/userId"
           },
           {
             "name": "episodeNumber",
@@ -1439,10 +1805,25 @@
           "400": {
             "description": "잘못된 요청"
           },
+          "401": {
+            "description": "Access token missing, invalid, revoked or expired"
+          },
+          "403": {
+            "description": "Requested user identity differs from authenticated user"
+          },
+          "404": {
+            "description": "Resource not found or not owned by the authenticated user"
+          },
           "500": {
             "description": "서버 오류"
           }
-        }
+        },
+        "x-access-policy": "OWNER_ONLY",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/api/episode-records/{episodeRecordId}": {
@@ -1451,7 +1832,7 @@
           "회차 기록"
         ],
         "summary": "회차 기록 수정",
-        "description": "기존 회차 기록을 부분 수정합니다. emotionIds를 전달하면 기존 감정을 전부 교체합니다. (빈 배열 전달 시 감정 모두 삭제)",
+        "description": "Uses the authenticated user only. Legacy userId is unnecessary; a mismatched value receives 403. Foreign and missing records both receive 404.",
         "parameters": [
           {
             "$ref": "#/components/parameters/episodeRecordId"
@@ -1484,20 +1865,32 @@
           "400": {
             "description": "잘못된 요청 (수정 필드 없음)"
           },
+          "401": {
+            "description": "Access token missing, invalid, revoked or expired"
+          },
+          "403": {
+            "description": "Requested user identity differs from authenticated user"
+          },
           "404": {
             "description": "회차 기록을 찾을 수 없음"
           },
           "500": {
             "description": "서버 오류"
           }
-        }
+        },
+        "x-access-policy": "OWNER_ONLY",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       },
       "delete": {
         "tags": [
           "회차 기록"
         ],
         "summary": "회차 기록 삭제",
-        "description": "회차 기록을 소프트 삭제합니다. (deleted_at 갱신)",
+        "description": "Uses the authenticated user only. Legacy userId is unnecessary; a mismatched value receives 403. Foreign and missing records both receive 404.",
         "parameters": [
           {
             "$ref": "#/components/parameters/episodeRecordId"
@@ -1524,11 +1917,2361 @@
               }
             }
           },
+          "401": {
+            "description": "Access token missing, invalid, revoked or expired"
+          },
+          "403": {
+            "description": "Requested user identity differs from authenticated user"
+          },
           "404": {
             "description": "회차 기록을 찾을 수 없음"
           },
           "500": {
             "description": "서버 오류"
+          }
+        },
+        "x-access-policy": "OWNER_ONLY",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "get": {
+        "tags": [
+          "Records"
+        ],
+        "summary": "Get own record",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-access-policy": "OWNER_ONLY",
+        "parameters": [
+          {
+            "name": "episodeRecordId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Own record"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Record not found or not owned"
+          }
+        }
+      }
+    },
+    "/api/auth/phone/send-code": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Send Phone Verification",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Phone"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Delivery"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/phone/verify-code": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Verify Phone",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyPhone"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Verification"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/signup": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Signup",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Signup"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignupResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        },
+        "deprecated": true
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Login",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Login"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tokens"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        },
+        "deprecated": true
+      }
+    },
+    "/api/auth/token/refresh": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Refresh Token (rotation; replay revokes session)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Refresh"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tokens"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Logout (revoke this session)",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/password/send-code": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Forgot Password: send verification",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Phone"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Delivery"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        },
+        "deprecated": true
+      }
+    },
+    "/api/auth/password/verify-code": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Forgot Password: verify phone",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyPhone"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Verification"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        },
+        "deprecated": true
+      }
+    },
+    "/api/auth/password/reset": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Reset Password (revokes all sessions)",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Reset"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        },
+        "deprecated": true
+      }
+    },
+    "/api/auth/social/kakao": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "kakao Login",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialAccess"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Tokens"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SocialPending"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/social/naver": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "naver Login",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialAccess"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Tokens"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SocialPending"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/social/google": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "google Login",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialId"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Tokens"
+                    },
+                    {
+                      "$ref": "#/components/schemas/SocialPending"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/social/signup": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Complete social signup; nickname required, SMS not required",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialSignup"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tokens"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/social/link/send-code": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Send separate linking verification",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Phone"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Delivery"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/social/link/verify-code": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Verify linking phone",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyPhone"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Verification"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/social/link": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Link verified identity to current user",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialLink"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/check-nickname": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Check Nickname",
+        "parameters": [
+          {
+            "name": "nickname",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Availability",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Available"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid nickname"
+          },
+          "429": {
+            "description": "Rate limited"
+          }
+        }
+      }
+    },
+    "/api/auth/me": {
+      "get": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Current authenticated user",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      }
+    },
+    "/api/contents/{contentType}/{contentId}/me": {
+      "get": {
+        "tags": [
+          "Records"
+        ],
+        "summary": "Get own records and state separately from public metadata",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-access-policy": "OWNER_ONLY",
+        "parameters": [
+          {
+            "name": "contentType",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "MOVIE",
+                "DRAMA"
+              ]
+            }
+          },
+          {
+            "name": "contentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Own latest record summaries and viewing state; no public content metadata.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "contentId": {
+                      "type": "integer"
+                    },
+                    "myRecord": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "overallReview": {
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "overallReviewId": {
+                              "type": "integer"
+                            },
+                            "reviewText": {
+                              "type": "string"
+                            },
+                            "updatedAt": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "emotionIds": {
+                              "type": "array",
+                              "items": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "description": "Stored overall-review emotions; [] if none. Separate from episode emotions."
+                            }
+                          }
+                        },
+                        "bestScene": {
+                          "type": "object",
+                          "nullable": true,
+                          "description": "Latest active scene summary: sceneRecordId, episodeNumber, sceneTitle, sceneTime, imageUrl, oneLineReview, updatedAt."
+                        },
+                        "latestEpisodeReview": {
+                          "type": "object",
+                          "nullable": true,
+                          "description": "Latest active text episode summary: episodeRecordId, episodeNumber, reviewText, updatedAt. Use episode record list for episode emotions."
+                        }
+                      }
+                    },
+                    "userState": {
+                      "type": "object",
+                      "nullable": true,
+                      "properties": {
+                        "watchStatus": {
+                          "type": "string"
+                        },
+                        "isFavorite": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Content not found"
+          }
+        },
+        "description": "Authenticated personal records/state only. Combine with public /detail for poster, title, type, genres and release information. myRecord contains latest overallReview, bestScene and latestEpisodeReview, each nullable. These summaries exclude deleted/foreign records. Use /contents/{contentId}/records for previews or per-kind list endpoints for all pages. Viewing userState is independent of archiveStatus."
+      }
+    },
+    "/api/contents/{contentId}/user-state": {
+      "get": {
+        "tags": [
+          "Records"
+        ],
+        "summary": "Get own favorite/watch state",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-access-policy": "AUTH_REQUIRED",
+        "parameters": [
+          {
+            "name": "contentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authenticated user state"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Legacy userId mismatch"
+          },
+          "422": {
+            "description": "Invalid content reference"
+          },
+          "500": {
+            "description": "Generic database error"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Records"
+        ],
+        "summary": "Update own favorite/watch state",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-access-policy": "AUTH_REQUIRED",
+        "parameters": [
+          {
+            "name": "contentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "isFavorite": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "isFavorite"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authenticated user state"
+          },
+          "400": {
+            "description": "Invalid request"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Legacy userId mismatch"
+          },
+          "422": {
+            "description": "Invalid content reference"
+          },
+          "500": {
+            "description": "Generic database error"
+          }
+        }
+      }
+    },
+    "/api/images/scene": {
+      "post": {
+        "tags": [
+          "S3 이미지"
+        ],
+        "summary": "명장면 이미지 업로드",
+        "description": "개발용 API입니다. 이미지 업로드 후 S3 객체 키를 반환합니다. JPEG, PNG, WEBP 형식만 지원하며 최대 크기는 5MB입니다. Android 앱에 개발용 API 키를 포함하면 안 됩니다.",
+        "security": [
+          {
+            "ImageUploadApiKey": []
+          }
+        ],
+        "x-access-policy": "DEV_API_KEY",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "image"
+                ],
+                "properties": {
+                  "image": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "업로드할 이미지 (최대 5MB)"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "이미지 업로드 성공",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "imageKey": {
+                      "type": "string",
+                      "example": "scene-images/31e3749a-63da-4264-9394-8062604e6d52.png"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "잘못된 이미지 또는 요청"
+          },
+          "401": {
+            "description": "API 키 누락"
+          },
+          "403": {
+            "description": "API 키 불일치"
+          },
+          "413": {
+            "description": "이미지 크기 초과"
+          },
+          "500": {
+            "description": "이미지 업로드 실패"
+          },
+          "503": {
+            "description": "서버 인증 설정 누락"
+          }
+        }
+      }
+    },
+    "/api/images/scene/url": {
+      "post": {
+        "tags": [
+          "S3 이미지"
+        ],
+        "summary": "S3 이미지 키로 임시 URL 발급",
+        "description": "개발용 API입니다. S3 이미지 키로 5분 동안 유효한 URL을 발급합니다. 이미지 소유권 검사는 아직 구현되지 않았습니다.",
+        "security": [
+          {
+            "ImageUploadApiKey": []
+          }
+        ],
+        "x-access-policy": "DEV_API_KEY",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "imageKey"
+                ],
+                "properties": {
+                  "imageKey": {
+                    "type": "string",
+                    "example": "scene-images/31e3749a-63da-4264-9394-8062604e6d52.png"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "임시 URL 발급 성공",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SceneImageUrlResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "잘못된 이미지 키"
+          },
+          "401": {
+            "description": "API 키 누락"
+          },
+          "403": {
+            "description": "API 키 불일치"
+          },
+          "500": {
+            "description": "URL 발급 실패"
+          },
+          "503": {
+            "description": "서버 인증 설정 누락"
+          }
+        }
+      }
+    },
+    "/api/scene-records/{sceneRecordId}/image": {
+      "get": {
+        "tags": [
+          "S3 이미지"
+        ],
+        "summary": "명장면 기록 ID로 이미지 URL 조회",
+        "description": "개발용 API입니다. MySQL에 저장된 명장면 이미지 키를 조회한 뒤 5분 동안 유효한 S3 임시 URL을 반환합니다. 현재는 사용자별 소유권 검사가 없습니다.",
+        "security": [
+          {
+            "ImageUploadApiKey": []
+          }
+        ],
+        "x-access-policy": "DEV_API_KEY",
+        "parameters": [
+          {
+            "name": "sceneRecordId",
+            "in": "path",
+            "required": true,
+            "description": "명장면 기록 ID",
+            "schema": {
+              "type": "integer",
+              "example": 18
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "명장면 이미지 URL 발급 성공",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SceneImageUrlResponse"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "sceneRecordId": {
+                          "type": "integer",
+                          "example": 18
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "잘못된 기록 ID 또는 S3 이미지 키가 아닌 기록"
+          },
+          "401": {
+            "description": "API 키 누락"
+          },
+          "403": {
+            "description": "API 키 불일치"
+          },
+          "404": {
+            "description": "명장면 기록 또는 이미지 없음"
+          },
+          "500": {
+            "description": "이미지 조회 실패"
+          },
+          "503": {
+            "description": "서버 인증 설정 누락"
+          }
+        }
+      }
+    },
+    "/api/auth/phone/login": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Passwordless phone login; verified new users complete signup",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneLogin"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Tokens"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PhonePending"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/phone/signup": {
+      "post": {
+        "tags": [
+          "Auth"
+        ],
+        "summary": "Complete passwordless phone signup",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PhoneSignup"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tokens"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Request rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/chat": {
+      "post": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "JWT authenticated movie/drama recommendation chat",
+        "description": "Natural-language understanding and explanations with OpenAI; candidates come from the existing recommender. Live requests disabled unless OPENAI_CHAT_ENABLED=true. Stateless: message history is not stored.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-access-policy": "AUTH_REQUIRED",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "message"
+                ],
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10,
+                    "default": 5
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Reply, interpreted intent and ranked recommendations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid message/limit"
+          },
+          "401": {
+            "description": "JWT required"
+          },
+          "403": {
+            "description": "Legacy userId mismatch"
+          },
+          "429": {
+            "description": "Chat rate limit"
+          },
+          "500": {
+            "description": "Internal error"
+          },
+          "502": {
+            "description": "Invalid/unavailable OpenAI response"
+          },
+          "503": {
+            "description": "Disabled, unconfigured or recommendation source unavailable"
+          }
+        }
+      }
+    },
+    "/api/chat": {
+      "post": {
+        "tags": [
+          "Chat"
+        ],
+        "summary": "JWT authenticated movie/drama recommendation chat",
+        "description": "Natural-language understanding and explanations with OpenAI; candidates come from the existing recommender. Live requests disabled unless OPENAI_CHAT_ENABLED=true. Stateless: message history is not stored.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-access-policy": "AUTH_REQUIRED",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "message"
+                ],
+                "properties": {
+                  "message": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2000
+                  },
+                  "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 10,
+                    "default": 5
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Reply, interpreted intent and ranked recommendations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid message/limit"
+          },
+          "401": {
+            "description": "JWT required"
+          },
+          "403": {
+            "description": "Legacy userId mismatch"
+          },
+          "429": {
+            "description": "Chat rate limit"
+          },
+          "500": {
+            "description": "Internal error"
+          },
+          "502": {
+            "description": "Invalid/unavailable OpenAI response"
+          },
+          "503": {
+            "description": "Disabled, unconfigured or recommendation source unavailable"
           }
         }
       }
@@ -2028,7 +4771,32 @@
           "latestRecordAt": {
             "type": "string",
             "format": "date-time",
-            "description": "가장 최근 기록 시각"
+            "description": "MAX(COALESCE(updated_at, created_at)) of active own records; retained for display, not archive ordering."
+          },
+          "archiveStatus": {
+            "type": "string",
+            "enum": [
+              "IN_PROGRESS",
+              "COMPLETED"
+            ],
+            "description": "Derived from active records, never from watchStatus."
+          },
+          "watchStatus": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "WANT_TO_WATCH",
+              "WATCHING",
+              "WATCHED",
+              "DROPPED",
+              "NOT_INTERESTED"
+            ],
+            "description": "Unchanged viewing status. Null if there is no active status row."
+          },
+          "firstRecordAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "MIN(created_at) of remaining active own records; ascending archive order. Not an immutable first-ever timestamp."
           }
         }
       },
@@ -2043,6 +4811,638 @@
           "NOT_INTERESTED"
         ],
         "example": "WATCHING"
+      },
+      "Phone": {
+        "type": "object",
+        "properties": {
+          "phone": {
+            "type": "string",
+            "pattern": "^010[0-9]{8}$",
+            "description": "Korean mobile number, digits only. No real phone examples."
+          }
+        },
+        "required": [
+          "phone"
+        ],
+        "additionalProperties": false
+      },
+      "VerifyPhone": {
+        "type": "object",
+        "properties": {
+          "phone": {
+            "type": "string",
+            "pattern": "^010[0-9]{8}$",
+            "description": "Korean mobile number, digits only. No real phone examples."
+          },
+          "code": {
+            "type": "string",
+            "pattern": "^[0-9]{6}$",
+            "writeOnly": true
+          }
+        },
+        "required": [
+          "phone",
+          "code"
+        ],
+        "additionalProperties": false
+      },
+      "Signup": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "nickname": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "phone": {
+            "type": "string",
+            "pattern": "^010[0-9]{8}$",
+            "description": "Korean mobile number, digits only. No real phone examples."
+          },
+          "verificationToken": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "Opaque credential. Never log."
+          },
+          "birthDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "gender": {
+            "type": "string",
+            "enum": [
+              "MALE",
+              "FEMALE",
+              "OTHER",
+              "UNSPECIFIED"
+            ]
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "minLength": 10,
+            "writeOnly": true,
+            "description": "10+ characters with letter, digit and symbol; maximum 72 UTF-8 bytes."
+          },
+          "passwordConfirm": {
+            "type": "string",
+            "format": "password",
+            "minLength": 10,
+            "writeOnly": true,
+            "description": "10+ characters with letter, digit and symbol; maximum 72 UTF-8 bytes."
+          }
+        },
+        "required": [
+          "name",
+          "nickname",
+          "phone",
+          "verificationToken",
+          "birthDate",
+          "gender",
+          "password",
+          "passwordConfirm"
+        ],
+        "additionalProperties": false
+      },
+      "Login": {
+        "type": "object",
+        "properties": {
+          "phone": {
+            "type": "string",
+            "pattern": "^010[0-9]{8}$",
+            "description": "Korean mobile number, digits only. No real phone examples."
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "minLength": 10,
+            "writeOnly": true,
+            "description": "10+ characters with letter, digit and symbol; maximum 72 UTF-8 bytes."
+          }
+        },
+        "required": [
+          "phone",
+          "password"
+        ],
+        "additionalProperties": false
+      },
+      "Reset": {
+        "type": "object",
+        "properties": {
+          "phone": {
+            "type": "string",
+            "pattern": "^010[0-9]{8}$",
+            "description": "Korean mobile number, digits only. No real phone examples."
+          },
+          "verificationToken": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "Opaque credential. Never log."
+          },
+          "password": {
+            "type": "string",
+            "format": "password",
+            "minLength": 10,
+            "writeOnly": true,
+            "description": "10+ characters with letter, digit and symbol; maximum 72 UTF-8 bytes."
+          },
+          "passwordConfirm": {
+            "type": "string",
+            "format": "password",
+            "minLength": 10,
+            "writeOnly": true,
+            "description": "10+ characters with letter, digit and symbol; maximum 72 UTF-8 bytes."
+          }
+        },
+        "required": [
+          "phone",
+          "verificationToken",
+          "password",
+          "passwordConfirm"
+        ],
+        "additionalProperties": false
+      },
+      "Refresh": {
+        "type": "object",
+        "properties": {
+          "refreshToken": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "Opaque credential. Never log."
+          }
+        },
+        "required": [
+          "refreshToken"
+        ],
+        "additionalProperties": false
+      },
+      "SocialAccess": {
+        "type": "object",
+        "properties": {
+          "accessToken": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "Opaque credential. Never log."
+          }
+        },
+        "required": [
+          "accessToken"
+        ],
+        "additionalProperties": false
+      },
+      "SocialId": {
+        "type": "object",
+        "properties": {
+          "idToken": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "Opaque credential. Never log."
+          }
+        },
+        "required": [
+          "idToken"
+        ],
+        "additionalProperties": false
+      },
+      "SocialSignup": {
+        "type": "object",
+        "properties": {
+          "nickname": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "birthDate": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "gender": {
+            "type": "string",
+            "enum": [
+              "MALE",
+              "FEMALE",
+              "OTHER",
+              "UNSPECIFIED"
+            ],
+            "nullable": true
+          },
+          "socialSignupToken": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "Opaque credential. Never log."
+          }
+        },
+        "required": [
+          "nickname",
+          "socialSignupToken"
+        ],
+        "additionalProperties": false
+      },
+      "SocialLink": {
+        "type": "object",
+        "properties": {
+          "phone": {
+            "type": "string",
+            "pattern": "^010[0-9]{8}$",
+            "description": "Korean mobile number, digits only. No real phone examples."
+          },
+          "verificationToken": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "Opaque credential. Never log."
+          },
+          "socialSignupToken": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "Opaque credential. Never log."
+          }
+        },
+        "required": [
+          "phone",
+          "verificationToken",
+          "socialSignupToken"
+        ],
+        "additionalProperties": false
+      },
+      "User": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "nickname": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "nickname"
+        ],
+        "additionalProperties": false
+      },
+      "Tokens": {
+        "type": "object",
+        "properties": {
+          "accessToken": {
+            "type": "string"
+          },
+          "refreshToken": {
+            "type": "string"
+          },
+          "tokenType": {
+            "type": "string",
+            "enum": [
+              "Bearer"
+            ]
+          },
+          "expiresIn": {
+            "type": "integer"
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          }
+        },
+        "required": [
+          "accessToken",
+          "refreshToken",
+          "tokenType",
+          "expiresIn",
+          "user"
+        ],
+        "additionalProperties": false
+      },
+      "Verification": {
+        "type": "object",
+        "properties": {
+          "verificationToken": {
+            "type": "string"
+          },
+          "expiresIn": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "verificationToken",
+          "expiresIn"
+        ],
+        "additionalProperties": false
+      },
+      "Delivery": {
+        "type": "object",
+        "properties": {
+          "accepted": {
+            "type": "boolean"
+          },
+          "expiresIn": {
+            "type": "integer"
+          },
+          "resendAfter": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "accepted",
+          "expiresIn",
+          "resendAfter"
+        ],
+        "additionalProperties": false
+      },
+      "Success": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "success"
+        ],
+        "additionalProperties": false
+      },
+      "Available": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "additionalProperties": false
+      },
+      "SignupResult": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "$ref": "#/components/schemas/User"
+          }
+        },
+        "required": [
+          "user"
+        ],
+        "additionalProperties": false
+      },
+      "Me": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "user"
+        ],
+        "additionalProperties": false
+      },
+      "SocialPending": {
+        "type": "object",
+        "properties": {
+          "requiresSignup": {
+            "type": "boolean"
+          },
+          "socialSignupToken": {
+            "type": "string"
+          },
+          "expiresIn": {
+            "type": "integer"
+          },
+          "requiredFields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "requiresSignup",
+          "socialSignupToken",
+          "expiresIn",
+          "requiredFields"
+        ],
+        "additionalProperties": false
+      },
+      "AuthError": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "success",
+          "code",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "SceneImageUrlResponse": {
+        "type": "object",
+        "properties": {
+          "success": {
+            "type": "boolean",
+            "example": true
+          },
+          "imageUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "5분 동안 유효한 S3 임시 이미지 URL"
+          },
+          "expiresIn": {
+            "type": "integer",
+            "example": 300
+          }
+        }
+      },
+      "PhoneLogin": {
+        "type": "object",
+        "properties": {
+          "phone": {
+            "type": "string",
+            "pattern": "^010[0-9]{8}$",
+            "description": "Korean mobile number, digits only. No real phone examples."
+          },
+          "verificationToken": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "Opaque credential. Never log."
+          }
+        },
+        "required": [
+          "phone",
+          "verificationToken"
+        ],
+        "additionalProperties": false
+      },
+      "PhoneSignup": {
+        "type": "object",
+        "properties": {
+          "nickname": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "birthDate": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "gender": {
+            "type": "string",
+            "enum": [
+              "MALE",
+              "FEMALE",
+              "OTHER",
+              "UNSPECIFIED"
+            ],
+            "nullable": true
+          },
+          "phoneSignupToken": {
+            "type": "string",
+            "writeOnly": true,
+            "description": "Opaque credential. Never log."
+          }
+        },
+        "required": [
+          "nickname",
+          "phoneSignupToken"
+        ],
+        "additionalProperties": false
+      },
+      "PhonePending": {
+        "type": "object",
+        "properties": {
+          "requiresSignup": {
+            "type": "boolean"
+          },
+          "phoneSignupToken": {
+            "type": "string"
+          },
+          "expiresIn": {
+            "type": "integer"
+          },
+          "requiredFields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "requiresSignup",
+          "phoneSignupToken",
+          "expiresIn",
+          "requiredFields"
+        ],
+        "additionalProperties": false
+      },
+      "ChatResponse": {
+        "type": "object",
+        "required": [
+          "success",
+          "reply",
+          "intent",
+          "recommendations"
+        ],
+        "properties": {
+          "success": {
+            "type": "boolean"
+          },
+          "reply": {
+            "type": "string"
+          },
+          "intent": {
+            "type": "object",
+            "properties": {
+              "contentType": {
+                "type": "string",
+                "enum": [
+                  "ANY",
+                  "MOVIE",
+                  "DRAMA"
+                ]
+              },
+              "genres": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "keywords": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "recommendations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "contentId": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "contentType": {
+                  "type": "string",
+                  "enum": [
+                    "MOVIE",
+                    "DRAMA"
+                  ]
+                },
+                "genres": {
+                  "type": "string"
+                },
+                "posterUrl": {
+                  "type": "string",
+                  "nullable": true
+                },
+                "detailPath": {
+                  "type": "string"
+                },
+                "source": {
+                  "type": "string",
+                  "enum": [
+                    "TFIDF_PROFILE",
+                    "STORED_RECOMMENDATION",
+                    "POPULAR_FALLBACK"
+                  ]
+                },
+                "reason": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "parameters": {
@@ -2086,16 +5486,6 @@
           "example": 1
         }
       },
-      "userId": {
-        "name": "userId",
-        "in": "query",
-        "required": false,
-        "description": "사용자 ID (선택)",
-        "schema": {
-          "type": "integer",
-          "example": 1
-        }
-      },
       "page": {
         "name": "page",
         "in": "query",
@@ -2125,16 +5515,10 @@
             "schema": {
               "type": "object",
               "required": [
-                "userId",
                 "sceneTitle",
                 "sceneTime"
               ],
               "properties": {
-                "userId": {
-                  "type": "integer",
-                  "example": 1,
-                  "description": "사용자 ID"
-                },
                 "episodeNumber": {
                   "type": "integer",
                   "nullable": true,
@@ -2210,15 +5594,9 @@
             "schema": {
               "type": "object",
               "required": [
-                "userId",
                 "reviewText"
               ],
               "properties": {
-                "userId": {
-                  "type": "integer",
-                  "example": 1,
-                  "description": "사용자 ID"
-                },
                 "reviewText": {
                   "type": "string",
                   "example": "전체적으로 인상적인 작품이었습니다.",
@@ -2256,16 +5634,10 @@
             "schema": {
               "type": "object",
               "required": [
-                "userId",
                 "episodeNumber",
                 "reviewText"
               ],
               "properties": {
-                "userId": {
-                  "type": "integer",
-                  "example": 1,
-                  "description": "사용자 ID"
-                },
                 "episodeNumber": {
                   "type": "integer",
                   "example": 3,
@@ -2330,15 +5702,9 @@
             "schema": {
               "type": "object",
               "required": [
-                "userId",
                 "status"
               ],
               "properties": {
-                "userId": {
-                  "type": "integer",
-                  "example": 1,
-                  "description": "사용자 ID"
-                },
                 "status": {
                   "oneOf": [
                     {
@@ -2363,6 +5729,19 @@
             }
           }
         }
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      },
+      "ImageUploadApiKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-image-upload-key",
+        "description": "개발용 API 키. Android 앱에 포함하지 마세요."
       }
     }
   }

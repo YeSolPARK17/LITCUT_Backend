@@ -464,3 +464,8 @@ Response:
 - Render `myRecord` only when it is not `null`.
 - Branch error handling by `code`, not by exact `message`.
 - Store or log the `X-Request-Id` response header for backend debugging.
+
+
+### Additive KR subscription OTT fields
+
+The detail response adds `ottProviders` and `ottProvidersStatus` (`AVAILABLE`, `EMPTY`, `ERROR`). Existing fields and access policies are preserved. See [OTT contract](docs/OTT_DETAIL_API.md).

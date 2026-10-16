@@ -3,15 +3,20 @@
 const express = require('express');
 const swaggerUi = require('swagger-ui-express');
 const swaggerSpec = require('./swagger/index');
+const { validateEnv } = require('./config/env');
+const pool = require('./config/db');
 const { corsMiddleware, securityHeaders } = require('./config/security');
 const contentRoutes = require('./routes/contentRoutes');
 const errorResponse = require('./utils/errorResponse');
 const { logException, requestLogger } = require('./utils/logger');
+const { errorCode, redactText } = require('./utils/redact');
 
 const app = express();
 
 const PORT = process.env.PORT || 3000;
 const HOST = process.env.HOST || '0.0.0.0';
+
+const describeStartupError = (error) => errorCode(error);
 
 app.disable('x-powered-by');
 app.use(securityHeaders);
@@ -118,7 +123,7 @@ app.get('/', (req, res) => {
   ])}
 
   ${section('컨텐츠', [
-    ['홈', `${baseUrl}/api/home?userId=1`, 'secondary'],
+    ['홈 (Bearer 인증 필요)', `${baseUrl}/api/home`, 'secondary'],
     ['컨텐츠 검색', `${baseUrl}/api/contents?query=기생충`, 'secondary'],
     ['자동완성', `${baseUrl}/api/contents/autocomplete?query=기생충`, 'secondary'],
     ['컨텐츠 상세', `${baseUrl}/api/contents/MOVIE/496243`, 'secondary'],
@@ -128,8 +133,8 @@ app.get('/', (req, res) => {
 
   ${section('기록', [
     ['감정 목록', `${baseUrl}/api/emotions`, 'secondary'],
-    ['내 기록 컨텐츠', `${baseUrl}/api/records/contents?userId=1`, 'secondary'],
-    ['컨텐츠 기록 조회', `${baseUrl}/api/contents/1/records?userId=1`, 'secondary'],
+    ['내 기록 컨텐츠 (Bearer 인증 필요)', `${baseUrl}/api/records/contents`, 'secondary'],
+    ['컨텐츠 기록 조회 (Bearer 인증 필요)', `${baseUrl}/api/contents/1/records`, 'secondary'],
     ['명장면 목록', `${baseUrl}/api/contents/1/scene-records`, 'secondary'],
     ['총평 목록', `${baseUrl}/api/contents/1/overall-reviews`, 'secondary'],
     ['회차 기록 목록', `${baseUrl}/api/contents/1/episode-records`, 'secondary'],
@@ -143,10 +148,18 @@ app.get(['/swagger-ui.html', '/swagger-ui/index.html'], (req, res) => {
   res.redirect('/api-docs');
 });
 
+app.get('/health', (req, res) => {
+  res.json({
+    status: 'ok',
+    message: 'LITCUT backend is running',
+  });
+});
+
 app.get('/api-docs.json', (req, res) => {
   res.json(swaggerSpec);
 });
 
+app.use('/api/auth', require('./routes/authRoutes'));
 app.use('/api', contentRoutes);
 app.use('/api-docs', swaggerUi.serveFiles(swaggerSpec), swaggerUi.setup(swaggerSpec));
 app.get('/record-api-docs', (req, res) => res.redirect('/api-docs'));
@@ -157,17 +170,48 @@ app.use((req, res) => {
 
 app.use((err, req, res, next) => {
   logException(err, req);
+  if (err instanceof require('./utils/authError').AuthError) {
+    return errorResponse(res,err.status,err.code,err.code);
+  }
+  if (err.type === 'entity.parse.failed') return errorResponse(res,400,'INVALID_JSON','Request body must be valid JSON.');
+  if (err.type === 'entity.too.large') return errorResponse(res,413,'PAYLOAD_TOO_LARGE','Request body is too large.');
   errorResponse(res, 500, 'INTERNAL_SERVER_ERROR', 'An unexpected server error occurred.');
 });
 
-if (require.main === module) {
-  app.listen(PORT, HOST, () => {
+const startServer = async () => {
+  try {
+    validateEnv();
+    await pool.query('SELECT 1');
+    console.log('Database connection verified.');
+  } catch (error) {
+    console.error(`Server startup failed: ${describeStartupError(error)}`);
+    process.exitCode = 1;
+    return null;
+  }
+
+  const server = app.listen(PORT, HOST, () => {
     const publicBaseUrl = process.env.PUBLIC_BASE_URL || `http://localhost:${PORT}`;
 
-    console.log(`Server listening on ${HOST}:${PORT}`);
-    console.log(`API base URL: ${publicBaseUrl}/api`);
-    console.log(`Swagger UI: ${publicBaseUrl}/api-docs`);
+    console.log(redactText(`Server listening on ${HOST}:${PORT}`));
+    console.log(redactText(`API base URL: ${publicBaseUrl}/api`));
+    console.log(redactText(`Swagger UI: ${publicBaseUrl}/api-docs`));
   });
+
+  server.on('error', (error) => {
+    if (error.code === 'EADDRINUSE') {
+      console.error(redactText(`Server startup failed: port ${PORT} is already in use.`));
+    } else {
+      console.error(`Server startup failed: ${describeStartupError(error)}`);
+    }
+    process.exitCode = 1;
+  });
+
+  return server;
+};
+
+if (require.main === module) {
+  startServer();
 }
 
 module.exports = app;
+module.exports.startServer = startServer;
