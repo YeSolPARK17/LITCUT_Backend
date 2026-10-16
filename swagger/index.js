@@ -1021,3 +1021,7 @@ const chat = require('./chatSwagger');
 swaggerSpec.tags.push({name:'Chat',description:'Authenticated recommendation conversations'});
 Object.assign(swaggerSpec.paths,chat.paths);
 Object.assign(swaggerSpec.components.schemas,chat.schemas);
+const onboarding = require('./onboardingSwagger');
+swaggerSpec.tags.push({ name: 'Onboarding', description: 'Authenticated onboarding preferences and selectable options' });
+Object.assign(swaggerSpec.paths, onboarding.paths);
+Object.assign(swaggerSpec.components.schemas, onboarding.schemas);
