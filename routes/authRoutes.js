@@ -19,6 +19,8 @@ const createAuthRouter = (getService = getAuthService) => {
   router.get('/me',authenticate,async (req,res,next) => {
     try { res.json(await getService().me(req.user)); } catch (error) { next(error); }
   });
+  router.patch('/me',authenticate,controller.action('updateMe'));
+  router.delete('/me',authenticate,controller.action('withdraw'));
   router.post('/password/send-code',controller.action('sendCode','RESET'));
   router.post('/password/verify-code',controller.action('verifyCode','RESET'));
   router.post('/password/reset',controller.action('resetPassword'));

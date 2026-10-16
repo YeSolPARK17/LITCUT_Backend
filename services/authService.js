@@ -166,6 +166,38 @@ const createAuthService = ({ repository: repo, config, sms, verifier, clock = ()
       if (!active(user)) fail(401,'INVALID_ACCESS_TOKEN');
       return { user:profileUser(user) };
     },
+    async updateMe(body, current) {
+      const changes = v.profileUpdate(body, clock());
+      try {
+        return await repo.transaction(async db => {
+          const user = await repo.userById(current.id,db,true);
+          if (!active(user)) fail(401,'INVALID_ACCESS_TOKEN');
+          if (changes.nickname !== undefined) {
+            const owner = await repo.userByNickname(changes.nickname,db);
+            if (owner && String(owner.user_id) !== String(user.user_id)) fail(409,'NICKNAME_UNAVAILABLE');
+          }
+          await repo.updateProfile(user.user_id,changes,db);
+          return { user:profileUser(await repo.userById(user.user_id,db)) };
+        });
+      } catch (error) {
+        // A concurrent request may take the nickname between check and UPDATE (uk_user_nickname).
+        if (error?.code === 'ER_DUP_ENTRY' && changes.nickname !== undefined) fail(409,'NICKNAME_UNAVAILABLE');
+        throw error;
+      }
+    },
+    // QA policy: soft delete + PII cleared; records stay. Kakao unlink is out of scope.
+    async withdraw(current) {
+      await repo.transaction(async db => {
+        const user = await repo.userById(current.id,db,true);
+        if (!active(user)) fail(401,'INVALID_ACCESS_TOKEN');
+        await repo.revokeUserRefresh(user.user_id,db);
+        await repo.revokeUser(user.user_id,db);
+        await repo.deleteSocial(user.user_id,db);
+        const result = await repo.withdrawUser(user.user_id,db);
+        if (result?.affectedRows !== 1) fail(409,'ACCOUNT_CONFLICT');
+      });
+      return { success:true };
+    },
     async refresh(body) {
       const hash = digest(v.token(body.refreshToken));
       // Read family ID, then lock user -> session -> token consistently with reset.
