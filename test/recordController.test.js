@@ -65,7 +65,7 @@ test('createSceneRecord allows movie scene without episodeNumber', async () => {
   const { controller, calls } = loadController({
     executeResult: { insertId: 21 },
   });
-  const req = {
+  const req = { user: { id: '7' },
     params: { contentId: '1' },
     body: {
       userId: 7,
@@ -145,7 +145,7 @@ test('getContentRecords returns all record groups for a user and content', async
       return [[]];
     },
   });
-  const req = {
+  const req = { user: { id: '7' },
     params: { contentId: '1' },
     query: { userId: '7' },
   };
@@ -155,14 +155,15 @@ test('getContentRecords returns all record groups for a user and content', async
 
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.contentId, 1);
-  assert.equal(res.body.userId, 7);
+  assert.equal(res.body.userId, '7');
   assert.equal(res.body.overallReviews[0].overallReviewId, 3);
+  assert.deepEqual(res.body.overallReviews[0].emotionIds, []);
   assert.equal(res.body.sceneRecords[0].sceneRecordId, 4);
   assert.deepEqual(res.body.episodeRecords[0].emotionIds, [1, 6]);
-  assert.deepEqual(calls.map((call) => call.params), [[1, 7, 5], [1, 7, 5], [1, 7, 5]]);
+  assert.deepEqual(calls.map((call) => call.params), [[1, '7', 5], [1, '7', 5], [1, '7', 5]]);
 });
 
-test('getContentRecords requires userId', async () => {
+test('getContentRecords requires authenticated user', async () => {
   const { controller } = loadController();
   const req = {
     params: { contentId: '1' },
@@ -172,15 +173,15 @@ test('getContentRecords requires userId', async () => {
 
   await controller.getContentRecords(req, res);
 
-  assert.equal(res.statusCode, 400);
-  assert.equal(res.body.code, 'INVALID_REQUEST');
+  assert.equal(res.statusCode, 401);
+  assert.equal(res.body.code, 'AUTHENTICATION_REQUIRED');
 });
 
 test('updateWatchStatus upserts normalized status', async () => {
   const { controller, calls } = loadController({
     executeResult: { affectedRows: 1 },
   });
-  const req = {
+  const req = { user: { id: '7' },
     params: { contentId: '1' },
     body: {
       userId: 7,
@@ -196,12 +197,12 @@ test('updateWatchStatus upserts normalized status', async () => {
   assert.equal(res.body.statusLabel, '보는 중');
   assert.match(calls[0].sql, /INSERT INTO user_content_status/);
   assert.match(calls[0].sql, /ON DUPLICATE KEY UPDATE/);
-  assert.deepEqual(calls[0].params, [7, 1, 'WATCHING']);
+  assert.deepEqual(calls[0].params, ['7', 1, 'WATCHING']);
 });
 
 test('updateWatchStatus rejects invalid status', async () => {
   const { controller, calls } = loadController();
-  const req = {
+  const req = { user: { id: '7' },
     params: { contentId: '1' },
     body: {
       userId: 7,
@@ -242,7 +243,7 @@ test('getRecordContents returns contents grouped by user records', async () => {
       ]];
     },
   });
-  const req = {
+  const req = { user: { id: '7' },
     query: { userId: '7', page: '0', size: '5' },
   };
   const res = mockRes();
@@ -250,7 +251,7 @@ test('getRecordContents returns contents grouped by user records', async () => {
   await controller.getRecordContents(req, res);
 
   assert.equal(res.statusCode, 200);
-  assert.equal(res.body.userId, 7);
+  assert.equal(res.body.userId, '7');
   assert.equal(res.body.contents[0].contentId, 1);
   assert.equal(res.body.contents[0].overview, '');
   assert.equal(res.body.contents[0].totalRecordCount, 3);
@@ -260,11 +261,37 @@ test('getRecordContents returns contents grouped by user records', async () => {
   assert.equal(res.body.page, 0);
   assert.equal(res.body.size, 5);
   assert.equal(res.body.totalElements, 1);
-  assert.deepEqual(calls[0].params, [7, 7, 7, 5, 0]);
-  assert.deepEqual(calls[1].params, [7, 7, 7]);
+  assert.deepEqual(calls[0].params, ['7', '7', '7', '7', 5, 0]);
+  assert.deepEqual(calls[1].params, ['7', '7', '7', '7']);
 });
 
-test('getRecordContents requires userId', async () => {
+test('getUserContentState returns watch and favorite state', async () => {
+  const { controller } = loadController({
+    executeResult: [{ watchStatus: 'WATCHED', isFavorite: 1 }],
+  });
+  const req = { user: { id: '7' }, params: { contentId: '25' }, query: { userId: '7' } };
+  const res = mockRes();
+
+  await controller.getUserContentState(req, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.watchStatus, 'WATCHED');
+  assert.equal(res.body.isFavorite, true);
+});
+
+test('updateUserContentState changes favorite without replacing watch status', async () => {
+  const { controller, calls } = loadController();
+  const req = { user: { id: '7' }, params: { contentId: '25' }, body: { userId: 7, isFavorite: false } };
+  const res = mockRes();
+
+  await controller.updateUserContentState(req, res);
+
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.isFavorite, false);
+  assert.match(calls[0].sql, /is_favorite = VALUES\(is_favorite\)/);
+});
+
+test('getRecordContents requires authenticated user', async () => {
   const { controller } = loadController();
   const req = {
     query: {},
@@ -273,15 +300,15 @@ test('getRecordContents requires userId', async () => {
 
   await controller.getRecordContents(req, res);
 
-  assert.equal(res.statusCode, 400);
-  assert.equal(res.body.code, 'INVALID_REQUEST');
+  assert.equal(res.statusCode, 401);
+  assert.equal(res.body.code, 'AUTHENTICATION_REQUIRED');
 });
 
 test('updateSceneRecord can clear nullable fields', async () => {
   const { controller, calls } = loadController({
     executeResult: { affectedRows: 1 },
   });
-  const req = {
+  const req = { user: { id: '7' },
     params: { sceneRecordId: '14' },
     body: {
       episodeNumber: null,
@@ -297,7 +324,7 @@ test('updateSceneRecord can clear nullable fields', async () => {
   assert.match(calls[0].sql, /episode_number = \?/);
   assert.match(calls[0].sql, /image_url = \?/);
   assert.match(calls[0].sql, /one_line_review = \?/);
-  assert.deepEqual(calls[0].params, [null, null, null, 14]);
+  assert.deepEqual(calls[0].params, [null, null, null, 14, '7']);
 });
 
 test('getEpisodeRecords returns emotionIds as number array', async () => {
@@ -314,7 +341,7 @@ test('getEpisodeRecords returns emotionIds as number array', async () => {
     ],
     countRows: [{ totalElements: 1 }],
   });
-  const req = {
+  const req = { user: { id: '7' },
     params: { contentId: '1' },
     query: { userId: '7' },
   };
@@ -332,6 +359,7 @@ test('updateEpisodeRecord can replace emotions only', async () => {
     beginTransaction: async () => calls.push({ method: 'beginTransaction' }),
     execute: async (sql, params = []) => {
       calls.push({ method: 'execute', sql, params });
+      if (sql.includes('FOR UPDATE')) return [[{ episode_record_id: 8 }]];
       return [{ affectedRows: 1 }];
     },
     query: async (sql, params = []) => {
@@ -343,7 +371,7 @@ test('updateEpisodeRecord can replace emotions only', async () => {
     release: () => calls.push({ method: 'release' }),
   };
   const { controller } = loadController({ connection });
-  const req = {
+  const req = { user: { id: '7' },
     params: { episodeRecordId: '8' },
     body: {
       emotionIds: [2, 6],
@@ -354,8 +382,8 @@ test('updateEpisodeRecord can replace emotions only', async () => {
   await controller.updateEpisodeRecord(req, res);
 
   assert.equal(res.statusCode, 200);
-  assert.match(calls[1].sql, /updated_at = CURRENT_TIMESTAMP/);
-  assert.deepEqual(calls[1].params, [8]);
-  assert.match(calls[2].sql, /DELETE FROM episode_record_emotion/);
-  assert.deepEqual(calls[3].params, [[[8, 2], [8, 6]]]);
+  assert.match(calls[2].sql, /updated_at = CURRENT_TIMESTAMP/);
+  assert.deepEqual(calls[2].params, [8, '7']);
+  assert.match(calls[3].sql, /DELETE ere FROM episode_record_emotion/);
+  assert.deepEqual(calls[4].params, [[[8, 2], [8, 6]]]);
 });

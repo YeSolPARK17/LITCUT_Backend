@@ -1,0 +1,60 @@
+// All values are bound parameters. No SQL/table names come from requests.
+const createAuthRepository = pool => {
+  // UTC only in this repository; do not alter legacy connection time settings.
+  const params = args => args.map(value => value instanceof Date ? value.toISOString().replace('T',' ').replace('Z','') : value);
+  const options = sql => ({sql,timezone:'Z',supportBigNumbers:true,bigNumberStrings:true});
+  const one = async (sql, args, db = pool) => (await db.execute(options(sql), params(args)))[0][0] || null;
+  const execute = async (sql, args, db = pool) => (await db.execute(options(sql), params(args)))[0];
+  return {
+    async transaction(work) {
+      const connection = await pool.getConnection();
+      try { await connection.beginTransaction(); const result = await work(connection); await connection.commit(); return result; }
+      catch (error) { await connection.rollback(); throw error; }
+      finally { connection.release(); }
+    },
+    userByPhone: (phone, db, lock = false) => one('SELECT * FROM `user` WHERE phone = ?' + (lock ? ' FOR UPDATE' : ''), [phone], db),
+    userById: (id, db, lock = false) => one('SELECT * FROM `user` WHERE user_id = ?' + (lock ? ' FOR UPDATE' : ''), [id], db),
+    userByNickname: (nick, db) => one('SELECT user_id FROM `user` WHERE nickname = ?', [nick], db),
+    async createUser(profile, hash, db) {
+      const r = await execute('INSERT INTO `user` (name,nickname,phone,phone_verified_at,password,birth_date,gender) VALUES (?,?,?,CASE WHEN ? IS NULL THEN NULL ELSE UTC_TIMESTAMP(3) END,?,?,?)',
+        [profile.name,profile.nickname,profile.phone,profile.phone,hash,profile.birthDate,profile.gender], db);
+      return { user_id: String(r.insertId), nickname: profile.nickname, status: 'ACTIVE' };
+    },
+    password: (id, hash, db) => execute('UPDATE `user` SET password=? WHERE user_id=?', [hash,id], db),
+    async challenge(phone, purpose, db) {
+      // Insert placeholder serializes concurrent first sends on the unique key.
+      await execute('INSERT IGNORE INTO auth_phone_challenge (phone,purpose,code_hash,expires_at,sent_at,used) VALUES (?,?,?,UTC_TIMESTAMP(3),?,true)', [phone,purpose,'', new Date(0)], db);
+      return one('SELECT * FROM auth_phone_challenge WHERE phone=? AND purpose=? FOR UPDATE', [phone,purpose], db);
+    },
+    saveChallenge: (p, purpose, hash, expiry, now, db) => execute('UPDATE auth_phone_challenge SET code_hash=?,expires_at=?,sent_at=?,attempts=0,used=false WHERE phone=? AND purpose=?', [hash,expiry,now,p,purpose], db),
+    attempt: (p, purpose, db) => execute('UPDATE auth_phone_challenge SET attempts=attempts+1 WHERE phone=? AND purpose=?', [p,purpose], db),
+    useChallenge: (p, purpose, db) => execute('UPDATE auth_phone_challenge SET used=true WHERE phone=? AND purpose=?', [p,purpose], db),
+    invalidateProofs: (p, purpose, db) => execute('UPDATE auth_proof SET consumed=true WHERE phone=? AND purpose=?', [p,purpose], db),
+    addProof: (hash,p,purpose,expiry,db) => execute('INSERT INTO auth_proof(token_hash,phone,purpose,expires_at) VALUES (?,?,?,?)', [hash,p,purpose,expiry],db),
+    proof: (hash,db) => one('SELECT * FROM auth_proof WHERE token_hash=? FOR UPDATE', [hash],db),
+    useProof: (hash,db) => execute('UPDATE auth_proof SET consumed=true WHERE token_hash=?',[hash],db),
+    social: (provider,id,db) => one('SELECT user_id FROM user_social_account WHERE provider=? AND provider_user_id=?',[provider,id],db),
+    addSocial: (uid,provider,id,db) => execute('INSERT INTO user_social_account(user_id,provider,provider_user_id) VALUES (?,?,?)',[uid,provider,id],db),
+    addGrant: (hash,provider,id,expiry,db) => execute('INSERT INTO auth_social_grant(token_hash,provider,provider_user_id,expires_at) VALUES (?,?,?,?)',[hash,provider,id,expiry],db),
+    grant: (hash,db) => one('SELECT * FROM auth_social_grant WHERE token_hash=? FOR UPDATE',[hash],db),
+    useGrant: (hash,db) => execute('UPDATE auth_social_grant SET consumed=true WHERE token_hash=?',[hash],db),
+    addSession: (sid,uid,expiry,db) => execute('INSERT INTO auth_session(session_id,user_id,expires_at) VALUES (?,?,?)',[sid,uid,expiry],db),
+    session: (sid,db,lock=false) => one('SELECT * FROM auth_session WHERE session_id=?'+(lock?' FOR UPDATE':''),[sid],db),
+    revokeSession: (sid,db) => execute('UPDATE auth_session SET revoked=true WHERE session_id=?',[sid],db),
+    revokeUser: (uid,db) => execute('UPDATE auth_session SET revoked=true WHERE user_id=?',[uid],db),
+    addRefresh: (hash,sid,expiry,db) => execute('INSERT INTO auth_refresh_token(token_hash,session_id,expires_at) VALUES (?,?,?)',[hash,sid,expiry],db),
+    refresh: (hash,db,lock=false) => one('SELECT * FROM auth_refresh_token WHERE token_hash=?'+(lock?' FOR UPDATE':''),[hash],db),
+    useRefresh: (hash,db) => execute('UPDATE auth_refresh_token SET used=true WHERE token_hash=?',[hash],db),
+    async rate(key,limit,seconds,now) {
+      return this.transaction(async db => {
+        await execute('INSERT IGNORE INTO auth_rate_limit(bucket_hash,hits,expires_at) VALUES (?,0,?)',[key,new Date(now.getTime()+seconds*1000)],db);
+        const row = await one('SELECT * FROM auth_rate_limit WHERE bucket_hash=? FOR UPDATE',[key],db);
+        const expired = new Date(row.expires_at) <= now;
+        const hits = expired ? 1 : row.hits+1;
+        await execute('UPDATE auth_rate_limit SET hits=?,expires_at=? WHERE bucket_hash=?',[hits,expired?new Date(now.getTime()+seconds*1000):row.expires_at,key],db);
+        return hits <= limit;
+      });
+    },
+  };
+};
+module.exports = { createAuthRepository };

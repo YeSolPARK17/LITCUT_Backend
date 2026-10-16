@@ -1,5 +1,7 @@
 const fs = require('fs');
 const path = require('path');
+const { randomUUID } = require('crypto');
+const { redact, errorCode } = require('./redact');
 
 const defaultLogDir = path.join(__dirname, '..', 'logs');
 const logDir = process.env.LOG_DIR || defaultLogDir;
@@ -20,7 +22,7 @@ const writeLog = (filename, entry) => {
     ...entry,
   };
 
-  const line = `${JSON.stringify(logEntry)}\n`;
+  const line = `${JSON.stringify(redact(logEntry))}\n`;
 
   if (consoleLoggingEnabled) {
     console.log(line.trim());
@@ -34,27 +36,19 @@ const writeLog = (filename, entry) => {
     ensureLogDir();
     fs.appendFile(path.join(logDir, filename), line, (error) => {
       if (error) {
-        console.error('Failed to write log:', error);
+        console.error('Failed to write log:', errorCode(error));
       }
     });
   } catch (error) {
-    console.error('Failed to prepare log directory:', error);
+    console.error('Failed to prepare log directory:', errorCode(error));
   }
 };
 
-const getClientIp = (req) => {
-  const forwardedFor = req.headers['x-forwarded-for'];
+const isApiRequest = (req) => /^\/api(?:\/|\?|$)/.test(req.originalUrl || '');
 
-  if (typeof forwardedFor === 'string' && forwardedFor.length > 0) {
-    return forwardedFor.split(',')[0].trim();
-  }
-
-  return req.ip || req.socket?.remoteAddress || null;
-};
-
-const isApiRequest = (req) => req.originalUrl === '/api' || req.originalUrl.startsWith('/api/');
-
-const createRequestId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+// Route templates retain endpoint diagnostics without query values or path IDs.
+const requestPath = (req) => typeof req?.route?.path === 'string'
+  ? `${isApiRequest(req) ? '/api' : ''}${req.route.path}` : '[UNMATCHED_ROUTE]';
 
 const requestLogger = (req, res, next) => {
   if (!isApiRequest(req)) {
@@ -62,28 +56,26 @@ const requestLogger = (req, res, next) => {
   }
 
   const startedAt = process.hrtime.bigint();
-  const requestId = req.headers['x-request-id'] || createRequestId();
+  // Do not copy arbitrary client-supplied headers into logs.
+  const requestId = randomUUID();
   req.requestId = requestId;
   res.setHeader('X-Request-Id', requestId);
 
   const originalJson = res.json.bind(res);
   res.json = (body) => {
-    res.locals.responseBody = body;
+    res.locals.logErrorCode = typeof body?.code === 'string' ? errorCode({ code: body.code }) : null;
     return originalJson(body);
   };
 
   res.on('finish', () => {
     const durationMs = Number(process.hrtime.bigint() - startedAt) / 1_000_000;
-    const responseBody = res.locals.responseBody;
     const commonEntry = {
       level: res.statusCode >= 500 ? 'error' : res.statusCode >= 400 ? 'warn' : 'info',
       requestId,
       method: req.method,
-      path: req.originalUrl,
+      path: requestPath(req),
       statusCode: res.statusCode,
       durationMs: Number(durationMs.toFixed(2)),
-      ip: getClientIp(req),
-      userAgent: req.get('user-agent') || null,
     };
 
     writeLog('api.log', {
@@ -95,8 +87,8 @@ const requestLogger = (req, res, next) => {
       writeLog('error.log', {
         event: 'api_error_response',
         ...commonEntry,
-        code: responseBody?.code || null,
-        message: responseBody?.message || null,
+        code: res.locals.logErrorCode || null,
+        message: 'Request failed; response details omitted.',
       });
     }
   });
@@ -110,11 +102,9 @@ const logException = (error, req) => {
     level: 'error',
     requestId: req?.requestId || null,
     method: req?.method || null,
-    path: req?.originalUrl || null,
-    ip: req ? getClientIp(req) : null,
-    userAgent: req?.get?.('user-agent') || null,
-    message: error.message,
-    stack: error.stack,
+    path: requestPath(req),
+    code: errorCode(error),
+    message: 'Request exception; details omitted.',
   });
 };
 

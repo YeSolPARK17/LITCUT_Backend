@@ -8,6 +8,7 @@ const { searchVideos } = require('../services/youtubeClient');
 const homeService = require('../services/homeService');
 const pool = require('../config/db');
 const errorResponse = require('../utils/errorResponse');
+const { getCurrentUserId } = require('../utils/currentUser');
 
 const allowedContentTypes = ['MOVIE', 'DRAMA'];
 const allowedSorts = ['latest', 'title', 'releaseYear', 'popularity', 'rating'];
@@ -73,6 +74,8 @@ const getContentSchema = async () => {
           'content',
           'genre',
           'content_genre',
+          'ott_provider',
+          'content_ott',
           'watch_provider',
           'platform',
           'content_watch_provider',
@@ -219,6 +222,21 @@ const addPlatformFilter = ({ schema, where, params, platform }) => {
         INNER JOIN platform p ON p.platform_id = cp.platform_id
         WHERE cp.content_id = c.content_id
           AND p.${platformNameColumn} = ?
+      )
+    `);
+    params.push(platform);
+    return;
+  }
+
+  // Canonical base schema uses content_ott / ott_provider.
+  if (schema.hasTable('content_ott') && schema.hasTable('ott_provider')) {
+    where.push(`
+      EXISTS (
+        SELECT 1
+        FROM content_ott co
+        INNER JOIN ott_provider op ON op.ott_id = co.ott_id
+        WHERE co.content_id = c.content_id
+          AND op.ott_name = ?
       )
     `);
     params.push(platform);
@@ -458,7 +476,10 @@ const findMyContentRecord = async ({
     SELECT
       overall_review_id,
       review_text,
-      updated_at
+      updated_at,
+      (SELECT GROUP_CONCAT(ore.emotion_id ORDER BY ore.emotion_id SEPARATOR ',')
+         FROM overall_review_emotion ore
+        WHERE ore.overall_review_id = overall_review.overall_review_id) AS emotion_ids
     FROM overall_review
     WHERE user_id = ?
       AND content_id = ?
@@ -519,6 +540,7 @@ const findMyContentRecord = async ({
         overallReviewId: overallReview.overall_review_id,
         reviewText: overallReview.review_text,
         updatedAt: overallReview.updated_at,
+        emotionIds: overallReview.emotion_ids ? overallReview.emotion_ids.split(',').map(Number) : [],
       } : null,
       bestScene: sceneRecord ? {
         sceneRecordId: sceneRecord.scene_record_id,
@@ -543,6 +565,18 @@ const findMyContentRecord = async ({
 
     throw error;
   }
+};
+
+const findUserContentState = async ({ userId, dbContentId }) => {
+  if (!userId || !dbContentId) return null;
+  const [[row]] = await pool.query(
+    `SELECT watch_status AS watchStatus, is_favorite AS isFavorite
+       FROM user_content_status
+      WHERE user_id = ? AND content_id = ? AND deleted_at IS NULL
+      ORDER BY user_content_id DESC LIMIT 1`,
+    [userId, dbContentId],
+  );
+  return row ? { watchStatus: row.watchStatus, isFavorite: Boolean(row.isFavorite) } : null;
 };
 
 const createContent = async (req, res) => {
@@ -614,7 +648,7 @@ const createContent = async (req, res) => {
     });
   } catch (error) {
     await connection.rollback();
-    return errorResponse(res, 500, 'DATABASE_ERROR', error.message);
+    return errorResponse(res, 500, 'DATABASE_ERROR', 'The request could not be completed.');
   } finally {
     connection.release();
   }
@@ -698,7 +732,7 @@ const getContents = async (req, res) => {
       },
     });
   } catch (error) {
-    return errorResponse(res, 500, 'CONTENT_LOOKUP_ERROR', error.message);
+    return errorResponse(res, 500, 'CONTENT_LOOKUP_ERROR', 'The request could not be completed.');
   }
 };
 
@@ -730,16 +764,13 @@ const getContentAutocomplete = async (req, res) => {
       }),
     });
   } catch (error) {
-    return errorResponse(res, 500, 'CONTENT_AUTOCOMPLETE_ERROR', error.message);
+    return errorResponse(res, 500, 'CONTENT_AUTOCOMPLETE_ERROR', 'The request could not be completed.');
   }
 };
 
 const getHomeView = async (req, res) => {
-  const userId = Number(req.query.userId);
-
-  if (!Number.isInteger(userId) || userId < 1) {
-    return errorResponse(res, 400, 'INVALID_REQUEST', 'userId must be an integer greater than or equal to 1.');
-  }
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
 
   try {
     return res.status(200).json({
@@ -747,7 +778,7 @@ const getHomeView = async (req, res) => {
       data: await homeService.getHomeView({ userId }),
     });
   } catch (error) {
-    return errorResponse(res, 500, 'HOME_LOOKUP_ERROR', error.message);
+    return errorResponse(res, 500, 'HOME_LOOKUP_ERROR', 'The request could not be completed.');
   }
 };
 
@@ -771,14 +802,13 @@ const getContentDetails = async (req, res) => {
 
     return res.status(200).json(result);
   } catch (error) {
-    return errorResponse(res, 502, 'UPSTREAM_API_ERROR', error.message);
+    return errorResponse(res, 502, 'UPSTREAM_API_ERROR', 'The request could not be completed.');
   }
 };
 
 const getContentPageDetail = async (req, res) => {
   const { contentType } = req.params;
   const contentId = Number(req.params.contentId);
-  const userId = req.query.userId === undefined ? null : Number(req.query.userId);
 
   if (!allowedContentTypes.includes(contentType)) {
     return errorResponse(res, 400, 'INVALID_FILTER', 'contentType must be MOVIE or DRAMA.');
@@ -786,10 +816,6 @@ const getContentPageDetail = async (req, res) => {
 
   if (!Number.isInteger(contentId) || contentId < 1) {
     return errorResponse(res, 400, 'INVALID_REQUEST', 'contentId must be an integer greater than or equal to 1.');
-  }
-
-  if (req.query.userId !== undefined && (!Number.isInteger(userId) || userId < 1)) {
-    return errorResponse(res, 400, 'INVALID_REQUEST', 'userId must be an integer greater than or equal to 1.');
   }
 
   try {
@@ -809,11 +835,6 @@ const getContentPageDetail = async (req, res) => {
       fallbackDbContentId: contentIdentity.dbContentId,
     });
 
-    const myRecord = await findMyContentRecord({
-      userId,
-      dbContentId: ensuredContent.dbContentId,
-    });
-
     return res.status(200).json({
       ...detailResult,
       content: {
@@ -821,14 +842,36 @@ const getContentPageDetail = async (req, res) => {
         contentId: ensuredContent.dbContentId,
         tmdbId: ensuredContent.tmdbId,
       },
-      myRecord,
+      // Compatibility placeholders contain no private data. Personal data is /me.
+      myRecord: null,
+      userState: null,
     });
   } catch (error) {
     if (error.code?.startsWith('ER_')) {
-      return errorResponse(res, 500, 'CONTENT_DETAIL_LOOKUP_ERROR', error.message);
+      return errorResponse(res, 500, 'CONTENT_DETAIL_LOOKUP_ERROR', 'The request could not be completed.');
     }
 
-    return errorResponse(res, 502, 'UPSTREAM_API_ERROR', error.message);
+    return errorResponse(res, 502, 'UPSTREAM_API_ERROR', 'The request could not be completed.');
+  }
+};
+
+const getPersonalContentDetail = async (req,res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
+  const { contentType } = req.params;
+  const contentId = Number(req.params.contentId);
+  if (!allowedContentTypes.includes(contentType)) return errorResponse(res,400,'INVALID_FILTER','contentType must be MOVIE or DRAMA.');
+  if (!Number.isSafeInteger(contentId) || contentId < 1) return errorResponse(res,400,'INVALID_REQUEST','contentId must be a positive integer.');
+  try {
+    const identity = await resolveContentIdentity({contentId,contentType});
+    if (!identity.dbContentId) return errorResponse(res,404,'NOT_FOUND','Content was not found.');
+    const [myRecord,userState] = await Promise.all([
+      findMyContentRecord({userId,dbContentId:identity.dbContentId}),
+      findUserContentState({userId,dbContentId:identity.dbContentId}),
+    ]);
+    return res.json({success:true,contentId:identity.dbContentId,myRecord,userState});
+  } catch {
+    return errorResponse(res,500,'CONTENT_DETAIL_LOOKUP_ERROR','The request could not be completed.');
   }
 };
 
@@ -870,11 +913,12 @@ const getVideos = async (req, res) => {
 
     return res.status(200).json(youtubeResult);
   } catch (error) {
-    return errorResponse(res, 502, 'UPSTREAM_API_ERROR', error.message);
+    return errorResponse(res, 502, 'UPSTREAM_API_ERROR', 'The request could not be completed.');
   }
 };
 
 module.exports = {
+  getPersonalContentDetail,
   createContent,
   getContentAutocomplete,
   getContentDetails,

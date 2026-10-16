@@ -9,6 +9,8 @@ const homeServicePath = require.resolve('../services/homeService');
 const homeRepositoryPath = require.resolve('../repositories/homeRepository');
 const tmdbPath = require.resolve('../services/tmdbClient');
 const youtubePath = require.resolve('../services/youtubeClient');
+const authenticatePath = require.resolve('../middleware/authenticate');
+const realAuthenticate = require('../middleware/authenticate');
 const securityPath = require.resolve('../config/security');
 
 const clearAppModules = () => {
@@ -118,6 +120,12 @@ const loadApp = ({
     execute: async () => [{ insertId: 1 }],
   };
 
+  const fakeAuthenticate = realAuthenticate.createAuthenticate(() => ({authenticate: async token => {
+    if (!/^test-user-(7|1)$/.test(token)) throw Object.assign(new Error('Authentication required'),{name:'AuthError',status:401,code:'AUTHENTICATION_REQUIRED'});
+    return {id:token.slice(10)};
+  }}));
+  fakeAuthenticate.createAuthenticate = realAuthenticate.createAuthenticate;
+  require.cache[authenticatePath] = {exports:fakeAuthenticate};
   require.cache[dbPath] = { exports: pool };
   require.cache[tmdbPath] = {
     exports: {
@@ -154,12 +162,13 @@ const loadApp = ({
   };
 
   return {
-    app: require('../app'),
+    app: (() => { const app=require('../app'); require.cache[authenticatePath]={exports:realAuthenticate}; return app; })(),
     queryCalls,
   };
 };
 
 const requestJson = async (app, path, options = {}) => {
+  if (/\/api\/(home|contents\/(MOVIE|DRAMA)\/[^/]+\/me)/.test(path)) options = {...options,headers:{Authorization: path.includes('userId=1') ? 'Bearer test-user-1' : 'Bearer test-user-7',...options.headers}};
   const server = await new Promise((resolve) => {
     const listeningServer = app.listen(0, '127.0.0.1', () => resolve(listeningServer));
   });
@@ -180,6 +189,36 @@ const requestJson = async (app, path, options = {}) => {
     });
   }
 };
+
+test('malformed JSON returns 400 without parser internals', async () => {
+  const { app, queryCalls } = loadApp();
+  const response = await requestJson(app, '/api/contents/25/user-state', {
+    method:'PUT',headers:{'Content-Type':'application/json',Authorization:'Bearer test-user-7'},body:'{"secret":',
+  });
+  assert.equal(response.status,400);
+  assert.equal(response.body.code,'INVALID_JSON');
+  assert(!JSON.stringify(response.body).includes('secret'));
+  assert.equal(queryCalls.length,0);
+});
+
+test('canonical OTT tables apply platform filtering to both rows and counts', async () => {
+  const { app, queryCalls } = loadApp({ dbRows: [{ content_id: 1, title: 'Fixture' }], contentSchemaRows: [
+    { table_name: 'content', column_name: 'content_id' },
+    { table_name: 'content_ott', column_name: 'content_id' },
+    { table_name: 'content_ott', column_name: 'ott_id' },
+    { table_name: 'ott_provider', column_name: 'ott_id' },
+    { table_name: 'ott_provider', column_name: 'ott_name' },
+  ] });
+  const result = await requestJson(app, '/api/contents?platform=Netflix');
+  assert.equal(result.status, 200);
+  const filtered = queryCalls.filter(({ sql }) => sql.includes('FROM content c'));
+  assert.equal(filtered.length, 2);
+  for (const { sql, params } of filtered) {
+    assert.match(sql, /INNER JOIN ott_provider op ON op.ott_id = co.ott_id/);
+    assert.match(sql, /op.ott_name = \?/);
+    assert(params.includes('Netflix'));
+  }
+});
 
 test('콘텐츠 목록을 정상 조회한다', async () => {
   const { app } = loadApp({
@@ -367,6 +406,28 @@ test('잘못된 page, size, filter 값은 통일된 에러 형식으로 응답�
   }
 });
 
+for (const contentType of ['MOVIE', 'DRAMA']) {
+  for (const status of ['AVAILABLE', 'EMPTY', 'ERROR']) {
+    test(`OTT integration: ${contentType} ${status} preserves public metadata policy`, async () => {
+      const providers = status === 'AVAILABLE' ? [{providerId:8,name:'Synthetic',logoUrl:null,availabilityType:'flatrate',watchUrl:null,fallbackUrl:null}] : [];
+      const {app} = loadApp({
+        dbRows:[{content_id:25,tmdb_id:101}],
+        tmdbPageDetail:{content:{contentId:101,title:'Synthetic',contentType},watchProviders:[],casts:[],videos:[],similarContents:[],source:'TMDB',ottProviders:providers,ottProvidersStatus:status},
+      });
+      const response = await requestJson(app, `/api/contents/${contentType}/25/detail`);
+      assert.equal(response.status,200);
+      assert.equal(response.body.content.contentId,25);
+      assert.equal(response.body.content.tmdbId,101);
+      assert.equal(response.body.content.contentType,contentType);
+      assert.deepEqual(response.body.ottProviders,providers);
+      assert.equal(response.body.ottProvidersStatus,status);
+      assert.equal(response.body.myRecord,null);
+      assert.equal(response.body.userState,null);
+      for(const field of ['watchProviders','casts','videos','similarContents','source']) assert(Object.hasOwn(response.body,field));
+    });
+  }
+}
+
 test('detail page API returns all content page data', async () => {
   const { app } = loadApp({
     tmdbPageDetail: {
@@ -420,7 +481,7 @@ test('detail page API returns all content page data', async () => {
   assert.equal(response.body.myRecord, null);
 });
 
-test('detail page API returns user record when userId is provided', async () => {
+test('personal detail API returns authenticated user records', async () => {
   const { app, queryCalls } = loadApp({
     dbRows: [
       {
@@ -432,6 +493,7 @@ test('detail page API returns user record when userId is provided', async () => 
       {
         overall_review_id: 12,
         review_text: 'Great movie',
+        emotion_ids: '2,3',
         updated_at: '2026-05-11T12:00:00.000Z',
       },
     ],
@@ -456,24 +518,24 @@ test('detail page API returns user record when userId is provided', async () => 
     ],
   });
 
-  const response = await requestJson(app, '/api/contents/MOVIE/4/detail?userId=7');
+  const response = await requestJson(app, '/api/contents/MOVIE/4/me');
   const overallReviewQuery = queryCalls.find((call) => call.sql.includes('overall_review'));
   const sceneRecordQuery = queryCalls.find((call) => call.sql.includes('scene_record'));
   const episodeRecordQuery = queryCalls.find((call) => call.sql.includes('episode_record'));
 
   assert.equal(response.status, 200);
-  assert.equal(response.body.content.contentId, 4);
-  assert.equal(response.body.content.tmdbId, 496243);
+  assert.equal(response.body.contentId, 4);
   assert.equal(response.body.myRecord.overallReview.overallReviewId, 12);
   assert.equal(response.body.myRecord.overallReview.reviewText, 'Great movie');
+  assert.deepEqual(response.body.myRecord.overallReview.emotionIds, [2, 3]);
   assert.equal(response.body.myRecord.bestScene.sceneRecordId, 14);
   assert.equal(response.body.myRecord.bestScene.sceneTitle, 'Ending scene');
   assert.equal(response.body.myRecord.bestScene.oneLineReview, 'Best scene');
   assert.equal(response.body.myRecord.latestEpisodeReview.episodeRecordId, 15);
   assert.equal(response.body.myRecord.latestEpisodeReview.reviewText, 'Ending');
-  assert.deepEqual(overallReviewQuery.params, [7, 4]);
-  assert.deepEqual(sceneRecordQuery.params, [7, 4]);
-  assert.deepEqual(episodeRecordQuery.params, [7, 4]);
+  assert.deepEqual(overallReviewQuery.params, ['7', 4]);
+  assert.deepEqual(sceneRecordQuery.params, ['7', 4]);
+  assert.deepEqual(episodeRecordQuery.params, ['7', 4]);
 });
 
 test('detail page API returns empty arrays and null profile when optional TMDB data is missing', async () => {
@@ -528,14 +590,14 @@ test('detail page API returns null myRecord when user has no saved records', asy
     episodeRecordRows: [],
   });
 
-  const response = await requestJson(app, '/api/contents/DRAMA/4/detail?userId=7');
+  const response = await requestJson(app, '/api/contents/DRAMA/4/me');
   const overallReviewQuery = queryCalls.find((call) => call.sql.includes('overall_review'));
   const episodeRecordQuery = queryCalls.find((call) => call.sql.includes('episode_record'));
 
   assert.equal(response.status, 200);
   assert.equal(response.body.myRecord, null);
-  assert.deepEqual(overallReviewQuery.params, [7, 4]);
-  assert.deepEqual(episodeRecordQuery.params, [7, 4]);
+  assert.deepEqual(overallReviewQuery.params, ['7', 4]);
+  assert.deepEqual(episodeRecordQuery.params, ['7', 4]);
 });
 
 test('detail page API rejects invalid requests', async () => {
@@ -544,7 +606,7 @@ test('detail page API rejects invalid requests', async () => {
   const cases = [
     ['/api/contents/ANIME/496243/detail', 'INVALID_FILTER'],
     ['/api/contents/MOVIE/0/detail', 'INVALID_REQUEST'],
-    ['/api/contents/MOVIE/496243/detail?userId=abc', 'INVALID_REQUEST'],
+    ['/api/contents/MOVIE/496243/me?userId=abc', 'INVALID_USER_ID'],
   ];
 
   for (const [path, code] of cases) {
@@ -566,7 +628,7 @@ test('서버 에러도 통일된 에러 형식으로 응답한다', async () => 
   assert.equal(response.status, 500);
   assert.equal(response.body.success, false);
   assert.equal(response.body.code, 'CONTENT_LOOKUP_ERROR');
-  assert.equal(response.body.message, 'database unavailable');
+  assert.equal(response.body.message, 'The request could not be completed.');
 });
 
 test('OpenAPI JSON 문서를 제공한다', async () => {
@@ -577,6 +639,12 @@ test('OpenAPI JSON 문서를 제공한다', async () => {
   assert.equal(response.status, 200);
   assert.equal(response.body.openapi, '3.0.0');
   assert.equal(response.body.info.title, 'Binge API');
+  assert.deepEqual(response.body.components.schemas.OverallReviewRecord.properties.emotionIds.type, 'array');
+  assert.ok(response.body.paths['/api/overall-reviews/{overallReviewId}'].get);
+  assert.deepEqual(
+    response.body.components.requestBodies.OverallReviewPatch.content['application/json'].schema.required,
+    ['reviewText'],
+  );
 });
 
 test('CORS와 보안 헤더를 응답에 포함한다', async () => {
@@ -686,7 +754,7 @@ test('home view rejects invalid userId', async () => {
   const response = await requestJson(app, '/api/home?userId=abc');
 
   assert.equal(response.status, 400);
-  assert.equal(response.body.code, 'INVALID_REQUEST');
+  assert.equal(response.body.code, 'INVALID_USER_ID');
 });
 
 test('home view returns null recentRecord and falls back to popular contents', async () => {

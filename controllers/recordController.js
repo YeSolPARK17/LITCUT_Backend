@@ -1,9 +1,11 @@
 const pool = require('../config/db');
 const errorResponse = require('../utils/errorResponse');
+const databaseError = require('../utils/databaseError');
+const { getCurrentUserId } = require('../utils/currentUser');
 
 const toPositiveInteger = (value) => {
   const parsed = Number(value);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
 };
 
 const toNonNegativeInteger = (value, fallback) => {
@@ -18,6 +20,28 @@ const toNonNegativeInteger = (value, fallback) => {
 const isBlank = (value) => value === undefined || value === null || value === '';
 const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const CONTENT_RECORD_PREVIEW_LIMIT = 5;
+const parseEmotionIds = (value) => {
+  if (!Array.isArray(value) || value.some((id) => !Number.isSafeInteger(id) || id < 1) || new Set(value).size !== value.length) {
+    return null;
+  }
+  return value;
+};
+const validateEmotionIds = async (connection, emotionIds) => {
+  if (emotionIds.length === 0) return true;
+  const placeholders = emotionIds.map(() => '?').join(', ');
+  const [rows] = await connection.execute(
+    `SELECT emotion_id FROM emotion WHERE emotion_id IN (${placeholders})`,
+    emotionIds,
+  );
+  return rows.length === emotionIds.length;
+};
+const insertOverallReviewEmotions = async (connection, overallReviewId, emotionIds) => {
+  if (emotionIds.length === 0) return;
+  await connection.query(
+    'INSERT INTO overall_review_emotion (overall_review_id, emotion_id) VALUES ?',
+    [emotionIds.map((emotionId) => [overallReviewId, emotionId])],
+  );
+};
 const EMOTION_OPTIONS = [
   { emotionId: 1, emotionName: '설레요', chipImageUrl: null },
   { emotionId: 2, emotionName: '인상적이에요', chipImageUrl: null },
@@ -101,16 +125,6 @@ const getOptionalPositiveInteger = (req, res, name) => {
   return parsed;
 };
 
-const getRequiredPositiveInteger = (req, res, name) => {
-  const parsed = toPositiveInteger(req.query[name]);
-  if (!parsed) {
-    errorResponse(res, 400, 'INVALID_REQUEST', `${name} must be an integer greater than or equal to 1.`);
-    return null;
-  }
-
-  return parsed;
-};
-
 const getEmotions = async (req, res) => {
   try {
     const [rows] = await pool.query(
@@ -134,21 +148,18 @@ const getEmotions = async (req, res) => {
       emotions: rows.length === EMOTION_OPTIONS.length ? rows : EMOTION_OPTIONS,
     });
   } catch (error) {
-    return errorResponse(res, 500, 'DATABASE_ERROR', error.message);
+    return databaseError(res,error,req);
   }
 };
 
 const updateWatchStatus = async (req, res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
   const contentId = toPositiveInteger(req.params.contentId);
-  const userId = toPositiveInteger(req.body.userId);
   const watchStatus = normalizeWatchStatus(req.body.status);
 
   if (!validateContentId(res, contentId)) {
     return;
-  }
-
-  if (!userId) {
-    return errorResponse(res, 400, 'INVALID_REQUEST', 'userId must be an integer greater than or equal to 1.');
   }
 
   if (!watchStatus) {
@@ -184,19 +195,66 @@ const updateWatchStatus = async (req, res) => {
       statusLabel: WATCH_STATUS_OPTIONS[watchStatus],
     });
   } catch (error) {
-    return errorResponse(res, 500, 'DATABASE_ERROR', error.message);
+    return databaseError(res,error,req);
+  }
+};
+
+const getUserContentState = async (req, res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
+  const contentId = toPositiveInteger(req.params.contentId);
+  if (!validateContentId(res, contentId)) return;
+
+  try {
+    const [[row]] = await pool.execute(
+      `SELECT watch_status AS watchStatus, is_favorite AS isFavorite
+         FROM user_content_status
+        WHERE user_id = ? AND content_id = ? AND deleted_at IS NULL
+        ORDER BY user_content_id DESC LIMIT 1`,
+      [userId, contentId],
+    );
+    return res.status(200).json({
+      success: true,
+      userId,
+      contentId,
+      watchStatus: row?.watchStatus || null,
+      isFavorite: Boolean(row?.isFavorite),
+    });
+  } catch (error) {
+    return databaseError(res,error,req);
+  }
+};
+
+const updateUserContentState = async (req, res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
+  const contentId = toPositiveInteger(req.params.contentId);
+  if (!validateContentId(res, contentId)) return;
+  if (typeof req.body.isFavorite !== 'boolean') {
+    return errorResponse(res, 400, 'INVALID_REQUEST', 'Boolean isFavorite is required.');
+  }
+
+  try {
+    await pool.execute(
+      `INSERT INTO user_content_status (user_id, content_id, watch_status, is_favorite)
+       VALUES (?, ?, 'WANT_TO_WATCH', ?)
+       ON DUPLICATE KEY UPDATE
+         is_favorite = VALUES(is_favorite),
+         last_recorded_at = last_recorded_at`,
+      [userId, contentId, req.body.isFavorite],
+    );
+    return res.status(200).json({ success: true, userId, contentId, isFavorite: req.body.isFavorite });
+  } catch (error) {
+    return databaseError(res,error,req);
   }
 };
 
 const getContentRecords = async (req, res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
   const contentId = toPositiveInteger(req.params.contentId);
 
   if (!validateContentId(res, contentId)) {
-    return;
-  }
-
-  const userId = getRequiredPositiveInteger(req, res, 'userId');
-  if (userId === null) {
     return;
   }
 
@@ -208,7 +266,10 @@ const getContentRecords = async (req, res) => {
         content_id AS contentId,
         review_text AS reviewText,
         created_at AS createdAt,
-        updated_at AS updatedAt
+        updated_at AS updatedAt,
+        (SELECT GROUP_CONCAT(ore.emotion_id ORDER BY ore.emotion_id SEPARATOR ',')
+           FROM overall_review_emotion ore
+          WHERE ore.overall_review_id = overall_review.overall_review_id) AS emotionIds
       FROM overall_review
       WHERE content_id = ?
         AND user_id = ?
@@ -267,28 +328,54 @@ const getContentRecords = async (req, res) => {
       success: true,
       contentId,
       userId,
-      overallReviews,
       sceneRecords,
       episodeRecords: episodeRows.map((row) => ({
         ...row,
         emotionIds: row.emotionIds ? row.emotionIds.split(',').map(Number) : [],
       })),
+      overallReviews: overallReviews.map((row) => ({
+        ...row,
+        emotionIds: row.emotionIds ? row.emotionIds.split(',').map(Number) : [],
+      })),
     });
   } catch (error) {
-    return errorResponse(res, 500, 'DATABASE_ERROR', error.message);
+    return databaseError(res,error,req);
   }
 };
 
 const getRecordContents = async (req, res) => {
-  const userId = getRequiredPositiveInteger(req, res, 'userId');
-  if (userId === null) {
-    return;
-  }
-
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
   const pageParams = getPageParams(req, res);
   if (!pageParams) {
     return;
   }
+
+  const { contentType, watchStatus, archiveStatus } = req.query;
+  if (contentType && !['MOVIE', 'DRAMA'].includes(contentType)) {
+    return errorResponse(res, 400, 'INVALID_FILTER', 'contentType must be MOVIE or DRAMA.');
+  }
+  if (watchStatus && !Object.hasOwn(WATCH_STATUS_OPTIONS, watchStatus)) {
+    return errorResponse(res, 400, 'INVALID_FILTER', 'watchStatus is invalid.');
+  }
+  if (archiveStatus !== undefined && !['IN_PROGRESS', 'COMPLETED'].includes(archiveStatus)) {
+    return errorResponse(res, 400, 'INVALID_FILTER', 'archiveStatus must be IN_PROGRESS or COMPLETED.');
+  }
+  const archiveFilters = [];
+  const archiveParams = [];
+  if (contentType) {
+    archiveFilters.push('c.content_type = ?');
+    archiveParams.push(contentType);
+  }
+  if (watchStatus) {
+    archiveFilters.push('ucs.watch_status = ?');
+    archiveParams.push(watchStatus);
+  }
+  const archiveWhere = archiveFilters.length > 0 ? `AND ${archiveFilters.join(' AND ')}` : '';
+  // Record completion is independent of the user's viewing status.
+  const archiveStatusSql = "CASE WHEN SUM(CASE WHEN r.record_type = 'OVERALL' THEN 1 ELSE 0 END) > 0 THEN 'COMPLETED' ELSE 'IN_PROGRESS' END";
+  const archiveHaving = archiveStatus === undefined ? '' : `HAVING ${archiveStatusSql} = ?`;
+  const archiveStatusParams = archiveStatus === undefined ? [] : [archiveStatus];
 
   const recordsUnionSql = `
     SELECT content_id, 'OVERALL' AS record_type, created_at, updated_at
@@ -317,14 +404,19 @@ const getRecordContents = async (req, res) => {
         c.release_year AS releaseYear,
         c.overview,
         c.poster_url AS posterUrl,
+        ucs.watch_status AS watchStatus,
         COUNT(*) AS totalRecordCount,
         SUM(CASE WHEN r.record_type = 'OVERALL' THEN 1 ELSE 0 END) AS overallReviewCount,
         SUM(CASE WHEN r.record_type = 'SCENE' THEN 1 ELSE 0 END) AS sceneRecordCount,
         SUM(CASE WHEN r.record_type = 'EPISODE' THEN 1 ELSE 0 END) AS episodeRecordCount,
+        MIN(r.created_at) AS firstRecordAt,
         MAX(COALESCE(r.updated_at, r.created_at)) AS latestRecordAt
       FROM (${recordsUnionSql}) r
       INNER JOIN content c ON c.content_id = r.content_id
+      LEFT JOIN user_content_status ucs
+        ON ucs.user_id = ? AND ucs.content_id = c.content_id AND ucs.deleted_at IS NULL
       WHERE c.deleted_at IS NULL
+        ${archiveWhere}
       GROUP BY
         c.content_id,
         c.tmdb_id,
@@ -333,7 +425,9 @@ const getRecordContents = async (req, res) => {
         c.release_year,
         c.overview,
         c.poster_url
-      ORDER BY latestRecordAt DESC, c.content_id DESC
+        , ucs.watch_status
+      ${archiveHaving}
+      ORDER BY firstRecordAt ASC, c.content_id ASC
       LIMIT ? OFFSET ?
     `;
 
@@ -343,15 +437,19 @@ const getRecordContents = async (req, res) => {
         SELECT r.content_id
         FROM (${recordsUnionSql}) r
         INNER JOIN content c ON c.content_id = r.content_id
+        LEFT JOIN user_content_status ucs
+          ON ucs.user_id = ? AND ucs.content_id = c.content_id AND ucs.deleted_at IS NULL
         WHERE c.deleted_at IS NULL
+          ${archiveWhere}
         GROUP BY r.content_id
+        ${archiveHaving}
       ) grouped
     `;
 
     const recordParams = [userId, userId, userId];
     const [[rows], [countRows]] = await Promise.all([
-      pool.query(sql, [...recordParams, pageParams.limit, pageParams.offset]),
-      pool.query(countSql, recordParams),
+      pool.query(sql, [...recordParams, userId, ...archiveParams, ...archiveStatusParams, pageParams.limit, pageParams.offset]),
+      pool.query(countSql, [...recordParams, userId, ...archiveParams, ...archiveStatusParams]),
     ]);
 
     return res.status(200).json({
@@ -360,6 +458,7 @@ const getRecordContents = async (req, res) => {
       contents: rows.map((row) => ({
         ...row,
         overview: row.overview || '',
+        archiveStatus: Number(row.overallReviewCount) > 0 ? 'COMPLETED' : 'IN_PROGRESS',
         totalRecordCount: Number(row.totalRecordCount),
         overallReviewCount: Number(row.overallReviewCount),
         sceneRecordCount: Number(row.sceneRecordCount),
@@ -370,14 +469,15 @@ const getRecordContents = async (req, res) => {
       totalElements: Number(countRows[0].totalElements),
     });
   } catch (error) {
-    return errorResponse(res, 500, 'DATABASE_ERROR', error.message);
+    return databaseError(res,error,req);
   }
 };
 
 const createSceneRecord = async (req, res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
   const contentId = toPositiveInteger(req.params.contentId);
   const {
-    userId,
     episodeNumber,
     sceneTitle,
     sceneTime,
@@ -389,8 +489,8 @@ const createSceneRecord = async (req, res) => {
     return;
   }
 
-  if (!toPositiveInteger(userId) || isBlank(sceneTitle) || isBlank(sceneTime)) {
-    return errorResponse(res, 400, 'INVALID_REQUEST', 'userId, sceneTitle, sceneTime are required.');
+  if (isBlank(sceneTitle) || isBlank(sceneTime)) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', 'sceneTitle and sceneTime are required.');
   }
 
   const parsedEpisodeNumber = isBlank(episodeNumber) ? null : toPositiveInteger(episodeNumber);
@@ -413,7 +513,7 @@ const createSceneRecord = async (req, res) => {
     `;
 
     const [result] = await pool.execute(sql, [
-      Number(userId),
+      userId,
       contentId,
       parsedEpisodeNumber,
       sceneTitle,
@@ -427,11 +527,13 @@ const createSceneRecord = async (req, res) => {
       sceneRecordId: result.insertId,
     });
   } catch (error) {
-    return errorResponse(res, 500, 'DATABASE_ERROR', error.message);
+    return databaseError(res,error,req);
   }
 };
 
 const getSceneRecords = async (req, res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
   const contentId = toPositiveInteger(req.params.contentId);
 
   if (!validateContentId(res, contentId)) {
@@ -443,18 +545,11 @@ const getSceneRecords = async (req, res) => {
     return;
   }
 
-  const userId = getOptionalPositiveInteger(req, res, 'userId');
-  if (userId === null) {
-    return;
-  }
-
   const where = ['content_id = ?', 'deleted_at IS NULL'];
   const params = [contentId];
 
-  if (userId !== undefined) {
-    where.push('user_id = ?');
-    params.push(userId);
-  }
+  where.push('user_id = ?');
+  params.push(userId);
 
   try {
     const sql = `
@@ -494,11 +589,13 @@ const getSceneRecords = async (req, res) => {
       totalElements: Number(countRows[0].totalElements),
     });
   } catch (error) {
-    return errorResponse(res, 500, 'DATABASE_ERROR', error.message);
+    return databaseError(res,error,req);
   }
 };
 
 const updateSceneRecord = async (req, res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
   const sceneRecordId = toPositiveInteger(req.params.sceneRecordId);
 
   if (!validateRecordId(res, 'sceneRecordId', sceneRecordId)) {
@@ -560,9 +657,10 @@ const updateSceneRecord = async (req, res) => {
           ${updates.join(',\n          ')},
           updated_at = CURRENT_TIMESTAMP
         WHERE scene_record_id = ?
+          AND user_id = ?
           AND deleted_at IS NULL
       `,
-      [...params, sceneRecordId],
+      [...params, sceneRecordId, userId],
     );
 
     if (result.affectedRows === 0) {
@@ -574,11 +672,13 @@ const updateSceneRecord = async (req, res) => {
       sceneRecordId,
     });
   } catch (error) {
-    return errorResponse(res, 500, 'DATABASE_ERROR', error.message);
+    return databaseError(res,error,req);
   }
 };
 
 const deleteSceneRecord = async (req, res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
   const sceneRecordId = toPositiveInteger(req.params.sceneRecordId);
 
   if (!validateRecordId(res, 'sceneRecordId', sceneRecordId)) {
@@ -591,9 +691,10 @@ const deleteSceneRecord = async (req, res) => {
         UPDATE scene_record
         SET deleted_at = CURRENT_TIMESTAMP
         WHERE scene_record_id = ?
+          AND user_id = ?
           AND deleted_at IS NULL
       `,
-      [sceneRecordId],
+      [sceneRecordId, userId],
     );
 
     if (result.affectedRows === 0) {
@@ -605,24 +706,40 @@ const deleteSceneRecord = async (req, res) => {
       sceneRecordId,
     });
   } catch (error) {
-    return errorResponse(res, 500, 'DATABASE_ERROR', error.message);
+    return databaseError(res,error,req);
   }
 };
 
 const createOverallReview = async (req, res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
   const contentId = toPositiveInteger(req.params.contentId);
-  const { userId, reviewText } = req.body;
+  const { reviewText } = req.body;
+  const emotionIds = req.body.emotionIds === undefined ? [] : parseEmotionIds(req.body.emotionIds);
 
   if (!validateContentId(res, contentId)) {
     return;
   }
 
-  if (!toPositiveInteger(userId) || isBlank(reviewText)) {
-    return errorResponse(res, 400, 'INVALID_REQUEST', 'userId and reviewText are required.');
+  if (isBlank(reviewText)) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', 'reviewText is required.');
   }
 
+  if (emotionIds === null) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', 'emotionIds must be an array of unique positive integer IDs.');
+  }
+
+  let connection;
   try {
-    const [result] = await pool.execute(
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+
+    if (!(await validateEmotionIds(connection, emotionIds))) {
+      await connection.rollback();
+      return errorResponse(res, 400, 'INVALID_EMOTION_IDS', 'One or more emotionIds are invalid.');
+    }
+
+    const [result] = await connection.execute(
       `
         INSERT INTO overall_review (
           user_id,
@@ -631,19 +748,26 @@ const createOverallReview = async (req, res) => {
         )
         VALUES (?, ?, ?)
       `,
-      [Number(userId), contentId, reviewText],
+      [userId, contentId, reviewText],
     );
+    await insertOverallReviewEmotions(connection, result.insertId, emotionIds);
+    await connection.commit();
 
     return res.status(201).json({
       success: true,
       overallReviewId: result.insertId,
     });
   } catch (error) {
-    return errorResponse(res, 500, 'DATABASE_ERROR', error.message);
+    if (connection) await connection.rollback();
+    return databaseError(res,error,req);
+  } finally {
+    connection?.release();
   }
 };
 
 const getOverallReviews = async (req, res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
   const contentId = toPositiveInteger(req.params.contentId);
 
   if (!validateContentId(res, contentId)) {
@@ -655,18 +779,11 @@ const getOverallReviews = async (req, res) => {
     return;
   }
 
-  const userId = getOptionalPositiveInteger(req, res, 'userId');
-  if (userId === null) {
-    return;
-  }
-
   const where = ['content_id = ?', 'deleted_at IS NULL'];
   const params = [contentId];
 
-  if (userId !== undefined) {
-    where.push('user_id = ?');
-    params.push(userId);
-  }
+  where.push('user_id = ?');
+  params.push(userId);
 
   try {
     const sql = `
@@ -676,7 +793,10 @@ const getOverallReviews = async (req, res) => {
         content_id AS contentId,
         review_text AS reviewText,
         created_at AS createdAt,
-        updated_at AS updatedAt
+        updated_at AS updatedAt,
+        (SELECT GROUP_CONCAT(ore.emotion_id ORDER BY ore.emotion_id SEPARATOR ',')
+           FROM overall_review_emotion ore
+          WHERE ore.overall_review_id = overall_review.overall_review_id) AS emotionIds
       FROM overall_review
       WHERE ${where.join(' AND ')}
       ORDER BY created_at DESC, overall_review_id DESC
@@ -696,19 +816,26 @@ const getOverallReviews = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      overallReviews: rows,
+      overallReviews: rows.map((row) => ({
+        ...row,
+        emotionIds: row.emotionIds ? row.emotionIds.split(',').map(Number) : [],
+      })),
       page: pageParams.page,
       size: pageParams.size,
       totalElements: Number(countRows[0].totalElements),
     });
   } catch (error) {
-    return errorResponse(res, 500, 'DATABASE_ERROR', error.message);
+    return databaseError(res,error,req);
   }
 };
 
 const updateOverallReview = async (req, res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
   const overallReviewId = toPositiveInteger(req.params.overallReviewId);
   const { reviewText } = req.body;
+  const hasEmotionIds = hasOwn(req.body, 'emotionIds');
+  const emotionIds = hasEmotionIds ? parseEmotionIds(req.body.emotionIds) : null;
 
   if (!validateRecordId(res, 'overallReviewId', overallReviewId)) {
     return;
@@ -718,33 +845,65 @@ const updateOverallReview = async (req, res) => {
     return errorResponse(res, 400, 'INVALID_REQUEST', 'reviewText is required.');
   }
 
-  try {
-    const [result] = await pool.execute(
-      `
-        UPDATE overall_review
-        SET
-          review_text = ?,
-          updated_at = CURRENT_TIMESTAMP
-        WHERE overall_review_id = ?
-          AND deleted_at IS NULL
-      `,
-      [reviewText, overallReviewId],
-    );
+  if (hasEmotionIds && emotionIds === null) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', 'emotionIds must be an array of unique positive integer IDs.');
+  }
 
-    if (result.affectedRows === 0) {
+  let connection;
+  try {
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+
+    const [[ownedReview]] = await connection.execute(
+      `SELECT overall_review_id FROM overall_review
+        WHERE overall_review_id = ? AND user_id = ? AND deleted_at IS NULL
+        FOR UPDATE`,
+      [overallReviewId, userId],
+    );
+    if (!ownedReview) {
+      await connection.rollback();
       return errorResponse(res, 404, 'NOT_FOUND', 'Overall review was not found.');
     }
+
+    if (hasEmotionIds && !(await validateEmotionIds(connection, emotionIds))) {
+      await connection.rollback();
+      return errorResponse(res, 400, 'INVALID_EMOTION_IDS', 'One or more emotionIds are invalid.');
+    }
+
+    const [result] = await connection.execute(
+      `UPDATE overall_review SET review_text = ?, updated_at = CURRENT_TIMESTAMP
+        WHERE overall_review_id = ? AND user_id = ? AND deleted_at IS NULL`,
+      [reviewText, overallReviewId, userId],
+    );
+    if (result.affectedRows === 0) {
+      await connection.rollback();
+      return errorResponse(res, 404, 'NOT_FOUND', 'Overall review was not found.');
+    }
+
+    if (hasEmotionIds) {
+      await connection.execute(
+        'DELETE FROM overall_review_emotion WHERE overall_review_id = ?',
+        [overallReviewId],
+      );
+      await insertOverallReviewEmotions(connection, overallReviewId, emotionIds);
+    }
+    await connection.commit();
 
     return res.status(200).json({
       success: true,
       overallReviewId,
     });
   } catch (error) {
-    return errorResponse(res, 500, 'DATABASE_ERROR', error.message);
+    if (connection) await connection.rollback();
+    return databaseError(res,error,req);
+  } finally {
+    connection?.release();
   }
 };
 
 const deleteOverallReview = async (req, res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
   const overallReviewId = toPositiveInteger(req.params.overallReviewId);
 
   if (!validateRecordId(res, 'overallReviewId', overallReviewId)) {
@@ -757,9 +916,10 @@ const deleteOverallReview = async (req, res) => {
         UPDATE overall_review
         SET deleted_at = CURRENT_TIMESTAMP
         WHERE overall_review_id = ?
+          AND user_id = ?
           AND deleted_at IS NULL
       `,
-      [overallReviewId],
+      [overallReviewId, userId],
     );
 
     if (result.affectedRows === 0) {
@@ -771,14 +931,15 @@ const deleteOverallReview = async (req, res) => {
       overallReviewId,
     });
   } catch (error) {
-    return errorResponse(res, 500, 'DATABASE_ERROR', error.message);
+    return databaseError(res,error,req);
   }
 };
 
 const createEpisodeRecord = async (req, res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
   const contentId = toPositiveInteger(req.params.contentId);
   const {
-    userId,
     episodeNumber,
     reviewText,
     emotionIds,
@@ -788,13 +949,13 @@ const createEpisodeRecord = async (req, res) => {
     return;
   }
 
-  if (!toPositiveInteger(userId) || !toPositiveInteger(episodeNumber) || isBlank(reviewText)) {
-    return errorResponse(res, 400, 'INVALID_REQUEST', 'userId, episodeNumber, and reviewText are required.');
+  if (!toPositiveInteger(episodeNumber) || isBlank(reviewText)) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', 'episodeNumber and reviewText are required.');
   }
 
-  const connection = await pool.getConnection();
-
+  let connection;
   try {
+    connection = await pool.getConnection();
     await connection.beginTransaction();
 
     const [result] = await connection.execute(
@@ -807,7 +968,7 @@ const createEpisodeRecord = async (req, res) => {
         )
         VALUES (?, ?, ?, ?)
       `,
-      [Number(userId), contentId, Number(episodeNumber), reviewText],
+      [userId, contentId, Number(episodeNumber), reviewText],
     );
 
     if (Array.isArray(emotionIds) && emotionIds.length > 0) {
@@ -825,14 +986,16 @@ const createEpisodeRecord = async (req, res) => {
       episodeRecordId: result.insertId,
     });
   } catch (error) {
-    await connection.rollback();
-    return errorResponse(res, 500, 'DATABASE_ERROR', error.message);
+    if (connection) await connection.rollback();
+    return databaseError(res,error,req);
   } finally {
-    connection.release();
+    connection?.release();
   }
 };
 
 const getEpisodeRecords = async (req, res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
   const contentId = toPositiveInteger(req.params.contentId);
 
   if (!validateContentId(res, contentId)) {
@@ -844,11 +1007,6 @@ const getEpisodeRecords = async (req, res) => {
     return;
   }
 
-  const userId = getOptionalPositiveInteger(req, res, 'userId');
-  if (userId === null) {
-    return;
-  }
-
   const episodeNumber = getOptionalPositiveInteger(req, res, 'episodeNumber');
   if (episodeNumber === null) {
     return;
@@ -857,10 +1015,8 @@ const getEpisodeRecords = async (req, res) => {
   const where = ['er.content_id = ?', 'er.deleted_at IS NULL'];
   const params = [contentId];
 
-  if (userId !== undefined) {
-    where.push('er.user_id = ?');
-    params.push(userId);
-  }
+  where.push('er.user_id = ?');
+  params.push(userId);
 
   if (episodeNumber !== undefined) {
     where.push('er.episode_number = ?');
@@ -908,11 +1064,13 @@ const getEpisodeRecords = async (req, res) => {
       totalElements: Number(countRows[0].totalElements),
     });
   } catch (error) {
-    return errorResponse(res, 500, 'DATABASE_ERROR', error.message);
+    return databaseError(res,error,req);
   }
 };
 
 const updateEpisodeRecord = async (req, res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
   const episodeRecordId = toPositiveInteger(req.params.episodeRecordId);
 
   if (!validateRecordId(res, 'episodeRecordId', episodeRecordId)) {
@@ -951,10 +1109,20 @@ const updateEpisodeRecord = async (req, res) => {
     return errorResponse(res, 400, 'INVALID_REQUEST', 'At least one field is required.');
   }
 
-  const connection = await pool.getConnection();
-
+  let connection;
   try {
+    connection = await pool.getConnection();
     await connection.beginTransaction();
+
+    // Lock the parent before any emotion mutation; missing/foreign/deleted all 404.
+    const [[owned]] = await connection.execute(
+      'SELECT episode_record_id FROM episode_record WHERE episode_record_id = ? AND user_id = ? AND deleted_at IS NULL FOR UPDATE',
+      [episodeRecordId,userId],
+    );
+    if (!owned) {
+      await connection.rollback();
+      return errorResponse(res,404,'NOT_FOUND','Episode record was not found.');
+    }
 
     const [result] = await connection.execute(
       `
@@ -963,9 +1131,10 @@ const updateEpisodeRecord = async (req, res) => {
           ${updates.length > 0 ? `${updates.join(',\n          ')},` : ''}
           updated_at = CURRENT_TIMESTAMP
         WHERE episode_record_id = ?
+          AND user_id = ?
           AND deleted_at IS NULL
       `,
-      [...params, episodeRecordId],
+      [...params, episodeRecordId, userId],
     );
 
     if (result.affectedRows === 0) {
@@ -975,8 +1144,10 @@ const updateEpisodeRecord = async (req, res) => {
 
     if (hasOwn(req.body, 'emotionIds')) {
       await connection.execute(
-        'DELETE FROM episode_record_emotion WHERE episode_record_id = ?',
-        [episodeRecordId],
+        `DELETE ere FROM episode_record_emotion ere
+         INNER JOIN episode_record er ON er.episode_record_id = ere.episode_record_id
+         WHERE ere.episode_record_id = ? AND er.user_id = ? AND er.deleted_at IS NULL`,
+        [episodeRecordId, userId],
       );
 
       if (req.body.emotionIds.length > 0) {
@@ -995,14 +1166,16 @@ const updateEpisodeRecord = async (req, res) => {
       episodeRecordId,
     });
   } catch (error) {
-    await connection.rollback();
-    return errorResponse(res, 500, 'DATABASE_ERROR', error.message);
+    if (connection) await connection.rollback();
+    return databaseError(res,error,req);
   } finally {
-    connection.release();
+    connection?.release();
   }
 };
 
 const deleteEpisodeRecord = async (req, res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
   const episodeRecordId = toPositiveInteger(req.params.episodeRecordId);
 
   if (!validateRecordId(res, 'episodeRecordId', episodeRecordId)) {
@@ -1015,9 +1188,10 @@ const deleteEpisodeRecord = async (req, res) => {
         UPDATE episode_record
         SET deleted_at = CURRENT_TIMESTAMP
         WHERE episode_record_id = ?
+          AND user_id = ?
           AND deleted_at IS NULL
       `,
-      [episodeRecordId],
+      [episodeRecordId, userId],
     );
 
     if (result.affectedRows === 0) {
@@ -1029,11 +1203,45 @@ const deleteEpisodeRecord = async (req, res) => {
       episodeRecordId,
     });
   } catch (error) {
-    return errorResponse(res, 500, 'DATABASE_ERROR', error.message);
+    return databaseError(res,error,req);
   }
 };
 
+// Static query definitions; no table/column name comes from a request.
+const ownedRecord = ({table,id,param,fields,emotions=false,overallEmotions=false}) => async (req,res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
+  const recordId = toPositiveInteger(req.params[param]);
+  if (!validateRecordId(res,param,recordId)) return;
+  try {
+    const [[row]] = await pool.query(
+      `SELECT r.${id} AS ${param}, r.content_id AS contentId,
+              r.user_id AS userId, r.created_at AS createdAt, r.updated_at AS updatedAt,
+              ${fields}${overallEmotions ? ", (SELECT GROUP_CONCAT(ore.emotion_id ORDER BY ore.emotion_id SEPARATOR ',') FROM overall_review_emotion ore WHERE ore.overall_review_id = r.overall_review_id) AS emotionIds" : ''}
+       FROM ${table} r
+       ${emotions ? 'LEFT JOIN episode_record_emotion ere ON ere.episode_record_id = r.episode_record_id' : ''}
+       WHERE r.${id} = ? AND r.user_id = ? AND r.deleted_at IS NULL
+       ${emotions ? 'GROUP BY r.episode_record_id' : ''}`,
+      [recordId,userId],
+    );
+    if (!row) return errorResponse(res,404,'NOT_FOUND','Record was not found.');
+    if (emotions) row.emotionIds = row.emotionIds ? row.emotionIds.split(',').map(Number) : [];
+    if (overallEmotions) row.emotionIds = row.emotionIds ? row.emotionIds.split(',').map(Number) : [];
+    return res.json({success:true,record:row});
+  } catch (error) {
+    return databaseError(res,error,req);
+  }
+};
+const getSceneRecord = ownedRecord({table:'scene_record',id:'scene_record_id',param:'sceneRecordId',
+  fields:'r.episode_number AS episodeNumber, r.scene_title AS sceneTitle, r.scene_time AS sceneTime, r.image_url AS imageUrl, r.one_line_review AS oneLineReview'});
+const getOverallReview = ownedRecord({table:'overall_review',id:'overall_review_id',param:'overallReviewId',overallEmotions:true,fields:'r.review_text AS reviewText'});
+const getEpisodeRecord = ownedRecord({table:'episode_record',id:'episode_record_id',param:'episodeRecordId',emotions:true,
+  fields:'r.episode_number AS episodeNumber, r.review_text AS reviewText, GROUP_CONCAT(DISTINCT ere.emotion_id ORDER BY ere.emotion_id) AS emotionIds'});
+
 module.exports = {
+  getSceneRecord,
+  getOverallReview,
+  getEpisodeRecord,
   createEpisodeRecord,
   createOverallReview,
   createSceneRecord,
@@ -1041,12 +1249,14 @@ module.exports = {
   deleteOverallReview,
   deleteSceneRecord,
   getContentRecords,
+  getUserContentState,
   getEpisodeRecords,
   getEmotions,
   getOverallReviews,
   getRecordContents,
   getSceneRecords,
   updateWatchStatus,
+  updateUserContentState,
   updateEpisodeRecord,
   updateOverallReview,
   updateSceneRecord,

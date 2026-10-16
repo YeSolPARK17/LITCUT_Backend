@@ -1,3 +1,5 @@
+-- LEGACY maintenance script: changes existing reference labels. NOT a bootstrap seed.
+-- Keep for reviewed maintenance only. Fresh DBs use seeds/reference-data.sql instead.
 INSERT INTO emotion (emotion_id, emotion_name, chip_image_url)
 VALUES
   (1, '설레요', NULL),

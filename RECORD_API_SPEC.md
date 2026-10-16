@@ -453,6 +453,7 @@ POST /api/contents/{contentId}/overall-reviews
 | --- | --- | --- | --- |
 | `userId` | number | Yes | User DB ID. |
 | `reviewText` | string | Yes | Overall review text. |
+| `emotionIds` | number[] | No | Overall review emotion IDs. Omit or send `[]` for no emotions. |
 
 ### Request Example
 
@@ -464,9 +465,12 @@ Content-Type: application/json
 ```json
 {
   "userId": 1,
-  "reviewText": "전체적으로 좋았다."
+  "reviewText": "전체적으로 좋았다.",
+  "emotionIds": [1, 3]
 }
 ```
+
+Emotion IDs are validated against the `emotion` table. Overall review emotions are stored separately from episode record emotions.
 
 ### Success Response
 
@@ -484,6 +488,23 @@ Response:
   "overallReviewId": 5
 }
 ```
+
+### 5.2 Update Overall Review
+
+```http
+PATCH /api/overall-reviews/{overallReviewId}
+```
+
+`reviewText` remains required. Omitting `emotionIds` preserves current emotions; sending `emotionIds: []` removes all emotions.
+
+```json
+{
+  "reviewText": "수정된 총평",
+  "emotionIds": [2]
+}
+```
+
+Overall review list, detail, content record preview, and personal content detail responses include `emotionIds` as an array, including `[]` when no emotions are attached.
 
 ### 5.2 Get Overall Reviews
 
