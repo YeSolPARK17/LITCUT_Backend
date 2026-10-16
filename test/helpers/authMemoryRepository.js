@@ -27,6 +27,19 @@ const createMemoryRepository = () => {
     async addSession(session_id,user_id,expires_at) {state.sessions[session_id]={session_id,user_id,expires_at,revoked:false};},
     async session(sid) {return state.sessions[sid]||null;},async revokeSession(sid) {if(state.sessions[sid])state.sessions[sid].revoked=true;},
     async revokeUser(uid) {for(const s of Object.values(state.sessions))if(String(s.user_id)===String(uid))s.revoked=true;},
+    async updateProfile(uid,changes) {
+      const columns={nickname:'nickname',name:'name',birthDate:'birth_date',gender:'gender',profileImageUrl:'profile_image_url'};
+      const user=await repo.userById(uid);
+      if(Object.hasOwn(changes,'nickname')&&state.users.some(u=>u!==user&&u.nickname.toLowerCase()===changes.nickname.toLowerCase()))throw Object.assign(new Error(),{code:'ER_DUP_ENTRY'});
+      for(const [key,column] of Object.entries(columns))if(Object.hasOwn(changes,key))user[column]=changes[key];
+    },
+    async revokeUserRefresh(uid) {for(const r of Object.values(state.refresh))if(String(state.sessions[r.session_id]?.user_id)===String(uid))r.used=true;},
+    async deleteSocial(uid) {state.social=state.social.filter(s=>String(s.user_id)!==String(uid));},
+    async withdrawUser(uid) {
+      const user=state.users.find(u=>String(u.user_id)===String(uid)&&u.status==='ACTIVE'&&!u.deleted_at);if(!user)return {affectedRows:0};
+      Object.assign(user,{status:'DELETED',deleted_at:new Date(),nickname:`deleted_${uid}`,name:null,phone:null,phone_verified_at:null,birth_date:null,gender:null,profile_image_url:null});
+      return {affectedRows:1};
+    },
     async addRefresh(h,session_id,expires_at) {state.refresh[h]={session_id,expires_at,used:false};},
     async refresh(h) {return state.refresh[h]||null;},async useRefresh(h) {state.refresh[h].used=true;},
     async rate(key,limit,seconds,now) {let r=state.rates[key];if(!r||r.expires<=now)r=state.rates[key]={hits:0,expires:new Date(+now+seconds*1000)};return ++r.hits<=limit;},

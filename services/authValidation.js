@@ -7,7 +7,14 @@ const phone = value => {
   if (typeof value !== 'string' || !/^010\d{8}$/.test(value)) fail(400, 'INVALID_PHONE');
   return value;
 };
-const nickname = value => text(value, 100, 'INVALID_NICKNAME');
+// Withdrawn accounts are renamed to deleted_<user_id>; keep that namespace free
+// on every path that accepts a nickname (signup, check-nickname, PATCH /me).
+const WITHDRAWN_NICKNAME = /^deleted_/i;
+const nickname = value => {
+  const nick = text(value, 100, 'INVALID_NICKNAME');
+  if (WITHDRAWN_NICKNAME.test(nick)) fail(400, 'INVALID_NICKNAME');
+  return nick;
+};
 const password = (value, confirmation) => {
   if (typeof value !== 'string' || value.length < 10 || Buffer.byteLength(value) > 72 ||
       !/[A-Za-z]/.test(value) || !/\d/.test(value) || !/[^A-Za-z0-9\s]/.test(value)) fail(400, 'INVALID_PASSWORD');
@@ -46,4 +53,38 @@ const signupProfile = (body, now = new Date()) => {
   }
   return result;
 };
-module.exports = { phone, nickname, password, profile, signupProfile, token };
+// PATCH /me. Omitted field = keep, null = clear (nickname cannot be cleared).
+const GENDERS = ['MALE','FEMALE','OTHER','UNSPECIFIED'];
+const PROFILE_UPDATE_FIELDS = ['nickname','name','birthDate','gender','profileImageUrl'];
+const birthDate = (birth, now) => {
+  const date = typeof birth === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(birth) ? new Date(`${birth}T00:00:00Z`) : new Date(NaN);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Seoul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== birth || birth < '1900-01-01' || birth > today) fail(400, 'INVALID_BIRTH_DATE');
+  return birth;
+};
+// profile_image_url is varchar(500). Only absolute https URLs without credentials.
+const profileImageUrl = value => {
+  if (typeof value !== 'string' || value.length > 500 || /[\s\x00-\x1f\x7f]/.test(value)) fail(400, 'INVALID_PROFILE_IMAGE_URL');
+  let url;
+  try { url = new URL(value); } catch { fail(400, 'INVALID_PROFILE_IMAGE_URL'); }
+  if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) fail(400, 'INVALID_PROFILE_IMAGE_URL');
+  return value;
+};
+const profileUpdate = (body, now = new Date()) => {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'INVALID_REQUEST');
+  const keys = Object.keys(body);
+  if (keys.some(key => !PROFILE_UPDATE_FIELDS.includes(key))) fail(400, 'FIELD_NOT_EDITABLE');
+  if (!keys.length) fail(400, 'EMPTY_PROFILE_UPDATE');
+  const has = key => Object.hasOwn(body, key);
+  const changes = {};
+  if (has('nickname')) changes.nickname = nickname(body.nickname);
+  if (has('name')) changes.name = body.name === null ? null : text(body.name, 100, 'INVALID_NAME');
+  if (has('birthDate')) changes.birthDate = body.birthDate === null ? null : birthDate(body.birthDate, now);
+  if (has('gender')) {
+    if (body.gender !== null && !GENDERS.includes(body.gender)) fail(400, 'INVALID_GENDER');
+    changes.gender = body.gender;
+  }
+  if (has('profileImageUrl')) changes.profileImageUrl = body.profileImageUrl === null ? null : profileImageUrl(body.profileImageUrl);
+  return changes;
+};
+module.exports = { phone, nickname, password, profile, signupProfile, profileUpdate, token };
