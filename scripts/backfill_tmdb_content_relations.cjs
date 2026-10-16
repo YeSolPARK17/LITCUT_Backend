@@ -1,7 +1,11 @@
 /*
- * PROPOSAL TOOL. Default mode is dry-run; no relation writes unless --apply.
- * Apply mode is restricted to a loopback MySQL host and requires the exact DB
- * name confirmation. Never point this at QA, staging, or production.
+ * Default mode is dry-run; no relation writes unless --apply.
+ * Targets (same confirmation style as scripts/apply_onboarding_migration.cjs):
+ *   local (default): 127.0.0.1:3306/login_db on the developer server only;
+ *     --apply also requires --confirm-db-name login_db.
+ *   deployment: --target deployment --confirm-host <DB_HOST> --confirm-server <@@hostname>
+ *     --confirm-db login_db. Every value must match the environment and the
+ *     connected server, or nothing is read or written.
  * Requires the reviewed TMDB mapping tables and TMDB_API_KEY.
  */
 'use strict';
@@ -16,34 +20,66 @@ const EXPECTED_HOST = '127.0.0.1';
 const EXPECTED_PORT = 3306;
 const EXPECTED_DATABASE = 'login_db';
 const EXPECTED_SERVER = 'DESKTOP-SD1P8RT';
-const isApply = process.argv.includes('--apply');
-const args = process.argv.slice(2);
-const argValue = (name) => {
-  const index = args.indexOf(name);
-  return index < 0 ? null : args[index + 1] ?? null;
+const LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '::1'];
+
+const parseArgs = (args) => {
+  const value = (name) => {
+    const inline = args.find((arg) => arg.startsWith(`${name}=`));
+    if (inline) return inline.slice(name.length + 1);
+    const index = args.indexOf(name);
+    return index < 0 ? null : args[index + 1] ?? null;
+  };
+  return {
+    apply: args.includes('--apply'),
+    target: value('--target') || 'local',
+    confirmDbName: value('--confirm-db-name'),
+    confirmHost: value('--confirm-host'),
+    confirmServer: value('--confirm-server'),
+    confirmDatabase: value('--confirm-db'),
+    report: value('--report'),
+  };
 };
 
-const validateEnvironment = () => {
-  if (!process.env.TMDB_API_KEY) throw new Error('TMDB_API_KEY is required (value is never printed).');
-  if (process.env.DB_HOST !== EXPECTED_HOST || String(process.env.DB_PORT) !== String(EXPECTED_PORT) || process.env.DB_NAME !== EXPECTED_DATABASE || !process.env.DB_USER || !process.env.DB_PASSWORD) {
-    throw new Error('Backfill is restricted to 127.0.0.1:3306/login_db; environment target mismatch.');
-  }
-  if (isApply) {
-    if (argValue('--confirm-db-name') !== process.env.DB_NAME) {
+// Returns the MySQL server identity (@@hostname) the connection must report.
+const validateEnvironment = (env, options) => {
+  if (!env.TMDB_API_KEY) throw new Error('TMDB_API_KEY is required (value is never printed).');
+  if (options.target === 'local') {
+    if (env.DB_HOST !== EXPECTED_HOST || String(env.DB_PORT) !== String(EXPECTED_PORT) || env.DB_NAME !== EXPECTED_DATABASE || !env.DB_USER || !env.DB_PASSWORD) {
+      throw new Error('Backfill is restricted to 127.0.0.1:3306/login_db; environment target mismatch.');
+    }
+    if (options.apply && options.confirmDbName !== env.DB_NAME) {
       throw new Error('Apply mode requires --confirm-db-name to exactly match DB_NAME.');
     }
+    return EXPECTED_SERVER;
+  }
+  if (options.target === 'deployment') {
+    if (!env.DB_HOST || LOOPBACK_HOSTS.includes(env.DB_HOST) || options.confirmHost !== env.DB_HOST
+      || String(env.DB_PORT) !== String(EXPECTED_PORT) || env.DB_NAME !== EXPECTED_DATABASE
+      || options.confirmDatabase !== EXPECTED_DATABASE || !options.confirmServer) {
+      throw new Error('Deployment target requires --confirm-host <DB_HOST>, --confirm-server <@@hostname> and --confirm-db login_db matching the environment.');
+    }
+    if (!env.DB_USER || !env.DB_PASSWORD) throw new Error('DB_USER and DB_PASSWORD are required.');
+    return options.confirmServer;
+  }
+  throw new Error('Unknown --target; use local or deployment.');
+};
+
+const assertIdentity = (identity, expectedServer) => {
+  if (!identity || identity.database_name !== EXPECTED_DATABASE || identity.hostname !== expectedServer || Number(identity.port) !== EXPECTED_PORT) {
+    throw new Error('Connected MySQL identity mismatch; no backfill was attempted.');
   }
 };
 
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let lastRequestAt = 0;
+let tmdbApiKey = null;
 const tmdbGet = async (resource, report) => {
   const delay = MIN_INTERVAL_MS - (Date.now() - lastRequestAt);
   if (delay > 0) await pause(delay);
   lastRequestAt = Date.now();
   report.requests += 1;
   const url = new URL(`${API_BASE}${resource}`);
-  url.searchParams.set('api_key', process.env.TMDB_API_KEY);
+  url.searchParams.set('api_key', tmdbApiKey);
   url.searchParams.set('language', 'ko-KR');
   const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
   if (!response.ok) throw new Error(`TMDB_HTTP_${response.status}`);
@@ -56,20 +92,23 @@ const mediaPath = (contentType) => {
   throw new Error(`Unsupported content type: ${contentType}`);
 };
 
-const saveReport = async (report) => {
-  const reportPath = argValue('--report') || path.resolve(process.cwd(), 'artifacts', 'tmdb-content-backfill-report.json');
+const saveReport = async (report, reportOption) => {
+  const reportPath = reportOption || path.resolve(process.cwd(), 'artifacts', 'tmdb-content-backfill-report.json');
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
   await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, { encoding: 'utf8', flag: 'w' });
 };
 
-const main = async () => {
-  validateEnvironment();
-  const pool = mysql.createPool({
-    host: process.env.DB_HOST,
-    port: Number(process.env.DB_PORT || 3306),
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME,
+const main = async ({ argv = process.argv.slice(2), env = process.env, createPool = mysql.createPool } = {}) => {
+  const options = parseArgs(argv);
+  const isApply = options.apply;
+  const expectedServer = validateEnvironment(env, options);
+  tmdbApiKey = env.TMDB_API_KEY;
+  const pool = createPool({
+    host: env.DB_HOST,
+    port: Number(env.DB_PORT || 3306),
+    user: env.DB_USER,
+    password: env.DB_PASSWORD,
+    database: env.DB_NAME,
     waitForConnections: true,
     connectionLimit: 2,
     supportBigNumbers: true,
@@ -77,8 +116,9 @@ const main = async () => {
   });
   const report = {
     mode: isApply ? 'APPLY' : 'DRY_RUN',
-    database: process.env.DB_NAME,
-    targetHost: process.env.DB_HOST,
+    target: options.target,
+    database: env.DB_NAME,
+    targetHost: env.DB_HOST,
     requests: 0,
     contentCount: 0,
     successful: 0,
@@ -94,10 +134,7 @@ const main = async () => {
 
   try {
     const [identityRows] = await pool.execute('SELECT DATABASE() AS database_name, @@hostname AS hostname, @@port AS port');
-    const identity = identityRows[0];
-    if (!identity || identity.database_name !== EXPECTED_DATABASE || identity.hostname !== EXPECTED_SERVER || Number(identity.port) !== EXPECTED_PORT) {
-      throw new Error('Connected MySQL identity mismatch; no backfill was attempted.');
-    }
+    assertIdentity(identityRows[0], expectedServer);
     const [contents] = await pool.execute(
       `SELECT content_id, tmdb_id, content_type FROM content
        WHERE deleted_at IS NULL ORDER BY content_id`,
@@ -177,20 +214,26 @@ const main = async () => {
       } catch (error) {
         report.failed.push({ ...key, errorCode: String(error.message || 'UNKNOWN').slice(0, 80) });
         if (error.backfillStage === 'DATABASE_WRITE') {
-          await saveReport(report);
+          await saveReport(report, options.report);
           throw new Error('Database write failed; prior per-content commits may remain. Inspect the saved report and DB before any rerun.');
         }
       }
     }
 
-    await saveReport(report);
+    await saveReport(report, options.report);
     process.stdout.write(`Backfill ${report.mode}: ${report.successful}/${report.contentCount} contents; report saved.\n`);
   } finally {
     await pool.end();
   }
 };
 
-main().catch((error) => {
-  process.stderr.write(`Backfill stopped: ${String(error.message || 'UNKNOWN')}\n`);
-  process.exitCode = 1;
-});
+// Runs for `node scripts/...` and for `node -e "require('./scripts/...')"` (require.main is
+// undefined there); does not run when tests require the module.
+if (require.main === module || require.main === undefined) {
+  main().catch((error) => {
+    process.stderr.write(`Backfill stopped: ${String(error.message || 'UNKNOWN')}\n`);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { parseArgs, validateEnvironment, assertIdentity, main, EXPECTED_SERVER };
