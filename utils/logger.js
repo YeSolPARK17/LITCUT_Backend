@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
 const { redact, errorCode } = require('./redact');
+const { AuthError } = require('./authError');
 
 const defaultLogDir = path.join(__dirname, '..', 'logs');
 const logDir = process.env.LOG_DIR || defaultLogDir;
@@ -83,7 +84,7 @@ const requestLogger = (req, res, next) => {
       ...commonEntry,
     });
 
-    if (res.statusCode >= 400) {
+    if (res.statusCode >= 400 && !req.uncaughtRequestErrorLogged) {
       writeLog('error.log', {
         event: 'api_error_response',
         ...commonEntry,
@@ -97,6 +98,14 @@ const requestLogger = (req, res, next) => {
 };
 
 const logException = (error, req) => {
+  if (error instanceof AuthError && (error.status === 401 || error.status === 403)) {
+    return false;
+  }
+  if (req?.uncaughtRequestErrorLogged) {
+    return false;
+  }
+  if (req) req.uncaughtRequestErrorLogged = true;
+
   writeLog('error.log', {
     event: 'uncaught_request_error',
     level: 'error',
@@ -106,6 +115,7 @@ const logException = (error, req) => {
     code: errorCode(error),
     message: 'Request exception; details omitted.',
   });
+  return true;
 };
 
 module.exports = {
