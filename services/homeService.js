@@ -30,6 +30,11 @@ const toRecentRecord = (row) => {
   }
 
   return {
+    recordId: String(row.record_id),
+    recordType: row.record_type,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    recentRecordAt: row.recent_record_at,
     contentId: row.content_id,
     title: row.title,
     posterUrl: row.poster_url,
@@ -41,12 +46,12 @@ const toRecentRecord = (row) => {
   };
 };
 
-const getRecommendedContentsWithFallback = async ({ userId, contentType, limit }) => {
+const getRecommendedContentsWithFallback = async ({ userId, contentType, limit, repository = homeRepository }) => {
   try {
-    const recommendedContents = await homeRepository.getRecommendedContents({ userId, contentType, limit });
+    const recommendedContents = await repository.getRecommendedContents({ userId, contentType, limit });
 
     if (recommendedContents.length > 0) {
-      return recommendedContents;
+      return { contents: recommendedContents, source: 'STORED_RECOMMENDATION' };
     }
   } catch (error) {
     if (!IGNORABLE_FALLBACK_ERRORS.has(error.code)) {
@@ -54,16 +59,20 @@ const getRecommendedContentsWithFallback = async ({ userId, contentType, limit }
     }
   }
 
-  return homeRepository.getPopularContents({ contentType, limit });
+  const popularContents = await repository.getPopularContents({ contentType, limit });
+  return {
+    contents: popularContents,
+    source: popularContents.length > 0 ? 'POPULAR_FALLBACK' : 'EMPTY',
+  };
 };
 
-const getHomeView = async ({ userId }) => {
+const getHomeView = async ({ userId, repository = homeRepository }) => {
   const [user, recentRecord, recommendedMovies, recommendedDramas, newContents] = await Promise.all([
-    homeRepository.getUserById(userId),
-    homeRepository.getRecentRecord(userId),
-    getRecommendedContentsWithFallback({ userId, contentType: 'MOVIE', limit: HOME_RECOMMENDATION_LIMIT }),
-    getRecommendedContentsWithFallback({ userId, contentType: 'DRAMA', limit: HOME_RECOMMENDATION_LIMIT }),
-    homeRepository.getNewContents(HOME_RECOMMENDATION_LIMIT),
+    repository.getUserById(userId),
+    repository.getRecentRecord(userId),
+    getRecommendedContentsWithFallback({ userId, contentType: 'MOVIE', limit: HOME_RECOMMENDATION_LIMIT, repository }),
+    getRecommendedContentsWithFallback({ userId, contentType: 'DRAMA', limit: HOME_RECOMMENDATION_LIMIT, repository }),
+    repository.getNewContents(HOME_RECOMMENDATION_LIMIT),
   ]);
 
   return {
@@ -75,12 +84,17 @@ const getHomeView = async ({ userId }) => {
       nickname: null,
     },
     recentRecord: toRecentRecord(recentRecord),
-    recommendedMovies: recommendedMovies.map(toHomeContent),
-    recommendedDramas: recommendedDramas.map(toHomeContent),
+    recommendedMovies: recommendedMovies.contents.map(toHomeContent),
+    recommendedDramas: recommendedDramas.contents.map(toHomeContent),
+    recommendationSources: {
+      recommendedMovies: recommendedMovies.source,
+      recommendedDramas: recommendedDramas.source,
+    },
     newContents: newContents.map(toHomeContent),
   };
 };
 
 module.exports = {
   getHomeView,
+  getRecommendedContentsWithFallback,
 };
