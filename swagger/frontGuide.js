@@ -1,0 +1,116 @@
+'use strict';
+
+// Front-end guide shown at the top of /api-docs plus per-operation "when to call / side effects" notes.
+// Documentation only: every statement here is checked against the current controllers/services.
+const guide = `
+Binge(LITCUT) 영화·드라마 감상 기록 앱의 REST API입니다. **이 페이지 하나로 요청·응답 형식과 화면 흐름을 확인할 수 있습니다.** 각 API 설명의 「프론트 안내」에 호출 시점과 부수 효과를 적었습니다.
+
+### 1. 시작하기
+
+| 항목 | 내용 |
+| --- | --- |
+| 서버 주소 | QA 배포 \`http://52.53.12.26:3000\` · API는 \`/api/...\` · 이 문서는 \`/api-docs\`, JSON은 \`/api-docs.json\` |
+| 로그인 | ① 카카오 SDK accessToken으로 \`POST /api/auth/social/kakao\` → ② 기존 회원이면 \`accessToken\`·\`refreshToken\` 바로 발급, 처음이면 \`requiresSignup: true\`와 \`socialSignupToken\` → ③ \`POST /api/auth/social/signup\`(socialSignupToken + nickname) → 토큰 발급(201) |
+| 인증 헤더 | \`Authorization: Bearer <accessToken>\`. 이 페이지에서는 오른쪽 위 **Authorize** 버튼에 accessToken 값만 넣습니다(\`Bearer \` 접두어 없이) |
+| 토큰 만료 | accessToken 만료는 응답의 \`expiresIn\`(초) 참고. 401 \`INVALID_ACCESS_TOKEN\`이면 \`POST /api/auth/token/refresh\`로 새 토큰 쌍을 받고 **한 번만** 재시도. refreshToken은 1회용이라 새로 받은 값으로 바꿔 저장합니다. refresh도 401이면 로그인 화면으로 |
+| 사용자 식별 | 서버는 토큰으로만 사용자를 식별합니다. \`userId\`를 보내지 않습니다(보내면 토큰 사용자와 같아야 하며 다르면 403 \`USER_ID_MISMATCH\`) |
+| ID 형식 | 온보딩·최근 본 콘텐츠·회원 \`id\`는 문자열입니다. \`contentId\`는 **내부 DB ID**, \`tmdbId\`는 TMDB ID로 서로 다릅니다 |
+
+### 2. 화면 흐름
+
+| 시점 | 호출 | 다음 화면 |
+| --- | --- | --- |
+| 로그인·가입 직후, 앱 재시작 시 | \`GET /api/onboarding\` → 응답 \`status\` | \`REQUIRED\` → 온보딩 설문 · \`COMPLETED\`·\`LEGACY_SKIPPED\`(기존 회원) → 홈 |
+| 온보딩 설문 | \`GET /api/onboarding/options\` → \`PUT /api/onboarding\` | PUT 성공(\`COMPLETED\`) 후에만 홈으로 |
+| 홈 | \`GET /api/home\` | 응답 \`onboardingStatus\`는 참고용(\`UNAVAILABLE\` = 온보딩 정보를 읽지 못함, 인기 추천으로 대체) |
+| 작품 상세 | \`GET /api/contents/{contentType}/{contentId}/detail\` → 표시 후 \`PUT /api/contents/{contentId}/view-history\` | — |
+| 탈퇴 후 | 같은 카카오 계정으로 로그인 | 새 회원 가입 → 온보딩 \`REQUIRED\`로 **다시 표시** |
+
+**홈 추천 출처** (\`recommendationSources\`는 섹션 첫 카드의 출처, 카드별 출처는 \`recommendationSource\`)
+
+| 값 | 의미 |
+| --- | --- |
+| \`ONBOARDING_PREFERENCE\` | 온보딩 완료 사용자의 선호 장르·OTT와 맞는 작품. 카드 \`reason\`에 이유 문자열 |
+| \`POPULAR_FALLBACK\` | 인기순 대체 추천(\`reason\`은 null). 한 섹션 안에서 선호 추천과 섞일 수 있음 |
+| \`EMPTY\` | 그 섹션에 보여 줄 추천이 없음 |
+| \`ALGORITHM\` | 예약 값. 현재는 오지 않음. 모르는 값은 인기 추천처럼 처리 |
+
+### 3. 기능별 호출 시점
+
+| 기능 | 호출 | 언제 / 부수 효과 |
+| --- | --- | --- |
+| 최근 본 콘텐츠 저장 | \`PUT /api/contents/{contentId}/view-history\` | 상세 화면 표시 성공 후 1회, 상세 응답의 \`content.contentId\`(내부 ID)로. 실패해도 상세 화면은 유지 |
+| 최근 본 콘텐츠 목록 | \`GET /api/recent-contents?limit=20\` | 마이페이지. 좋아요 목록과 별개 |
+| 좋아요 | \`PUT /api/contents/{contentId}/user-state\` \`{"isFavorite": true}\` | 하트 탭. 그 작품에 상태가 없으면 **\`WANT_TO_WATCH\`(보고싶어요) 상태가 함께 생깁니다**. 좋아요를 취소해도 그 상태는 남습니다 |
+| 좋아요(TMDB ID만 있을 때) | \`PUT /api/contents/tmdb/{contentType}/{tmdbId}/user-state\` | 미등록 작품을 등록한 뒤 저장. 응답 \`contentId\`가 내부 ID |
+| 좋아요 목록 | \`GET /api/favorites\` | 마이페이지. 페이지 나누기 없음 |
+| 내 정보 수정 | \`PATCH /api/auth/me\` | 바뀐 필드만 전송. 응답으로 화면 갱신 |
+| 탈퇴 | \`DELETE /api/auth/me\` | 이후 기존 토큰 모두 401. 기기 저장 데이터 삭제 후 시작 화면으로 |
+
+### 4. 정책
+
+- **최근 본 콘텐츠**: 최근 30일만 표시, 계정당 최대 100개(넘으면 오래된 것부터 삭제), 같은 작품은 한 줄(다시 보면 맨 위로), 탈퇴 시 삭제, 30일이 지난 기록은 매일 서버에서 삭제. 서버에서 기능이 꺼져 있으면 503 \`RECENT_CONTENT_DISABLED\`
+- **온보딩 장르·OTT 목록**: 서버가 **이름순**으로 보냅니다. 화면 순서가 필요하면 앱에서 정렬하세요. 분위기는 서버가 화면 순서로 보냅니다
+- 이미 기록·좋아요(상태 있음)한 작품과 온보딩 관심 작품은 홈 추천에서 빠집니다
+
+### 5. 공통 오류 형식
+
+\`{ "success": false, "code": "AUTHENTICATION_REQUIRED", "message": "..." }\` — 분기는 \`code\`로 하고 \`message\`는 화면에 그대로 쓰지 않습니다.
+
+| code | HTTP | 뜻 / 처리 |
+| --- | --- | --- |
+| \`AUTHENTICATION_REQUIRED\` | 401 | 토큰 없음·형식 오류 → 로그인 |
+| \`INVALID_ACCESS_TOKEN\` | 401 | 만료·폐기·탈퇴 계정 → refresh 후 1회 재시도 |
+| \`INVALID_REFRESH_TOKEN\` | 401 | refresh 실패 → 로그인 화면 |
+| \`USER_ID_MISMATCH\` | 403 | 보낸 userId가 토큰과 다름 → userId를 보내지 않기 |
+| \`INVALID_REQUEST\`, \`INVALID_JSON\` | 400 | 요청 형식 오류(앱 버그) |
+| \`NOT_FOUND\` | 404 | 없거나 삭제된 리소스 |
+| \`RESOURCE_CONFLICT\`, \`NICKNAME_UNAVAILABLE\` | 409 | 중복·충돌 |
+| \`RATE_LIMITED\` | 429 | 잠시 후 재시도 |
+| \`RECENT_CONTENT_DISABLED\` | 503 | 최근 본 콘텐츠 기능 꺼짐 → "준비 중" |
+| \`UPSTREAM_API_ERROR\` | 502 | TMDB 등 외부 조회 실패 → 재시도 |
+| \`DATABASE_ERROR\`, \`INTERNAL_SERVER_ERROR\` | 500 | 서버 오류 → 재시도 안내 |
+
+### 6. 변경 이력
+
+| 날짜 | 내용 |
+| --- | --- |
+| 2026-10-17 | 최근 본 콘텐츠 API 추가(\`/api/recent-contents\`, \`view-history\`), 좋아요 호출 안내, Swagger 설명 한글화, 이 안내 섹션 추가 |
+| 2026-10-16 | 온보딩 API 3종, 내 정보 수정(\`PATCH /api/auth/me\`)·탈퇴(\`DELETE /api/auth/me\`), 홈 추천 출처 변경(\`STORED_RECOMMENDATION\` 제거 → \`ONBOARDING_PREFERENCE\`·\`POPULAR_FALLBACK\`), 홈 \`onboardingStatus\` 추가, 홈·온보딩·회원 API Bearer 필수 |
+`.trim();
+
+// Per-operation notes: when to call, side effects, pitfalls.
+const notes = {
+  'get /api/home': '로그인 후 홈 진입 시 호출합니다. `userId` 쿼리는 보내지 않습니다. `recentRecord`는 기록이 없으면 null이므로 빈 상태를 보여 주세요. 추천 출처 값은 페이지 맨 위 안내를 참고하고, 모르는 값은 인기 추천처럼 처리합니다. `STORED_RECOMMENDATION`은 더 이상 오지 않습니다.',
+  'get /api/onboarding': '로그인·가입 직후와 앱 재시작 시 호출합니다. 응답 `status`가 `REQUIRED`이면 온보딩 설문으로, `COMPLETED`·`LEGACY_SKIPPED`이면 홈으로 보냅니다. 탈퇴 후 같은 카카오 계정으로 재가입하면 새 회원이라 다시 `REQUIRED`입니다.',
+  'get /api/onboarding/options': '온보딩 설문 화면 진입 시 호출합니다. 장르·OTT는 이름순이므로 화면 순서가 필요하면 앱에서 정렬하고, 분위기는 받은 순서대로 표시합니다. 화면에는 `displayName`을 보여 주고 요청에는 `id`(문자열)를 그대로 보냅니다.',
+  'put /api/onboarding': '설문 완료 버튼에서 호출합니다. 5개 필드를 모두 보내 전체 교체하며, 성공(`COMPLETED`)한 뒤에만 홈으로 이동합니다. ID는 options에서 받은 문자열 그대로 보냅니다(숫자형·한글 라벨은 400).',
+  'post /api/auth/social/kakao': '카카오 SDK 로그인 직후 호출합니다. 기존 회원이면 토큰이 바로 오고, `requiresSignup: true`이면 닉네임 입력 화면을 거쳐 `POST /api/auth/social/signup`을 호출합니다. 로그인 성공 뒤에는 `GET /api/onboarding`으로 다음 화면을 정합니다.',
+  'post /api/auth/social/signup': '카카오 로그인에서 `requiresSignup: true`를 받은 뒤 닉네임 입력 화면에서 호출합니다. 가입 직후 온보딩 상태는 `REQUIRED`이므로 온보딩 설문으로 보냅니다.',
+  'post /api/auth/token/refresh': '다른 API가 401 `INVALID_ACCESS_TOKEN`을 주거나 앱 재시작으로 accessToken이 없을 때 호출합니다. 받은 refreshToken으로 교체 저장하고 원래 요청을 한 번만 재시도합니다. 이 API도 401이면 로그인 화면으로 보냅니다.',
+  'get /api/auth/me': '마이페이지·내 정보 수정 화면 진입 시 초기값을 채울 때 호출합니다. Android `AuthInterceptor`는 `/auth/` 경로에 토큰을 자동으로 붙이지 않으므로 호출부에서 Authorization 헤더를 넣어야 합니다.',
+  'patch /api/auth/me': '내 정보 수정 저장 시 **바뀐 필드만** 보냅니다. 생략한 필드는 유지, `null`은 삭제(닉네임은 삭제 불가)입니다. 바뀐 게 없으면 호출하지 마세요(`{}`는 400 `EMPTY_PROFILE_UPDATE`). 다른 필드를 넣으면 400 `FIELD_NOT_EDITABLE`입니다. 성공 응답으로 마이페이지·홈 인사말 닉네임을 갱신합니다. 이 경로도 Authorization 헤더를 직접 넣어야 합니다.',
+  'delete /api/auth/me': '탈퇴 확인 창에서 [탈퇴]를 누른 뒤 호출합니다(서버는 재인증을 요구하지 않음). 성공하면 다른 기기 세션을 포함해 기존 토큰이 모두 401이 되므로 기기에 저장된 토큰·사용자 정보를 지우고 시작 화면으로 보냅니다. 401이면 이미 세션이 없는 것이니 같은 처리를 하고, 5xx·409 `ACCOUNT_CONFLICT`는 탈퇴되지 않은 것입니다. 같은 카카오 계정으로 다시 로그인하면 새 회원으로 가입되고 온보딩이 다시 나오며, 예전 기록은 이어지지 않습니다.',
+  'get /api/contents/{contentId}/user-state': '상세 화면에서 하트 초기 상태를 채울 때 내부 contentId로 호출합니다. 상태가 없으면 `watchStatus: null`, `isFavorite: false`입니다.',
+  'put /api/contents/{contentId}/user-state': '하트 탭 시 `{"isFavorite": true|false}`로 호출합니다. 그 작품에 시청 상태가 없으면 `WANT_TO_WATCH`(보고싶어요) 상태가 함께 만들어지고, 좋아요를 취소해도 그 상태는 남습니다. 상태가 생긴 작품은 홈 추천에서 빠집니다. 저장 성공 후 하트를 바꾸고, 실패하면 이전 상태로 되돌립니다. 연속 탭은 직렬화하세요.',
+  'get /api/contents/tmdb/{contentType}/{tmdbId}/user-state': '내부 contentId 없이 TMDB ID만 있을 때 하트 초기 상태를 조회합니다. 미등록 작품은 `contentId: null`, `isFavorite: false`입니다. 같은 숫자라도 MOVIE와 DRAMA는 다른 작품입니다.',
+  'put /api/contents/tmdb/{contentType}/{tmdbId}/user-state': 'TMDB ID만 있을 때 하트 탭에서 호출합니다. 미등록 작품은 TMDB로 검증해 등록한 뒤 저장하고, 응답 `contentId`(내부 ID)를 이후 기록·열람 저장에 씁니다. 내부 ID 경로와 마찬가지로 상태가 없으면 `WANT_TO_WATCH`가 함께 생깁니다.',
+  'get /api/favorites': '마이페이지 좋아요 목록 화면에서 호출합니다. 페이지 나누기 없이 전체가 오며 `contents: []`만 정상적인 빈 목록입니다(오류를 빈 목록으로 처리하지 않기).',
+  'put /api/contents/{contentId}/view-history': '작품 상세 화면에 작품 정보가 **표시된 뒤** 1회, 상세 응답의 `content.contentId`(내부 ID)로 호출합니다. TMDB ID를 넣지 않습니다. 실패해도 상세 화면은 그대로 두고 사용자에게 오류를 보이지 않습니다. 404는 다른 ID로 재시도하지 않습니다. 저장 시 30일이 지난 내 기록과 100개를 넘는 오래된 기록이 함께 정리됩니다.',
+  'get /api/recent-contents': '마이페이지 「최근 본 콘텐츠」 화면에서 호출합니다. 최근 본 순서로 최대 `limit`개(기본 20, 최대 50)가 오고 같은 작품은 한 번만 나옵니다. `posterUrl`은 null일 수 있습니다. 503 `RECENT_CONTENT_DISABLED`면 "준비 중" 안내를 보여 줍니다. 계정 전환·로그아웃 시 화면 캐시를 비워 주세요.',
+  'get /api/contents/{contentType}/{contentId}/detail': '작품 상세 화면 진입 시 호출합니다. 미등록 작품이면 서버가 등록한 뒤 응답 `content.contentId`에 내부 ID를 넣어 주므로, 표시가 끝나면 그 ID로 `PUT /api/contents/{contentId}/view-history`를 호출합니다. OTT 로고 영역에는 「시청 제공 정보: JustWatch」 출처 표기가 필요합니다.',
+};
+
+module.exports = (spec) => {
+  spec.info.description = guide;
+  for (const [key, note] of Object.entries(notes)) {
+    const [method, ...rest] = key.split(' ');
+    const operation = spec.paths[rest.join(' ')]?.[method];
+    if (!operation) throw new Error(`frontGuide: missing operation ${key}`);
+    const base = Array.isArray(operation.description) ? operation.description.join('\n\n') : operation.description;
+    operation.description = `${base ? `${base}\n\n` : ''}**프론트 안내** ${note}`;
+  }
+  const recentTag = spec.tags.find((tag) => tag.name === '최근 본 콘텐츠');
+  if (recentTag) recentTag.description = '사용자별 작품 열람 이력(최근 30일, 계정당 최대 100개)';
+  return Object.keys(notes).length;
+};

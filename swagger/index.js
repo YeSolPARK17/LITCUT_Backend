@@ -1110,3 +1110,6 @@ Object.assign(swaggerSpec.components.schemas, onboarding.schemas);
 require('./latestContracts')(swaggerSpec);
 swaggerSpec.tags.push({ name: '최근 본 콘텐츠', description: '승인 후 활성화하는 사용자별 작품 열람 이력' });
 Object.assign(swaggerSpec.paths, require('./recentContentSwagger').paths);
+
+// Front-end guide (page header + per-operation call timing). Documentation only. Runs last.
+require('./frontGuide')(swaggerSpec);
