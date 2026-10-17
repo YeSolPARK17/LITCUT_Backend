@@ -3,6 +3,7 @@ const TMDB_IMAGE_BASE_URL = 'https://image.tmdb.org/t/p/w500';
 const TMDB_PROFILE_BASE_URL = 'https://image.tmdb.org/t/p/w185';
 const cache = require('./memoryCache');
 const { toOttProviders, validateProviderResponse } = require('./ottProviders');
+const { pickTmdbVideos } = require('./videoFormat');
 
 const CACHE_TTL_MS = 1000 * 60 * 60 * 12;
 const NETWORK_RETRY_COUNT = 2;
@@ -165,42 +166,8 @@ const getContentDetailsFromTmdb = async ({ contentId, contentType }) => {
   };
 };
 
-const toVideo = (item) => ({
-  videoId: item.key,
-  title: item.name,
-  site: item.site,
-  type: item.type,
-  official: Boolean(item.official),
-  publishedAt: item.published_at || null,
-  thumbnailUrl: item.key ? `https://i.ytimg.com/vi/${item.key}/hqdefault.jpg` : null,
-  url: item.key ? `https://www.youtube.com/watch?v=${item.key}` : null,
-  embedUrl: item.key ? `https://www.youtube.com/embed/${item.key}` : null,
-});
-
-const sortPreferredVideos = (a, b) => {
-  const typePriority = {
-    Trailer: 0,
-    Teaser: 1,
-    'Behind the Scenes': 2,
-    Featurette: 3,
-    Clip: 4,
-  };
-
-  const officialDiff = Number(b.official) - Number(a.official);
-
-  if (officialDiff !== 0) {
-    return officialDiff;
-  }
-
-  const hasOfficialTitle = (video) => /공식|official/i.test(video.title || '');
-  const officialTitleDiff = Number(hasOfficialTitle(b)) - Number(hasOfficialTitle(a));
-
-  if (officialTitleDiff !== 0) {
-    return officialTitleDiff;
-  }
-
-  return (typePriority[a.type] ?? 99) - (typePriority[b.type] ?? 99);
-};
+// TMDB returns only ko-KR videos unless other languages are requested explicitly.
+const VIDEO_LANGUAGE_PARAMS = { include_video_language: 'ko,en,null' };
 
 const extractWatchGrade = ({ contentType, data }) => {
   if (contentType === 'MOVIE') {
@@ -253,7 +220,7 @@ const getContentPageDetailFromTmdb = async ({
     throw new Error('contentType must be MOVIE or DRAMA.');
   }
 
-  const cacheKey = `tmdb-page-detail:v2:${contentType}:${contentId}:${castLimit}:${videoLimit}:${similarLimit}:${watchRegion}`;
+  const cacheKey = `tmdb-page-detail:v3:${contentType}:${contentId}:${castLimit}:${videoLimit}:${similarLimit}:${watchRegion}`;
   const cached = cache.get(cacheKey);
 
   if (cached) {
@@ -272,7 +239,7 @@ const getContentPageDetailFromTmdb = async ({
       .then((data) => ({ data, failed: false }))
       .catch(() => ({ data: { results: {} }, failed: true })),
     requestTmdb(`/${mediaPath}/${contentId}/credits`),
-    requestTmdb(`/${mediaPath}/${contentId}/videos`),
+    requestTmdb(`/${mediaPath}/${contentId}/videos`, VIDEO_LANGUAGE_PARAMS),
     requestTmdb(`/${mediaPath}/${contentId}/similar`, { page: 1 }),
   ]);
 
@@ -304,11 +271,7 @@ const getContentPageDetailFromTmdb = async ({
     ottProviders,
     ottProvidersStatus: providerResult.failed ? 'ERROR' : (ottProviders.length ? 'AVAILABLE' : 'EMPTY'),
     casts: (credits.cast || []).slice(0, castLimit).map(toCast),
-    videos: (videosData.results || [])
-      .filter((item) => item.site === 'YouTube' && item.key)
-      .map(toVideo)
-      .sort(sortPreferredVideos)
-      .slice(0, videoLimit),
+    videos: pickTmdbVideos(videosData.results, videoLimit),
     similarContents: (similarData.results || [])
       .slice(0, similarLimit)
       .map((item) => toContent({
@@ -331,7 +294,7 @@ const getVideosFromTmdb = async ({ contentId, contentType, maxResults = 3 }) => 
     throw new Error('contentType must be MOVIE or DRAMA.');
   }
 
-  const cacheKey = `tmdb-videos:${contentType}:${contentId}:${maxResults}`;
+  const cacheKey = `tmdb-videos:v2:${contentType}:${contentId}:${maxResults}`;
   const cached = cache.get(cacheKey);
 
   if (cached) {
@@ -341,12 +304,8 @@ const getVideosFromTmdb = async ({ contentId, contentType, maxResults = 3 }) => 
     };
   }
 
-  const data = await requestTmdb(`/${mediaPath}/${contentId}/videos`);
-  const videos = (data.results || [])
-    .filter((item) => item.site === 'YouTube' && item.key)
-    .map(toVideo)
-    .sort(sortPreferredVideos)
-    .slice(0, maxResults);
+  const data = await requestTmdb(`/${mediaPath}/${contentId}/videos`, VIDEO_LANGUAGE_PARAMS);
+  const videos = pickTmdbVideos(data.results, maxResults);
 
   cache.set(cacheKey, videos, CACHE_TTL_MS);
 

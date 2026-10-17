@@ -128,7 +128,7 @@ app.get('/', (req, res) => {
     ['자동완성', `${baseUrl}/api/contents/autocomplete?query=기생충`, 'secondary'],
     ['컨텐츠 상세', `${baseUrl}/api/contents/MOVIE/496243`, 'secondary'],
     ['컨텐츠 페이지 상세', `${baseUrl}/api/contents/MOVIE/496243/detail`, 'secondary'],
-    ['트레일러', `${baseUrl}/api/videos?contentId=496243&contentType=MOVIE`, 'secondary'],
+    ['트레일러', `${baseUrl}/api/videos?tmdbId=496243&contentType=MOVIE`, 'secondary'],
   ])}
 
   ${section('기록', [

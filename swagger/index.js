@@ -269,7 +269,8 @@ const swaggerSpec = {
                     },
                     ottProvidersStatus: { type: 'string', enum: ['AVAILABLE', 'EMPTY', 'ERROR'], description: 'ERROR는 부가 정보인 OTT 조회에 실패한 상태이며 캐시하지 않습니다.' },
                     casts: { type: 'array', description: '출연진 목록', items: { type: 'object' } },
-                    videos: { type: 'array', description: '관련 영상(예고편 등) 목록', items: { type: 'object' } },
+                    videos: { type: 'array', description: '관련 영상(최대 8개). `GET /api/videos`와 같은 규칙·형식이며 TMDB에 없으면 YouTube 검색으로 대체합니다.', items: { $ref: '#/components/schemas/Video' } },
+                    videosSource: { $ref: '#/components/schemas/VideoListSource' },
                     similarContents: { type: 'array', description: '유사 컨텐츠 목록 (contentId는 TMDB ID)', items: { $ref: '#/components/schemas/SimilarContent' } },
                     myRecord: { type: 'object', nullable: true, description: '내 시청 기록 (userId 없으면 null)' },
                     source: { type: 'string', example: 'TMDB' },
@@ -287,40 +288,64 @@ const swaggerSpec = {
       get: {
         tags: ['영상'],
         summary: '예고편 및 트레일러 조회',
-        description: 'TMDB 연결된 YouTube 영상을 우선 반환합니다. query 파라미터가 있는 경우 YouTube 검색 결과를 캐시하여 반환합니다.',
+        description: [
+          '작품의 예고편을 반환합니다. 인증이 필요 없습니다.',
+          '- **contentId(내부 ID)** 를 보내면 서버가 DB에서 TMDB ID와 유형(MOVIE→movie, DRAMA→tv)을 찾아 TMDB를 조회합니다. 없는 contentId는 404입니다.',
+          '- 이전 방식이 필요하면 **tmdbId + contentType** 을 함께 보냅니다(둘 다 필수). contentId와 tmdbId를 함께 보내면 400입니다.',
+          '- TMDB 영상: YouTube만, 공식·Trailer 우선, 한국어 영상이 있으면 한국어만, 없으면 영어. videoId 기준 중복 제거.',
+          '- TMDB 영상이 없으면 query가 없어도 서버가 "<한국어 제목> 공식 예고편"으로 YouTube를 검색합니다(query가 있으면 그 검색어 사용). 같은 검색어는 24시간 캐시합니다.',
+          '- YouTube 키가 없거나 할당량 초과·오류면 오류 대신 `videos: []` 와 `source`로 이유를 알립니다.',
+          '- contentId·tmdbId 없이 query만 보내면 YouTube 검색만 합니다.',
+        ].join('\n'),
         parameters: [
-          { name: 'contentId', in: 'query', required: false, description: 'TMDB 컨텐츠 ID', schema: { type: 'integer', example: 496243 } },
-          { name: 'contentType', in: 'query', required: false, description: '컨텐츠 유형', schema: { type: 'string', enum: ['MOVIE', 'DRAMA'], example: 'MOVIE' } },
-          { name: 'query', in: 'query', required: false, description: 'YouTube 검색어 (TMDB 영상 없을 때 폴백)', schema: { type: 'string', example: '기생충 예고편' } },
+          { name: 'contentId', in: 'query', required: false, description: '내부 컨텐츠 ID(content.contentId). TMDB ID가 아닙니다. tmdbId와 함께 보낼 수 없습니다.', schema: { type: 'string', pattern: '^[1-9][0-9]*$', example: '285' } },
+          { name: 'tmdbId', in: 'query', required: false, description: '(하위 호환) TMDB ID. contentType 필수.', schema: { type: 'string', pattern: '^[1-9][0-9]*$', example: '496243' } },
+          { name: 'contentType', in: 'query', required: false, description: 'tmdbId를 쓸 때 필수. contentId와 함께 보내면 그 유형의 작품만 찾습니다(다르면 404).', schema: { type: 'string', enum: ['MOVIE', 'DRAMA'], example: 'MOVIE' } },
+          { name: 'query', in: 'query', required: false, description: 'YouTube 검색어. 생략하면 TMDB 영상이 없을 때 "<제목> 공식 예고편"을 사용', schema: { type: 'string', example: '기생충 예고편' } },
           { name: 'maxResults', in: 'query', required: false, description: '최대 반환 영상 수', schema: { type: 'integer', default: 3, minimum: 1, maximum: 10 } },
         ],
         responses: {
           200: {
-            description: '예고편 목록 반환 성공',
+            description: '예고편 목록 반환 성공(영상이 없어도 200, `videos: []`)',
             content: {
               'application/json': {
                 schema: {
                   type: 'object',
+                  required: ['success', 'contentId', 'tmdbId', 'contentType', 'videos', 'source'],
                   properties: {
                     success: { type: 'boolean', example: true },
-                    videos: {
-                      type: 'array',
-                      items: {
-                        type: 'object',
-                        properties: {
-                          videoId: { type: 'string', example: 'abcdefg1234' },
-                          title: { type: 'string', example: '기생충 - 메인 예고편' },
-                          thumbnailUrl: { type: 'string', nullable: true },
-                          source: { type: 'string', enum: ['TMDB', 'YOUTUBE'], example: 'TMDB' },
-                        },
-                      },
-                    },
+                    contentId: { type: 'string', nullable: true, description: '내부 ID. tmdbId로 조회했고 DB에 없는 작품이거나 query만 보낸 경우 null', example: '285' },
+                    tmdbId: { type: 'string', nullable: true, example: '1234567' },
+                    contentType: { type: 'string', enum: ['MOVIE', 'DRAMA'], nullable: true, example: 'MOVIE' },
+                    videos: { type: 'array', items: { $ref: '#/components/schemas/Video' } },
+                    source: { $ref: '#/components/schemas/VideoListSource' },
+                  },
+                },
+                examples: {
+                  tmdb: {
+                    summary: 'TMDB 영상',
+                    value: { success: true, contentId: '285', tmdbId: '1234567', contentType: 'MOVIE', source: 'TMDB', videos: [
+                      { videoId: 'abcdefg1234', title: '메인 예고편', type: 'Trailer', official: true, publishedAt: '2026-01-01T00:00:00.000Z', thumbnailUrl: 'https://i.ytimg.com/vi/abcdefg1234/hqdefault.jpg', url: 'https://www.youtube.com/watch?v=abcdefg1234', embedUrl: 'https://www.youtube.com/embed/abcdefg1234', channelTitle: null, source: 'TMDB' },
+                    ] },
+                  },
+                  youtube: {
+                    summary: 'TMDB에 없어 YouTube 검색으로 대체',
+                    value: { success: true, contentId: '285', tmdbId: '1234567', contentType: 'MOVIE', source: 'YOUTUBE', videos: [
+                      { videoId: 'hijklmn5678', title: '[공식 예고편] 작품 제목', type: null, official: null, publishedAt: '2026-01-02T00:00:00Z', thumbnailUrl: 'https://i.ytimg.com/vi/hijklmn5678/hqdefault.jpg', url: 'https://www.youtube.com/watch?v=hijklmn5678', embedUrl: 'https://www.youtube.com/embed/hijklmn5678', channelTitle: '배급사 공식 채널', source: 'YOUTUBE' },
+                    ] },
+                  },
+                  unavailable: {
+                    summary: 'YouTube 사용 불가(키 없음)',
+                    value: { success: true, contentId: '285', tmdbId: '1234567', contentType: 'MOVIE', source: 'YOUTUBE_NOT_CONFIGURED', videos: [] },
                   },
                 },
               },
             },
           },
-          500: { description: '서버 오류' },
+          400: { description: '`INVALID_REQUEST`: ID 형식 오류, contentId와 tmdbId 동시 전송, tmdbId에 contentType 누락, maxResults 범위 밖, 아무 조건 없음', content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiError' } } } },
+          404: { description: '`NOT_FOUND`: 없거나 삭제된 contentId(또는 contentType이 다름)', content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiError' } } } },
+          500: { description: '`DATABASE_ERROR`', content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiError' } } } },
+          502: { description: '`UPSTREAM_API_ERROR`: TMDB 조회 실패(YouTube 실패는 200 + source로 알림)', content: { 'application/json': { schema: { $ref: '#/components/schemas/ApiError' } } } },
         },
       },
     },
@@ -829,6 +854,29 @@ const swaggerSpec = {
           description: { type: 'string', description: '기록 내용 앞 80자' },
           detailPath: { type: 'string', example: '/api/contents/DRAMA/1/detail' },
         },
+      },
+      Video: {
+        type: 'object',
+        description: '예고편 항목. TMDB와 YouTube 결과가 같은 형식입니다.',
+        required: ['videoId', 'title', 'type', 'official', 'publishedAt', 'thumbnailUrl', 'url', 'embedUrl', 'channelTitle', 'source'],
+        properties: {
+          videoId: { type: 'string', description: 'YouTube 영상 ID(중복 제거 기준)', example: 'abcdefg1234' },
+          title: { type: 'string', example: '메인 예고편' },
+          type: { type: 'string', nullable: true, description: 'TMDB 영상 유형(Trailer, Teaser 등). YouTube 검색 결과는 null', example: 'Trailer' },
+          official: { type: 'boolean', nullable: true, description: 'TMDB 공식 여부. YouTube 검색 결과는 알 수 없어 null' },
+          publishedAt: { type: 'string', nullable: true, example: '2026-01-01T00:00:00.000Z' },
+          thumbnailUrl: { type: 'string', format: 'uri', example: 'https://i.ytimg.com/vi/abcdefg1234/hqdefault.jpg' },
+          url: { type: 'string', format: 'uri', example: 'https://www.youtube.com/watch?v=abcdefg1234' },
+          embedUrl: { type: 'string', format: 'uri', example: 'https://www.youtube.com/embed/abcdefg1234' },
+          channelTitle: { type: 'string', nullable: true, description: 'YouTube 검색 결과만 값이 있고 TMDB 결과는 null' },
+          source: { type: 'string', enum: ['TMDB', 'YOUTUBE'] },
+        },
+      },
+      VideoListSource: {
+        type: 'string',
+        enum: ['TMDB', 'YOUTUBE', 'NONE', 'YOUTUBE_NOT_CONFIGURED', 'YOUTUBE_QUOTA_EXCEEDED', 'YOUTUBE_ERROR'],
+        description: '영상 목록 출처. TMDB=TMDB 영상, YOUTUBE=YouTube 검색 대체(0개일 수 있음), NONE=검색할 제목 없음, YOUTUBE_NOT_CONFIGURED=서버에 YouTube 키 없음, YOUTUBE_QUOTA_EXCEEDED=할당량 초과, YOUTUBE_ERROR=YouTube 조회 실패. YOUTUBE_* 오류일 때 videos는 빈 배열입니다.',
+        example: 'TMDB',
       },
       ContentDetail: {
         type: 'object',

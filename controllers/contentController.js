@@ -5,6 +5,7 @@ const {
   getVideosFromTmdb,
 } = require('../services/tmdbClient');
 const { searchVideos } = require('../services/youtubeClient');
+const { withYoutubeFallback } = require('../services/videoService');
 const homeService = require('../services/homeService');
 const pool = require('../config/db');
 const errorResponse = require('../utils/errorResponse');
@@ -806,6 +807,9 @@ const getContentDetails = async (req, res) => {
   }
 };
 
+// Same as getContentPageDetailFromTmdb's default videoLimit.
+const DETAIL_VIDEO_LIMIT = 8;
+
 const getContentPageDetail = async (req, res) => {
   const { contentType } = req.params;
   const contentId = Number(req.params.contentId);
@@ -835,8 +839,17 @@ const getContentPageDetail = async (req, res) => {
       fallbackDbContentId: contentIdentity.dbContentId,
     });
 
+    const videoResult = await withYoutubeFallback({
+      tmdbVideos: detailResult.videos || [],
+      title: detailResult.content?.title,
+      maxResults: DETAIL_VIDEO_LIMIT,
+      searchVideos,
+    });
+
     return res.status(200).json({
       ...detailResult,
+      videos: videoResult.videos,
+      videosSource: videoResult.source,
       content: {
         ...detailResult.content,
         contentId: ensuredContent.dbContentId,
@@ -875,44 +888,103 @@ const getPersonalContentDetail = async (req,res) => {
   }
 };
 
+const VIDEO_DEFAULT_RESULTS = 3;
+const VIDEO_MAX_RESULTS = 10;
+
+const parseVideoId = (value) => {
+  if (value === undefined || value === '') return undefined;
+  const parsed = Number(value);
+  return /^\d+$/.test(String(value)) && Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+};
+
+const findContentForVideos = async ({ contentId, tmdbId, contentType }) => {
+  const where = ['deleted_at IS NULL'];
+  const params = [];
+  if (contentId) {
+    where.push('content_id = ?');
+    params.push(contentId);
+  } else {
+    where.push('tmdb_id = ?');
+    params.push(tmdbId);
+  }
+  if (contentType) {
+    where.push('content_type = ?');
+    params.push(contentType);
+  }
+  const [rows] = await pool.query(
+    `SELECT content_id, tmdb_id, content_type, title FROM content WHERE ${where.join(' AND ')} LIMIT 1`,
+    params,
+  );
+  return rows[0] || null;
+};
+
+// contentId is the internal content.content_id. tmdbId + contentType is the legacy TMDB form.
 const getVideos = async (req, res) => {
-  const { query, contentType } = req.query;
-  const contentId = req.query.contentId ? Number(req.query.contentId) : null;
-  const maxResults = Number(req.query.maxResults ?? 3);
+  const query = typeof req.query.query === 'string' ? req.query.query.trim() : '';
+  const { contentType } = req.query;
+  const contentId = parseVideoId(req.query.contentId);
+  const tmdbId = parseVideoId(req.query.tmdbId);
+  const maxResults = Number(req.query.maxResults ?? VIDEO_DEFAULT_RESULTS);
 
-  if (!contentId && !query) {
-    return errorResponse(res, 400, 'INVALID_REQUEST', 'contentId or query is required.');
+  if (contentId === null || tmdbId === null) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', 'contentId and tmdbId must be positive integers.');
+  }
+  if (contentId && tmdbId) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', 'Send either contentId or tmdbId, not both.');
+  }
+  if (!contentId && !tmdbId && !query) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', 'contentId, tmdbId with contentType, or query is required.');
+  }
+  if (contentType !== undefined && !allowedContentTypes.includes(contentType)) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', 'contentType must be MOVIE or DRAMA.');
+  }
+  if (tmdbId && !contentType) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', 'contentType is required with tmdbId.');
+  }
+  if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > VIDEO_MAX_RESULTS) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', `maxResults must be an integer between 1 and ${VIDEO_MAX_RESULTS}.`);
   }
 
-  if (contentId && (!Number.isInteger(contentId) || contentId < 1)) {
-    return errorResponse(res, 400, 'INVALID_REQUEST', 'contentId must be an integer greater than or equal to 1.');
+  // Query-only search (no content): YouTube directly.
+  if (!contentId && !tmdbId) {
+    const result = await withYoutubeFallback({ query, maxResults, searchVideos });
+    return res.status(200).json({ success: true, contentId: null, tmdbId: null, contentType: null, ...result });
   }
 
-  if (contentId && !['MOVIE', 'DRAMA'].includes(contentType)) {
-    return errorResponse(res, 400, 'INVALID_REQUEST', 'contentType must be MOVIE or DRAMA when contentId is provided.');
+  let row;
+  try {
+    row = await findContentForVideos({ contentId, tmdbId, contentType });
+  } catch {
+    return errorResponse(res, 500, 'DATABASE_ERROR', 'The request could not be completed.');
+  }
+  if (contentId && !row) {
+    return errorResponse(res, 404, 'NOT_FOUND', 'Content was not found.');
   }
 
-  if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > 10) {
-    return errorResponse(res, 400, 'INVALID_REQUEST', 'maxResults must be an integer between 1 and 10.');
-  }
+  const target = {
+    contentId: row ? String(row.content_id) : null,
+    tmdbId: row?.tmdb_id ?? tmdbId ?? null,
+    contentType: row?.content_type || contentType,
+  };
 
   try {
-    if (contentId) {
-      const tmdbResult = await getVideosFromTmdb({
-        contentId,
-        contentType,
-        maxResults,
-      });
-
-      if (tmdbResult.videos.length > 0 || !query) {
-        return res.status(200).json(tmdbResult);
-      }
+    const tmdbVideos = target.tmdbId
+      ? (await getVideosFromTmdb({ contentId: target.tmdbId, contentType: target.contentType, maxResults })).videos
+      : [];
+    let title = row?.title || null;
+    if (!tmdbVideos.length && !query && !title) {
+      title = (await getContentDetailsFromTmdb({ contentId: target.tmdbId, contentType: target.contentType })).content?.title || null;
     }
+    const result = await withYoutubeFallback({ tmdbVideos, title, query, maxResults, searchVideos });
 
-    const youtubeResult = await searchVideos({ query, maxResults });
-
-    return res.status(200).json(youtubeResult);
-  } catch (error) {
+    return res.status(200).json({
+      success: true,
+      contentId: target.contentId,
+      tmdbId: target.tmdbId === null ? null : String(target.tmdbId),
+      contentType: target.contentType,
+      ...result,
+    });
+  } catch {
     return errorResponse(res, 502, 'UPSTREAM_API_ERROR', 'The request could not be completed.');
   }
 };

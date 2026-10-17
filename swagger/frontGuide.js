@@ -75,6 +75,7 @@ Binge(LITCUT) 영화·드라마 감상 기록 앱의 REST API입니다. **이 �
 
 | 날짜 | 내용 |
 | --- | --- |
+| 2026-10-17 | **\`GET /api/videos\` 계약 변경**: \`contentId\`는 내부 ID(이전엔 TMDB ID로 잘못 처리), 이전 방식은 \`tmdbId\`+\`contentType\`. TMDB 영상이 없으면 서버가 YouTube 검색으로 자동 대체. 응답 항목 형식 통일(\`Video\`), 상세 응답에 \`videosSource\` 추가 |
 | 2026-10-17 | 최근 본 콘텐츠 API 추가(\`/api/recent-contents\`, \`view-history\`), 좋아요 호출 안내, Swagger 설명 한글화, 이 안내 섹션 추가 |
 | 2026-10-16 | 온보딩 API 3종, 내 정보 수정(\`PATCH /api/auth/me\`)·탈퇴(\`DELETE /api/auth/me\`), 홈 추천 출처 변경(\`STORED_RECOMMENDATION\` 제거 → \`ONBOARDING_PREFERENCE\`·\`POPULAR_FALLBACK\`), 홈 \`onboardingStatus\` 추가, 홈·온보딩·회원 API Bearer 필수 |
 `.trim();
@@ -98,7 +99,8 @@ const notes = {
   'get /api/favorites': '마이페이지 좋아요 목록 화면에서 호출합니다. 페이지 나누기 없이 전체가 오며 `contents: []`만 정상적인 빈 목록입니다(오류를 빈 목록으로 처리하지 않기).',
   'put /api/contents/{contentId}/view-history': '작품 상세 화면에 작품 정보가 **표시된 뒤** 1회, 상세 응답의 `content.contentId`(내부 ID)로 호출합니다. TMDB ID를 넣지 않습니다. 실패해도 상세 화면은 그대로 두고 사용자에게 오류를 보이지 않습니다. 404는 다른 ID로 재시도하지 않습니다. 저장 시 30일이 지난 내 기록과 100개를 넘는 오래된 기록이 함께 정리됩니다.',
   'get /api/recent-contents': '마이페이지 「최근 본 콘텐츠」 화면에서 호출합니다. 최근 본 순서로 최대 `limit`개(기본 20, 최대 50)가 오고 같은 작품은 한 번만 나옵니다. `posterUrl`은 null일 수 있습니다. 503 `RECENT_CONTENT_DISABLED`면 "준비 중" 안내를 보여 줍니다. 계정 전환·로그아웃 시 화면 캐시를 비워 주세요.',
-  'get /api/contents/{contentType}/{contentId}/detail': '작품 상세 화면 진입 시 호출합니다. 미등록 작품이면 서버가 등록한 뒤 응답 `content.contentId`에 내부 ID를 넣어 주므로, 표시가 끝나면 그 ID로 `PUT /api/contents/{contentId}/view-history`를 호출합니다. OTT 로고 영역에는 「시청 제공 정보: JustWatch」 출처 표기가 필요합니다.',
+  'get /api/contents/{contentType}/{contentId}/detail': '작품 상세 화면 진입 시 호출합니다. 미등록 작품이면 서버가 등록한 뒤 응답 `content.contentId`에 내부 ID를 넣어 주므로, 표시가 끝나면 그 ID로 `PUT /api/contents/{contentId}/view-history`를 호출합니다. OTT 로고 영역에는 「시청 제공 정보: JustWatch」 출처 표기가 필요합니다. 예고편은 응답 `videos`를 그대로 쓰면 되며 `GET /api/videos`를 따로 부를 필요가 없습니다. `videos`가 비어 있으면 예고편 영역을 숨깁니다.',
+  'get /api/videos': '상세 응답의 `videos`와 별도로 예고편만 필요할 때 호출합니다. **`contentId`에는 상세 응답의 `content.contentId`(내부 ID)를 넣습니다.** TMDB ID만 있으면 `tmdbId`와 `contentType`을 함께 보냅니다. 영상이 없어도 200 `videos: []`이므로 오류로 처리하지 말고 영역을 숨깁니다. `source`가 `YOUTUBE_*`이면 서버 사정으로 영상을 못 가져온 것입니다.',
 };
 
 module.exports = (spec) => {
