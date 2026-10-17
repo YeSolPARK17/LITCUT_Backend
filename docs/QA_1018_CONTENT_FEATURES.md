@@ -94,6 +94,7 @@
 ### 일일 정리 등록 방식 검토 — 아직 등록하지 않음
 
 - 제안 방식은 EC2의 별도 systemd oneshot service와 daily timer입니다. 실제 배포 사용자·경로·실행 파일을 먼저 확인한 뒤 unit 파일을 확정합니다. 현 단계에서 unit 파일 설치·enable/start, PM2 작업 등록은 하지 않습니다.
+- 실행 수단: `scripts/purge_content_view_history.cjs`(기본 dry-run, `--apply` 시 30일 초과 행만 1,000행 배치 삭제, 배포 대상은 `--target deployment --confirm-host --confirm-server --confirm-db`, 결과는 JSON 한 줄). 2026-10-17 로컬 login_db에서 dry-run 7건 = apply 7건 확인. 운영 등록은 서버 런북의 사용자 crontab 방식(매일 04:00 KST)을 따릅니다.
 - 제안 실행 시각은 매일 03:10 KST(18:10 UTC), `Persistent=true`로 중단 중 누락된 실행을 보충합니다. 비중첩 잠금, 한 배치 1,000행, 실행 시간·최대 배치 수 제한을 두고 미처리 분량·실패를 운영 담당자가 확인합니다.
 - DB 연결은 기존 승인된 비밀 관리 방식으로 제공하며 명령행 비밀번호·unit 파일 비밀값·원본 오류/SQL·사용자 ID를 로그에 남기지 않습니다. 결과는 삭제 건수·소요 시간·안전한 오류 코드만 기록합니다.
 - 열람 API 플래그가 꺼져도 기존 이력이 있는 동안 일일 삭제는 계속해야 합니다. 배치가 0건까지 완료되는지와 만료 이력 잔여 건수를 별도 승인된 정리 검증에서 확인합니다.
