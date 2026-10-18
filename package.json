@@ -5,6 +5,7 @@
   "scripts": {
     "start": "node app.js",
     "start:overall-emotion-qa": "node scripts/start_overall_emotion_qa.js",
+    "demo:hybrid": "node scripts/hybrid-demo.js",
     "test": "node --test --test-isolation=none",
     "docs:openapi": "node scripts/generate-openapi.js",
     "db:migrate:demo": "node scripts/migrate_local_demo_support.js",

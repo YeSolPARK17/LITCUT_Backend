@@ -20,6 +20,7 @@ login-app/
 # Generated API spec files
 *.pdf
 *.html
+!scripts/hybrid-demo.html
 api-spec-pdf.css
 
 # Python scripts
