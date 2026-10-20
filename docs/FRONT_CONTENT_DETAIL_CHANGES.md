@@ -17,7 +17,7 @@ TMDB 부가 데이터(등급, 영상, OTT, 출연진, 유사작, 영어 줄거�
 | `videos[]` | `webUrl` | string | `https://www.youtube.com/watch?v={key}` |
 | `videos[]` | `appUrlAndroid` | string | `vnd.youtube:{key}` |
 | `videos[]` | `appUrlIos` | string | `youtube://www.youtube.com/watch?v={key}` |
-| `ottProviders[]` | `linkUrl` | string \| null | OTT 이동 링크. 작품 제목 검색 URL → OTT 홈 → TMDB(JustWatch) 시청 정보 페이지 순. 검색 URL은 왓챠·Apple TV·Prime Video만, 넷플릭스·티빙·웨이브·쿠팡플레이·디즈니+는 홈 |
+| `ottProviders[]` | `linkUrl` | string \| null | OTT 이동 링크. 작품 제목 검색 URL → OTT 홈 → TMDB(JustWatch) 시청 정보 페이지 순. 검색 URL은 왓챠·Apple TV·Prime Video만(2026-10-20 Android 실기기 확인 완료), 넷플릭스·티빙·웨이브·쿠팡플레이·디즈니+는 홈 |
 | `ottProviders[]` | `type` | `"flatrate"` | `availabilityType`과 같은 값 |
 
 ## 값이 바뀐 기존 필드

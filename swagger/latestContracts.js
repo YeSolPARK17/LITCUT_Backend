@@ -217,8 +217,8 @@ module.exports = spec => {
   const contentRecords = spec.paths['/api/contents/{contentId}/records'];
   contentRecords.delete = {
     tags: contentRecords.get.tags,
-    summary: '작품 기록 전체 삭제',
-    description: `내 총평·명장면·회차 기록을 이 작품에 대해 모두 삭제합니다(기록 탭에서 작품 단위 삭제). ${deleteNote} 중간에 실패하면 전부 롤백합니다. 명장면 이미지는 단건 삭제와 같은 규칙으로 커밋 후 정리합니다. 성공하면 archive.inArchive는 항상 false입니다. userId를 보내지 않습니다(토큰 사용자와 다르면 403).`,
+    summary: '작품 기록 전체 삭제(현재 앱 UI에서 미사용)',
+    description: `**현재 앱 UI에서 미사용** (2026-10-21 UX: 삭제는 각 기록 상세 화면의 단건 삭제만 사용). 내 총평·명장면·회차 기록을 이 작품에 대해 모두 삭제합니다. ${deleteNote} 중간에 실패하면 전부 롤백합니다. 명장면 이미지는 단건 삭제와 같은 규칙으로 커밋 후 정리합니다. 성공하면 archive.inArchive는 항상 false입니다. userId를 보내지 않습니다(토큰 사용자와 다르면 403).`,
     security: contentRecords.get.security,
     parameters: [{ $ref: '#/components/parameters/contentId' }],
     responses: {

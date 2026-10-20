@@ -196,6 +196,8 @@ Success response:
 
 ### 3.3 Delete All My Records For Content
 
+> **현재 앱 UI에서 미사용** (Not used by the current app UI). The 2026-10-21 delete UX uses only the single-record delete APIs from each record's detail screen. This API is kept for a future title-level delete.
+
 ```http
 DELETE /api/contents/{contentId}/records
 ```

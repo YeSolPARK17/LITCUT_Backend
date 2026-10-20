@@ -102,10 +102,10 @@ const notes = {
   'put /api/contents/{contentId}/view-history': '작품 상세 화면에 작품 정보가 **표시된 뒤** 1회, 상세 응답의 `content.contentId`(내부 ID)로 호출합니다. TMDB ID를 넣지 않습니다. 실패해도 상세 화면은 그대로 두고 사용자에게 오류를 보이지 않습니다. 404는 다른 ID로 재시도하지 않습니다. 저장 시 30일이 지난 내 기록과 100개를 넘는 오래된 기록이 함께 정리됩니다.',
   'get /api/recent-contents': '마이페이지 「최근 본 콘텐츠」 화면에서 호출합니다. 최근 본 순서로 최대 `limit`개(기본 20, 최대 50)가 오고 같은 작품은 한 번만 나옵니다. `posterUrl`은 null일 수 있습니다. 503 `RECENT_CONTENT_DISABLED`면 "준비 중" 안내를 보여 줍니다. 계정 전환·로그아웃 시 화면 캐시를 비워 주세요.',
   'get /api/contents/{contentType}/{contentId}/detail': '작품 상세 화면 진입 시 호출합니다. 미등록 작품이면 서버가 등록한 뒤 응답 `content.contentId`에 내부 ID를 넣어 주므로, 표시가 끝나면 그 ID로 `PUT /api/contents/{contentId}/view-history`를 호출합니다. OTT 로고 영역에는 「시청 제공 정보: JustWatch」 출처 표기가 필요합니다. 예고편은 응답 `videos`를 그대로 쓰면 되며 `GET /api/videos`를 따로 부를 필요가 없습니다. `videos`가 비어 있으면 예고편 영역을 숨깁니다. 영상 열기는 `appUrlAndroid` 실행을 시도하고 실패하면 `webUrl`을 엽니다. OTT 클릭은 `linkUrl`(= `watchUrl`)로 엽니다. 드라마 회차 선택지는 `content.totalEpisodes`(통산 번호)와 `content.seasons`로 만듭니다.',
-  'delete /api/scene-records/{sceneRecordId}': '명장면 1개 삭제(확인 창 후). 응답 `archive`로 화면을 갱신합니다: `inArchive`가 false면 기록 탭 목록에서 작품을 빼고, `archiveStatus`가 바뀌면 기록 중/기록 완료 탭을 옮깁니다. 404는 이미 삭제된 것이므로 목록에서 지우고 새로고침합니다.',
-  'delete /api/overall-reviews/{overallReviewId}': '총평 1개 삭제. 남은 총평이 없으면 `archive.archiveStatus`가 IN_PROGRESS(기록 중)로 바뀝니다. 그 밖의 처리는 명장면 삭제와 같습니다.',
-  'delete /api/episode-records/{episodeRecordId}': '회차 기록 1개 삭제. 처리는 명장면 삭제와 같습니다.',
-  'delete /api/contents/{contentId}/records': '기록 탭에서 작품 단위로 삭제할 때 호출합니다. 성공하면 그 작품을 목록에서 뺍니다(`archive.inArchive`는 항상 false). 시청 상태·좋아요는 남습니다. 404는 지울 기록이 없는 것이므로 목록에서 빼고 새로고침합니다.',
+  'delete /api/scene-records/{sceneRecordId}': '명장면 상세(편집) 화면의 삭제 아이콘에서 확인 다이얼로그 후 호출합니다. 성공 후 `archive.inArchive`가 false면 기록 탭 목록으로, true면 기록보기 화면으로 돌아가 새로고침합니다. 404는 이미 삭제된 것으로 보고 목록을 새로고침합니다.',
+  'delete /api/overall-reviews/{overallReviewId}': '총평 상세 화면의 삭제 아이콘에서 호출합니다. 남은 총평이 없으면 `archive.archiveStatus`가 IN_PROGRESS(기록 중)로 바뀝니다. 확인·이동·404 처리는 명장면 삭제와 같습니다.',
+  'delete /api/episode-records/{episodeRecordId}': '회차 기록 상세 화면의 삭제 아이콘에서 호출합니다. 확인·이동·404 처리는 명장면 삭제와 같습니다.',
+  'delete /api/contents/{contentId}/records': '**현재 앱 UI에서 미사용.** 삭제 UX는 각 기록 상세 화면의 단건 삭제만 씁니다. 나중에 작품 단위 삭제가 생기면 이 API를 씁니다(성공 시 `archive.inArchive`는 항상 false, 시청 상태·좋아요는 남음).',
   'get /api/videos': '상세 응답의 `videos`와 별도로 예고편만 필요할 때 호출합니다. **`contentId`에는 상세 응답의 `content.contentId`(내부 ID)를 넣습니다.** TMDB ID만 있으면 `tmdbId`와 `contentType`을 함께 보냅니다. 영상이 없어도 200 `videos: []`이므로 오류로 처리하지 말고 영역을 숨깁니다. 공식 TMDB 영상만 내려가며 YouTube 검색 대체는 없습니다(`source`: TMDB/NONE).',
 };
 

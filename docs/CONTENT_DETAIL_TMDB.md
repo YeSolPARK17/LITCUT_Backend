@@ -50,7 +50,7 @@ US 매핑은 Android `RatingBadge.kt`의 기존 배지 매핑과 같다.
 
 ### 링크 확인 결과 (curl, Android Chrome UA)
 
-"확인"은 실제로 요청해서 응답 HTML에 검색어나 결과가 들어 있는지까지 본 경우다.
+검색 URL을 쓰는 왓챠·Apple TV·Prime Video는 Android 실기기에서 앱/웹 이동과 검색어 유지까지 확인했다(2026-10-20). 나머지 확인 내용은 curl(Android Chrome UA)로 응답 HTML을 본 결과다.
 
 | OTT | 사용 링크 | homeUrl | searchUrlTemplate | 확인 내용 |
 | --- | --- | --- | --- | --- |
@@ -59,9 +59,9 @@ US 매핑은 Android `RatingBadge.kt`의 기존 배지 매핑과 같다.
 | Wavve | 홈 | `https://www.wavve.com/` | null | 검색 URL(`/search?searchWord=`)이 200이지만 SPA라 결과 확인 불가 |
 | Coupang Play | 홈 | `https://www.coupangplay.com/` | null | `?keyword=`, `?q=` 모두 홈으로 리다이렉트 |
 | Disney+ | 홈 | `https://www.disneyplus.com/ko-kr` | null | `/search?q=`, `/ko-kr/search?q=` 모두 404 |
-| Watcha | 검색 | `https://watcha.com/` | `https://watcha.com/search?query={title}` | 확인(→ `/ko/search?query=`, 검색어 반영) |
-| Apple TV | 검색 | `https://tv.apple.com/kr` | `https://tv.apple.com/kr/search?term={title}` | 확인(결과에 검색어 28회) |
-| Prime Video | 검색 | `https://www.primevideo.com/` | `https://www.primevideo.com/search?phrase={title}` | 확인("Prime Video: Search", 검색어 반영) |
+| Watcha | 검색 | `https://watcha.com/` | `https://watcha.com/search?query={title}` | **2026-10-20 Android 실기기 확인 완료**: 앱/웹으로 넘어가고 검색어 유지(확인 작품: 피터 팬). curl로도 `/ko/search?query=`에 검색어 반영 |
+| Apple TV | 검색 | `https://tv.apple.com/kr` | `https://tv.apple.com/kr/search?term={title}` | **2026-10-20 Android 실기기 확인 완료**: 앱/웹으로 넘어가고 검색어 유지(확인 작품: Matchbox 더 무비). curl로도 결과에 검색어 반영 |
+| Prime Video | 검색 | `https://www.primevideo.com/` | `https://www.primevideo.com/search?phrase={title}` | **2026-10-20 Android 실기기 확인 완료**: 앱/웹으로 넘어가고 검색어 유지(확인 작품: 마스터플랜). curl로도 검색 페이지에 검색어 반영 |
 | Laftel | (비활성) | `https://laftel.net/` | `https://laftel.net/search?keyword={title}` | 확인(title "'오징어 게임'에 대한 검색 결과"). providerId가 없어 현재 사용 안 됨 |
 
 공식 앱 스킴(`appScheme`)은 확실한 값이 없어서 모두 null이다. 매핑에 없는 provider는 `fallbackUrl`(TMDB/JustWatch)로 이동한다.

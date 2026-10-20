@@ -20,7 +20,7 @@ watchUrl은 linkUrl과 같은 값이다. 기존 Android의 `watchUrl ?: fallback
 providerId는 scripts/fetch_kr_watch_providers.js로 실제 TMDB 목록을 확인한 값만 넣는다. 검증 결과는 docs/CONTENT_DETAIL_TMDB.md에 있다.
 넷플릭스(8, 1796)는 앱 설치 시 검색어가 무시돼 홈 URL을 쓴다. 실제 Android 폰에서 검색 URL이 넷플릭스 앱으로 열리지만 검색어가 무시된 채 홈으로만 가는 것을 확인했다(2026-10-20).
 티빙, 웨이브, 쿠팡플레이, 디즈니+는 검색 URL을 확인하지 못해 searchUrlTemplate을 null로 두고 홈으로 이동한다.
-검색 URL을 쓰는 OTT는 왓챠, Apple TV, Prime Video뿐이다.
+검색 URL을 쓰는 OTT는 왓챠, Apple TV, Prime Video뿐이며, 세 곳 모두 2026-10-20 Android 실기기 확인 완료(앱/웹으로 넘어가고 검색어 유지).
 
 ## 상태와 실패 처리
 
