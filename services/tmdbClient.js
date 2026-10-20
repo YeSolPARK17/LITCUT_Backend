@@ -12,6 +12,8 @@ const CACHE_TTL_MS = 1000 * 60 * 60 * 12;
 // A result with a failed optional part is kept briefly so a TMDB outage is not hit on every request.
 const PARTIAL_CACHE_TTL_MS = 1000 * 60 * 5;
 const NETWORK_RETRY_COUNT = 2;
+// Deadline for the detail page requests, shared by retries and body reads. A timeout surfaces as 502.
+const DETAIL_TIMEOUT_MS = 1000 * 10;
 
 const getApiKey = () => {
   if (!process.env.TMDB_API_KEY) {
@@ -159,7 +161,7 @@ const resolveOverview = async ({ mediaPath, contentId, contentType, detail }) =>
   if (korean) return { overview: korean, overviewLanguage: 'ko', failed: false };
 
   try {
-    const english = textOrNull((await requestTmdb(`/${mediaPath}/${contentId}`, { language: 'en-US' })).overview);
+    const english = textOrNull((await requestTmdb(`/${mediaPath}/${contentId}`, { language: 'en-US' }, { timeoutMs: DETAIL_TIMEOUT_MS })).overview);
     return { overview: english, overviewLanguage: english ? 'en' : null, failed: false };
   } catch (error) {
     logPartFailure({ part: 'overview_en', contentType, contentId, error });
@@ -277,7 +279,7 @@ const getContentPageDetailFromTmdb = async ({
   const detail = await requestTmdb(`/${mediaPath}/${contentId}`, {
     append_to_response: ['credits', 'videos', 'similar', ratingPath, 'watch/providers'].join(','),
     ...VIDEO_LANGUAGE_PARAMS,
-  });
+  }, { timeoutMs: DETAIL_TIMEOUT_MS });
 
   // A broken optional part becomes null/[] and is logged; the page itself still succeeds.
   let partial = false;

@@ -39,7 +39,10 @@ const loadProviderLinks = (config) => {
     if (!Number.isSafeInteger(entry.providerId) || entry.providerId <= 0
       || (entry.homeUrl != null && !isSafeHttpsUrl(entry.homeUrl))
       || (entry.logoUrl != null && !isSafeHttpsUrl(entry.logoUrl))
-      || (entry.searchUrlTemplate != null && !validSearchTemplate(entry.searchUrlTemplate))) {
+      || (entry.searchUrlTemplate != null && !validSearchTemplate(entry.searchUrlTemplate))
+      || (entry.mergeIntoProviderId != null
+        && (!Number.isSafeInteger(entry.mergeIntoProviderId) || entry.mergeIntoProviderId <= 0
+          || entry.mergeIntoProviderId === entry.providerId))) {
       logWarning('ott_provider_link_skipped', { providerId: entry.providerId ?? null, name: entry.name ?? null });
       continue;
     }
@@ -50,6 +53,8 @@ const loadProviderLinks = (config) => {
       homeUrl: entry.homeUrl || null,
       searchUrlTemplate: entry.searchUrlTemplate || null,
       appScheme: entry.appScheme || null,
+      // Another plan of the same OTT (e.g. Netflix with Ads -> Netflix): hidden when that provider is listed too.
+      mergeIntoProviderId: entry.mergeIntoProviderId ?? null,
     });
   }
 
@@ -73,11 +78,14 @@ const toOttProviders = (data, { title = null, links = providerLinks } = {}) => {
   const kr = data.results?.KR;
   const seen = new Set();
   const fallbackUrl = validateTmdbFallbackUrl(kr?.link);
-  return (kr?.flatrate || []).flatMap((provider) => {
+  const flatrate = kr?.flatrate || [];
+  const listedIds = new Set(flatrate.map((provider) => provider?.provider_id));
+  return flatrate.flatMap((provider) => {
     const providerId = provider?.provider_id;
     if (!Number.isSafeInteger(providerId) || providerId <= 0 || seen.has(providerId)) return [];
     seen.add(providerId);
     const link = links.get(providerId);
+    if (link?.mergeIntoProviderId && listedIds.has(link.mergeIntoProviderId)) return [];
     const linkUrl = resolveLinkUrl({ link, title, fallbackUrl });
     return [{
       providerId,

@@ -142,3 +142,32 @@ test('legacy watchRegion override does not change the KR-only ottProviders contr
     assert.deepEqual(result.watchProviders.map((p) => p.providerId), [99]);
   });
 });
+
+test('Netflix with Ads (1796) is merged into Netflix (8) when both are listed, using the real config', () => {
+  const both = toOttProviders({ results: { KR: { flatrate: [provider(1796), provider(8), provider(1883)] } } }, { title: '사랑의 불시착' });
+  assert.deepEqual(both.map((p) => p.providerId), [8, 1883]);
+  assert.equal(both[0].linkUrl, 'https://www.netflix.com/search?q=%EC%82%AC%EB%9E%91%EC%9D%98%20%EB%B6%88%EC%8B%9C%EC%B0%A9');
+
+  const adsOnly = toOttProviders({ results: { KR: { flatrate: [provider(1796)] } } }, { title: 'x' });
+  assert.deepEqual(adsOnly.map((p) => p.providerId), [1796], 'kept when Netflix itself is not listed');
+});
+
+test('merge only affects ottProviders; legacy watchProviders keeps both entries', async (t) => {
+  await withTmdbDetail(t, { parts: { 'watch/providers': { results: { KR: { flatrate: [provider(8), provider(1796)] } } } } }, async (client) => {
+    const result = await client.getContentPageDetailFromTmdb({ contentId: 101, contentType: 'DRAMA' });
+    assert.deepEqual(result.ottProviders.map((p) => p.providerId), [8]);
+    assert.deepEqual(result.watchProviders.map((p) => p.providerId), [8, 1796]);
+  });
+});
+
+test('loadProviderLinks rejects an invalid mergeIntoProviderId', () => {
+  const loaded = loadProviderLinks({
+    providers: [
+      { providerId: 1, homeUrl: 'https://ok.example/', mergeIntoProviderId: 1 },
+      { providerId: 2, homeUrl: 'https://ok.example/', mergeIntoProviderId: 'x' },
+      { providerId: 3, homeUrl: 'https://ok.example/', mergeIntoProviderId: 9 },
+    ],
+  });
+  assert.deepEqual([...loaded.keys()], [3]);
+  assert.equal(loaded.get(3).mergeIntoProviderId, 9);
+});

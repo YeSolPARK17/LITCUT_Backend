@@ -38,6 +38,35 @@ TMDB 부가 데이터(등급, 영상, OTT, 출연진, 유사작, 영어 줄거�
 
 영상 정렬: 한국어 우선 → Trailer > Teaser > 나머지 → `publishedAt` 최신순, `key` 기준 중복 제거.
 `ottProviders`는 지금처럼 KR 구독형(flatrate)만이다. 대여·구매는 기존 `watchProviders`에만 있다.
+같은 작품에 넷플릭스(8)와 넷플릭스 광고형(1796)이 함께 있으면 `ottProviders`에는 넷플릭스(8) 하나만 온다. 광고형만 있으면 광고형(1796)이 그대로 온다. `watchProviders`는 TMDB 원본대로 둘 다 온다.
+TMDB 상세 조회는 10초 안에 끝나지 않으면 기존과 같이 502 `UPSTREAM_API_ERROR`를 반환한다(재시도 UI로 처리).
+
+## 연령 등급 매핑표
+
+`content.ageRating.code`는 아래 표로 정한다. TMDB 원문 등급은 `ageRating.raw`(= `watchGrade`)에 그대로 온다.
+조회 순서: **KR → US → 없으면 `ageRating: null`**. 영화는 KR 항목이 여러 개일 수 있어 비어 있지 않은 첫 값을 쓴다. KR 항목이 있어도 등급이 비어 있으면 US로 넘어간다.
+
+| 내부 code | 배지 | KR 원문 | US 원문 (영화) | US 원문 (TV) |
+| --- | --- | --- | --- | --- |
+| `ALL` | 전체 | `All`, `ALL`, `전체`, `7` | `G` | `TV-Y`, `TV-Y7`, `TV-G` |
+| `12` | 12세 | `12` | `PG`, `PG-13` | `TV-PG` |
+| `15` | 15세 | `15` | — | `TV-14` |
+| `19` | 청불 | `18`, `19`, `Restricted Screening` | `R`, `NC-17` | `TV-MA` |
+| `UNKNOWN` | 숨김 | 표에 없는 값 (예: `Exempt`) | 표에 없는 값 (예: `NR`) | 표에 없는 값 |
+
+- `ageRating`이 `null`이거나 `code`가 `UNKNOWN`이면 등급 배지를 숨긴다.
+- 원문 비교는 대소문자를 구분하지 않는다(`all`도 `ALL`).
+- 국내에 7세 배지가 없어 KR `7`은 `ALL`로 묶었다. US 매핑은 Android `RatingBadge.kt`의 기존 배지 매핑과 같다(`TV-PG`→12만 새로 추가).
+- 매핑을 바꾸려면 백엔드 `services/ageRating.js`의 `AGE_RATING_TABLE`만 고치면 된다.
+
+예시 (2026-10-20 실제 TMDB 응답):
+
+| 작품 | ageRating |
+| --- | --- |
+| 사랑의 불시착 | `{ "code": "15", "source": "KR", "raw": "15" }` |
+| 브레이킹 배드 | `{ "code": "19", "source": "KR", "raw": "19" }` |
+| 장난감이 살아있다 (KR 등급 없음) | `{ "code": "12", "source": "US", "raw": "PG" }` |
+| 레 투셰 (KR·US 모두 없음) | `null` |
 
 ## 영상 열기 방법
 

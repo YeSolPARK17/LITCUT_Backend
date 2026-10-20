@@ -1,5 +1,5 @@
 {
-  "_comment": "KR OTT link mapping. providerId is the TMDB provider_id confirmed by scripts/fetch_kr_watch_providers.js (watch_region=KR, checked 2026-10-20). Entries with providerId null are ignored (Laftel is not in the TMDB KR list). searchUrlTemplate must contain {title}; null means the OTT home is used. appScheme is null unless confirmed. See docs/CONTENT_DETAIL_TMDB.md for verification notes.",
+  "_comment": "KR OTT link mapping. providerId is the TMDB provider_id confirmed by scripts/fetch_kr_watch_providers.js (watch_region=KR, checked 2026-10-20). Entries with providerId null are ignored (Laftel is not in the TMDB KR list). searchUrlTemplate must contain {title}; null means the OTT home is used. appScheme is null unless confirmed. mergeIntoProviderId (optional) hides this entry when that provider is also listed for the same title. See docs/CONTENT_DETAIL_TMDB.md for verification notes.",
   "providers": [
     {
       "providerId": 8,
@@ -15,7 +15,8 @@
       "logoUrl": null,
       "homeUrl": "https://www.netflix.com/kr/",
       "searchUrlTemplate": "https://www.netflix.com/search?q={title}",
-      "appScheme": null
+      "appScheme": null,
+      "mergeIntoProviderId": 8
     },
     {
       "providerId": 1883,

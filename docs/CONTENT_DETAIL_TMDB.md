@@ -7,6 +7,7 @@
 | 항목 | 위치 |
 | --- | --- |
 | 단일 TMDB 요청(`append_to_response`), 부분 실패 격리, 캐시 TTL(정상 12h / 부분 실패 5분) | `services/tmdbClient.js` `getContentPageDetailFromTmdb` |
+| 상세 요청 데드라인 10초(재시도·본문 읽기 포함). 본 요청 타임아웃은 502, 영어 줄거리 요청 타임아웃은 `overview: null`(부분 실패) | `services/tmdbClient.js` `DETAIL_TIMEOUT_MS` |
 | 줄거리 ko → en fallback, `overviewLanguage` | `services/tmdbClient.js` `resolveOverview` |
 | 시즌(0 제외), `totalEpisodes` | `services/tmdbClient.js` `toRegularSeasons`, `toTotalEpisodes` |
 | 연령 등급 매핑 테이블 | `services/ageRating.js` `AGE_RATING_TABLE` |
@@ -37,7 +38,7 @@ US 매핑은 Android `RatingBadge.kt`의 기존 배지 매핑과 같다.
 | OTT | providerId | TMDB 이름 | 비고 |
 | --- | --- | --- | --- |
 | Netflix | 8 | Netflix | |
-| Netflix 광고형 | 1796 | Netflix Standard with Ads | Netflix와 같은 링크 |
+| Netflix 광고형 | 1796 | Netflix Standard with Ads | Netflix와 같은 링크. `mergeIntoProviderId: 8`이라 같은 작품에 Netflix(8)도 있으면 `ottProviders`에서 빠진다 |
 | TVING | 1883 | TVING | |
 | Wavve | 356 | wavve | |
 | Coupang Play | 1881 | Coupang Play | TMDB에는 tv만 등록 |
@@ -78,7 +79,7 @@ US 매핑은 Android `RatingBadge.kt`의 기존 배지 매핑과 같다.
 
 | 케이스 | 작품 (TMDB ID) | 확인한 값 |
 | --- | --- | --- |
-| 한국 드라마 | 사랑의 불시착 (tv 94796) | `seasons` = [시즌 1: 16화], `totalEpisodes` 16, `ageRating` {15, KR, "15"}, 영상 8개(ko 1개 먼저, 이후 en Trailer → Teaser → Clip, 각 그룹 최신순), OTT Netflix·Netflix 광고형(검색 URL), TVING(홈) |
+| 한국 드라마 | 사랑의 불시착 (tv 94796) | `seasons` = [시즌 1: 16화], `totalEpisodes` 16, `ageRating` {15, KR, "15"}, 영상 8개(ko 1개 먼저, 이후 en Trailer → Teaser → Clip, 각 그룹 최신순), OTT Netflix(검색 URL)·TVING(홈). TMDB에는 Netflix 광고형(1796)도 있지만 Netflix(8)로 합쳐짐(`watchProviders`에는 셋 다 남음) |
 | 시즌이 여러 개인 미드 | 브레이킹 배드 (tv 1396) | `seasons` 1~5 = 7/13/13/13/16화, `totalEpisodes` 62 = `numberOfEpisodes` 62, `ageRating` {19, KR, "19"}, `videos` [] (TMDB 영상 1개가 `official: false`라 제외. 원본 확인함) |
 | 한국어 줄거리가 없는 외국 작품 | 레 투셰 (movie 66129) | `overviewLanguage` "en", 영어 줄거리로 대체, `ageRating` null, OTT EMPTY |
 | KR 등급이 없는 해외 영화 | 장난감이 살아있다 (movie 153158) | `ageRating` {12, US, "PG"} (KR 없음 → US), `watchGrade` "PG", OTT wavve(홈)·Watcha(검색 URL) |
@@ -100,6 +101,5 @@ US 매핑은 Android `RatingBadge.kt`의 기존 배지 매핑과 같다.
 - Laftel이 TMDB KR 목록에 생기면 providerId를 채운다.
 - `similarContents` 품질: TMDB `/recommendations`로 바꿀지 검토.
 - 등급 매핑 정책 확인: KR `7`→ALL, US `PG`/`TV-PG`→12, `R`→19가 기획 의도와 맞는지.
-- 상세 본 요청에는 타임아웃이 없다(기존 정책 유지). 예전에는 provider 요청에만 5초 타임아웃이 있었다. 필요하면 본 요청에 타임아웃을 추가한다.
 - `rentBuyProviders`(대여·구매 분리 필드)는 이번에 만들지 않았다. 지금은 `watchProviders`에 type별로 있다.
 - 캐시는 프로세스 메모리(`services/memoryCache.js`)라 재시작 시 사라지고 인스턴스 간 공유되지 않는다.

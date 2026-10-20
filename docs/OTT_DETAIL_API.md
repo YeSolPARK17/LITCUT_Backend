@@ -15,6 +15,7 @@ TMDB는 작품별 OTT 딥링크를 주지 않는다. provider별 링크는 confi
 linkUrl 우선순위: 작품 제목 검색 URL(searchUrlTemplate의 {title}에 URL 인코딩한 한국어 제목) → OTT 홈(homeUrl) → TMDB 시청 정보 페이지(fallbackUrl, JustWatch 데이터) → null.
 watchUrl은 linkUrl과 같은 값이다. 기존 Android의 `watchUrl ?: fallbackUrl`이 수정 없이 동작하게 하기 위함이다.
 매핑에 없는 provider와 providerId가 null(미확인)인 매핑 항목은 fallbackUrl로 이동한다.
+같은 OTT의 다른 요금제는 mergeIntoProviderId로 합친다. 넷플릭스 광고형(1796)은 mergeIntoProviderId 8이라, 같은 작품에 넷플릭스(8)가 있으면 ottProviders에서 빠지고 광고형만 있으면 그대로 남는다. watchProviders는 합치지 않는다.
 매핑의 URL은 https만 허용하고, 잘못된 항목은 경고 로그를 남기고 건너뛴다(서버는 정상 기동).
 providerId는 scripts/fetch_kr_watch_providers.js로 실제 TMDB 목록을 확인한 값만 넣는다. 검증 결과는 docs/CONTENT_DETAIL_TMDB.md에 있다.
 넷플릭스 검색 URL은 로그인한 사용자 기준으로 동작한다. 비로그인 상태면 넷플릭스 로그인 화면으로 이동하고, 로그인 후 검색 화면으로 돌아간다(nextpage).
@@ -24,6 +25,7 @@ providerId는 scripts/fetch_kr_watch_providers.js로 실제 TMDB 목록을 확�
 
 상태는 AVAILABLE, EMPTY, ERROR이다. 제공자 데이터 실패는 상세 전체 실패로 전파하지 않는다.
 제공자 데이터는 상세 본 요청의 append_to_response=watch/providers로 함께 받는다(별도 요청 없음).
+상세 본 요청은 재시도와 응답 본문 읽기를 포함해 10초 데드라인이 있고, 넘으면 502 UPSTREAM_API_ERROR이다.
 watch/providers 부분이 없거나 형식이 잘못되면 ERROR, ottProviders와 watchProviders는 []이다.
 정상 결과는 12시간, ERROR 등 부분 실패 결과는 5분 캐시한다(TMDB 장애 시 요청 폭주 방지). 캐시 키는 v4이다.
 본 요청 자체가 실패하면 기존처럼 502이며 캐시하지 않는다.

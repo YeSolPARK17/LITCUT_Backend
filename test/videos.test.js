@@ -49,7 +49,7 @@ const setup = (t, { rows = [], tmdbVideos = [], pageDetail = null } = {}) => {
     exports: {
       ...realTmdb,
       getVideosFromTmdb: async (args) => { calls.tmdbVideos.push(args); return { videos: tmdbVideos.slice(0, args.maxResults), source: 'TMDB' }; },
-      getContentPageDetailFromTmdb: async () => pageDetail,
+      getContentPageDetailFromTmdb: async () => (typeof pageDetail === 'function' ? pageDetail() : pageDetail),
     },
   };
   t.after(() => {
@@ -259,4 +259,14 @@ test('detail page keeps TMDB videos and reports videosSource TMDB', async (t) =>
   assert.equal(res.body.videosSource, 'TMDB');
   assert.deepEqual(res.body.videos.map((v) => v.videoId), ['t1']);
   assert.deepEqual(Object.keys(res.body.videos[0]).sort(), VIDEO_KEYS);
+});
+
+test('detail page TMDB timeout returns 502 UPSTREAM_API_ERROR', async (t) => {
+  const { detail } = setup(t, {
+    rows: [{ content_id: 285, tmdb_id: 1234567, content_type: 'DRAMA', title: '드라마' }],
+    pageDetail: () => { throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }); },
+  });
+  const res = await detail({ contentType: 'DRAMA', contentId: '285' });
+  assert.equal(res.statusCode, 502);
+  assert.equal(res.body.code, 'UPSTREAM_API_ERROR');
 });

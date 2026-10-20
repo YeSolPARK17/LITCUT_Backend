@@ -181,3 +181,49 @@ test('primary detail failure still rejects and is not cached', async (t) => {
     assert.equal((await client.getContentPageDetailFromTmdb(args)).source, 'TMDB');
   });
 });
+
+const timeoutError = () => Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+
+test('detail request has a 10 second deadline; a timeout rejects without retry and is not cached', async (t) => {
+  const deadlines = [];
+  const realTimeout = AbortSignal.timeout;
+  AbortSignal.timeout = (ms) => { deadlines.push(ms); return realTimeout.call(AbortSignal, ms); };
+  t.after(() => { AbortSignal.timeout = realTimeout; });
+
+  let timeout = true;
+  await withTmdbDetail(t, {
+    onFetch: (url, options) => {
+      assert.ok(options?.signal instanceof AbortSignal, 'detail request carries an AbortSignal');
+      if (!timeout) return null;
+      // What fetch does when the deadline passes; requestTmdb must not retry an aborted signal.
+      Object.defineProperty(options.signal, 'aborted', { value: true });
+      throw timeoutError();
+    },
+  }, async (client, calls) => {
+    const args = { contentId: 3, contentType: 'DRAMA' };
+    await assert.rejects(client.getContentPageDetailFromTmdb(args), { name: 'TimeoutError' });
+    assert.equal(calls.length, 1);
+    assert.deepEqual(deadlines, [10000]);
+    timeout = false;
+    assert.equal((await client.getContentPageDetailFromTmdb(args)).source, 'TMDB');
+  });
+});
+
+test('English overview timeout only empties the overview (partial), the page still succeeds', async (t) => {
+  await withTmdbDetail(t, {
+    detail: { overview: '' },
+    onFetch: (url, options) => {
+      if (url.searchParams.get('language') !== 'en-US') return null;
+      assert.ok(options?.signal instanceof AbortSignal);
+      Object.defineProperty(options.signal, 'aborted', { value: true });
+      throw timeoutError();
+    },
+  }, async (client, calls, { advance }) => {
+    const args = { contentId: 4, contentType: 'MOVIE' };
+    const result = await client.getContentPageDetailFromTmdb(args);
+    assert.equal(result.content.overview, null);
+    assert.equal(result.content.overviewLanguage, null);
+    advance(6 * MINUTE);
+    assert.equal((await client.getContentPageDetailFromTmdb(args)).source, 'TMDB', 'partial result expires after 5 minutes');
+  });
+});

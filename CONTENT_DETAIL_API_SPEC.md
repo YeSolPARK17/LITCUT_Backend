@@ -33,6 +33,7 @@ TMDB data comes from one request (`append_to_response=credits,videos,similar,rel
 An extra `en-US` request is made only when the Korean overview is empty.
 If an optional part (ratings, videos, OTT, cast, similar, English overview) is missing or malformed, the API still returns 200 with that field as `null`/`[]` and logs a warning.
 Complete results are cached for 12 hours; results with a failed optional part are cached for 5 minutes.
+The TMDB request has a 10-second deadline (including retries and body reads); a timeout returns 502 `UPSTREAM_API_ERROR`.
 
 ## 2. Request
 

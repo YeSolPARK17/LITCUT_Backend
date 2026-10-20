@@ -14,7 +14,7 @@ const defaultParts = (mediaPath) => ({
 
 // parts: sub-resource bodies keyed like TMDB's append_to_response keys; a value of undefined drops the key.
 // enOverview: overview of the en-US request, or an Error to make that request fail.
-// onFetch(url): optional hook; return a response to override the default.
+// onFetch(url, options): optional hook; return a response to override the default.
 const withTmdbDetail = async (t, { detail = {}, parts = {}, enOverview = '', onFetch } = {}, run) => {
   const oldFetch = global.fetch;
   const oldKey = process.env.TMDB_API_KEY;
@@ -27,10 +27,10 @@ const withTmdbDetail = async (t, { detail = {}, parts = {}, enOverview = '', onF
   Date.now = () => clock.now;
 
   const calls = [];
-  global.fetch = async (input) => {
+  global.fetch = async (input, options) => {
     const url = new URL(input);
     calls.push(url);
-    const hooked = onFetch && await onFetch(url);
+    const hooked = onFetch && await onFetch(url, options);
     if (hooked) return hooked;
 
     const match = url.pathname.match(/^\/3\/(movie|tv)\/(\d+)$/);
