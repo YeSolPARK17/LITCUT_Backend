@@ -1,105 +1,183 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const { withTmdbDetail } = require('./helpers/tmdbDetailFixture');
 
-const tmdbPath = require.resolve('../services/tmdbClient');
+const HOUR = 1000 * 60 * 60;
+const MINUTE = 1000 * 60;
 
-const response = (body) => ({
-  ok: true,
-  json: async () => body,
+const dramaDetail = {
+  name: '사랑의 드라마',
+  original_name: 'Original Drama',
+  original_language: 'ko',
+  first_air_date: '2024-01-01',
+  poster_path: '/poster.jpg',
+  vote_count: 123,
+  number_of_seasons: 2,
+  number_of_episodes: 24,
+  seasons: [
+    { id: 100, season_number: 0, name: '스페셜', episode_count: 3 },
+    { id: 102, season_number: 2, name: '시즌 2', overview: '', episode_count: 8, air_date: '2025-01-01' },
+    { id: 101, season_number: 1, name: '시즌 1', overview: '시즌 줄거리', episode_count: 16, air_date: '2024-01-01' },
+  ],
+  tagline: '',
+};
+
+test('page detail uses one TMDB request with append_to_response and maps drama fields', async (t) => {
+  await withTmdbDetail(t, {
+    detail: dramaDetail,
+    parts: {
+      content_ratings: { results: [{ iso_3166_1: 'US', rating: 'TV-MA' }, { iso_3166_1: 'KR', rating: '15' }] },
+      credits: { cast: [{ name: 'Actor', character: 'Lead', profile_path: '/actor.jpg' }] },
+      similar: { results: [{ id: 22, name: 'Similar', overview: '', first_air_date: '2023-01-01' }] },
+    },
+  }, async (client, calls) => {
+    const result = await client.getContentPageDetailFromTmdb({ contentId: 11, contentType: 'DRAMA', similarLimit: 5 });
+
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].pathname, '/3/tv/11');
+    assert.equal(calls[0].searchParams.get('language'), 'ko-KR');
+    assert.deepEqual(calls[0].searchParams.get('append_to_response').split(',').sort(),
+      ['content_ratings', 'credits', 'similar', 'videos', 'watch/providers']);
+    assert.equal(calls[0].searchParams.get('include_video_language'), 'ko,en');
+
+    const { content } = result;
+    assert.equal(content.title, '사랑의 드라마');
+    assert.equal(content.overview, '한국어 줄거리');
+    assert.equal(content.overviewLanguage, 'ko');
+    assert.equal(content.originalTitle, 'Original Drama');
+    assert.equal(content.numberOfSeasons, 2);
+    assert.equal(content.numberOfEpisodes, 24);
+    assert.deepEqual(content.seasons.map((s) => [s.seasonNumber, s.name, s.episodeCount]), [[1, '시즌 1', 16], [2, '시즌 2', 8]]);
+    assert.equal(content.seasons[0].seasonId, 101);
+    assert.equal(content.seasons[1].overview, null);
+    assert.equal(content.totalEpisodes, 24);
+    assert.deepEqual(content.ageRating, { code: '15', source: 'KR', raw: '15' });
+    assert.equal(content.watchGrade, '15');
+    assert.equal(content.tagline, null);
+    assert.equal(result.casts[0].actorName, 'Actor');
+    assert.equal(result.similarContents[0].contentType, 'DRAMA');
+    assert.equal(result.similarContents[0].overview, null);
+    assert.deepEqual(result.videos, []);
+    assert.equal(result.source, 'TMDB');
+  });
 });
 
-test('getContentPageDetailFromTmdb returns enriched drama detail fields', async () => {
-  delete require.cache[tmdbPath];
-  process.env.TMDB_API_KEY = 'test-key';
+test('movie detail has no seasons and null totalEpisodes; uses release_dates', async (t) => {
+  await withTmdbDetail(t, {
+    parts: { release_dates: { results: [{ iso_3166_1: 'KR', release_dates: [{ certification: '' }, { certification: '12' }] }] } },
+  }, async (client, calls) => {
+    const result = await client.getContentPageDetailFromTmdb({ contentId: 7, contentType: 'MOVIE' });
+    assert.equal(calls[0].pathname, '/3/movie/7');
+    assert.ok(calls[0].searchParams.get('append_to_response').includes('release_dates'));
+    assert.deepEqual(result.content.seasons, []);
+    assert.equal(result.content.totalEpisodes, null);
+    assert.deepEqual(result.content.ageRating, { code: '12', source: 'KR', raw: '12' });
+  });
+});
 
-  const originalFetch = global.fetch;
-  const calls = [];
-  global.fetch = async (url) => {
-    const parsedUrl = new URL(url);
-    calls.push(parsedUrl.pathname);
+test('drama without seasons[] falls back to number_of_episodes; zero episodes is null', async (t) => {
+  await withTmdbDetail(t, { detail: { number_of_episodes: 10 } }, async (client) => {
+    assert.equal((await client.getContentPageDetailFromTmdb({ contentId: 1, contentType: 'DRAMA' })).content.totalEpisodes, 10);
+  });
+  await withTmdbDetail(t, { detail: { number_of_episodes: 0, seasons: [{ season_number: 0, episode_count: 2 }] } }, async (client) => {
+    const { content } = await client.getContentPageDetailFromTmdb({ contentId: 2, contentType: 'DRAMA' });
+    assert.deepEqual(content.seasons, []);
+    assert.equal(content.totalEpisodes, null);
+  });
+});
 
-    if (parsedUrl.pathname.endsWith('/content_ratings')) {
-      return response({ results: [{ iso_3166_1: 'KR', rating: '15' }] });
-    }
+test('empty Korean overview is replaced by English with overviewLanguage en', async (t) => {
+  await withTmdbDetail(t, { detail: { overview: '' }, enOverview: 'English overview' }, async (client, calls) => {
+    const { content } = await client.getContentPageDetailFromTmdb({ contentId: 5, contentType: 'MOVIE' });
+    assert.equal(content.overview, 'English overview');
+    assert.equal(content.overviewLanguage, 'en');
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].searchParams.get('language'), 'en-US');
+    assert.equal(calls[1].searchParams.get('append_to_response'), null);
+  });
+});
 
-    if (parsedUrl.pathname.endsWith('/watch/providers')) {
-      return response({ results: { KR: { flatrate: [{ provider_id: 8, provider_name: 'Netflix', logo_path: '/netflix.png' }] } } });
-    }
+test('no overview in either language is null/null; Korean overview makes no extra request', async (t) => {
+  await withTmdbDetail(t, { detail: { overview: '  ' }, enOverview: '' }, async (client) => {
+    const { content } = await client.getContentPageDetailFromTmdb({ contentId: 5, contentType: 'DRAMA' });
+    assert.equal(content.overview, null);
+    assert.equal(content.overviewLanguage, null);
+  });
+  await withTmdbDetail(t, {}, async (client, calls) => {
+    await client.getContentPageDetailFromTmdb({ contentId: 6, contentType: 'DRAMA' });
+    assert.equal(calls.length, 1);
+  });
+});
 
-    if (parsedUrl.pathname.endsWith('/credits')) {
-      return response({ cast: [{ name: 'Actor', character: 'Lead', profile_path: '/actor.jpg' }] });
-    }
+test('getContentDetailsFromTmdb applies the same overview fallback and season rules', async (t) => {
+  await withTmdbDetail(t, { detail: { ...dramaDetail, overview: '' }, enOverview: 'English' }, async (client, calls) => {
+    const { content } = await client.getContentDetailsFromTmdb({ contentId: 11, contentType: 'DRAMA' });
+    assert.equal(calls[0].searchParams.get('append_to_response'), null);
+    assert.equal(content.overview, 'English');
+    assert.equal(content.overviewLanguage, 'en');
+    assert.deepEqual(content.seasons.map((s) => s.seasonNumber), [1, 2]);
+    assert.equal(content.totalEpisodes, 24);
+    assert.equal((await client.getContentDetailsFromTmdb({ contentId: 11, contentType: 'DRAMA' })).source, 'TMDB_CACHE');
+  });
+});
 
-    if (parsedUrl.pathname.endsWith('/videos')) {
-      return response({ results: [{ key: 'abc123', name: 'Trailer', site: 'YouTube', type: 'Trailer', official: true }] });
-    }
+const partialCases = {
+  'malformed ratings': { parts: { content_ratings: { results: 'bad' } }, check: (r) => assert.equal(r.content.ageRating, null) },
+  'missing videos': { parts: { videos: undefined }, check: (r) => assert.deepEqual(r.videos, []) },
+  'malformed providers': { parts: { 'watch/providers': { results: { KR: { flatrate: [null] } } } }, check: (r) => {
+    assert.equal(r.ottProvidersStatus, 'ERROR');
+    assert.deepEqual(r.ottProviders, []);
+    assert.deepEqual(r.watchProviders, []);
+  } },
+  'missing credits': { parts: { credits: undefined }, check: (r) => assert.deepEqual(r.casts, []) },
+  'missing similar': { parts: { similar: undefined }, check: (r) => assert.deepEqual(r.similarContents, []) },
+  'English overview request failure': { detail: { overview: '' }, enOverview: new Error('en down'), check: (r) => {
+    assert.equal(r.content.overview, null);
+    assert.equal(r.content.overviewLanguage, null);
+  } },
+};
 
-    if (parsedUrl.pathname.endsWith('/similar')) {
-      return response({
-        results: [
-          {
-            id: 22,
-            name: 'Similar Drama',
-            first_air_date: '2023-01-01',
-            overview: 'similar overview',
-            poster_path: '/similar.jpg',
-          },
-        ],
-      });
-    }
+for (const [name, { check, ...options }] of Object.entries(partialCases)) {
+  test(`${name}: only that field is emptied and the result is cached for 5 minutes`, async (t) => {
+    await withTmdbDetail(t, options, async (client, calls, { advance }) => {
+      const args = { contentId: 9, contentType: 'DRAMA' };
+      const first = await client.getContentPageDetailFromTmdb(args);
+      assert.equal(first.content.title, 'Synthetic Drama');
+      assert.equal(first.source, 'TMDB');
+      check(first);
 
-    return response({
-      id: 11,
-      name: 'Drama',
-      original_name: 'Original Drama',
-      original_language: 'ko',
-      first_air_date: '2024-01-01',
-      overview: 'overview',
-      poster_path: '/poster.jpg',
-      backdrop_path: '/backdrop.jpg',
-      vote_count: 123,
-      vote_average: 8.3,
-      production_countries: [{ iso_3166_1: 'KR', name: 'South Korea' }],
-      number_of_seasons: 2,
-      number_of_episodes: 16,
-      seasons: [
-        {
-          id: 101,
-          season_number: 1,
-          name: 'Season 1',
-          overview: 'season overview',
-          air_date: '2024-01-01',
-          episode_count: 8,
-          poster_path: '/season.jpg',
-        },
-      ],
-      genres: [{ id: 18, name: 'Drama' }],
-      episode_run_time: [60],
-      status: 'Ended',
-      tagline: 'tagline',
+      const callCount = calls.length;
+      advance(4 * MINUTE);
+      assert.equal((await client.getContentPageDetailFromTmdb(args)).source, 'TMDB_CACHE');
+      assert.equal(calls.length, callCount);
+
+      advance(2 * MINUTE);
+      assert.equal((await client.getContentPageDetailFromTmdb(args)).source, 'TMDB');
+      assert.ok(calls.length > callCount);
     });
-  };
+  });
+}
 
-  try {
-    const { getContentPageDetailFromTmdb } = require('../services/tmdbClient');
-    const result = await getContentPageDetailFromTmdb({
-      contentId: 11,
-      contentType: 'DRAMA',
-      similarLimit: 5,
-    });
+test('a complete result is cached for 12 hours', async (t) => {
+  await withTmdbDetail(t, {}, async (client, calls, { advance }) => {
+    const args = { contentId: 9, contentType: 'MOVIE' };
+    await client.getContentPageDetailFromTmdb(args);
+    advance(11 * HOUR);
+    assert.equal((await client.getContentPageDetailFromTmdb(args)).source, 'TMDB_CACHE');
+    advance(2 * HOUR);
+    assert.equal((await client.getContentPageDetailFromTmdb(args)).source, 'TMDB');
+    assert.equal(calls.length, 2);
+  });
+});
 
-    assert.equal(result.content.originalTitle, 'Original Drama');
-    assert.equal(result.content.originalLanguage, 'ko');
-    assert.equal(result.content.voteCount, 123);
-    assert.equal(result.content.numberOfSeasons, 2);
-    assert.equal(result.content.numberOfEpisodes, 16);
-    assert.equal(result.content.seasons[0].seasonId, 101);
-    assert.equal(result.content.seasons[0].episodeCount, 8);
-    assert.equal(result.watchProviders[0].providerName, 'Netflix');
-    assert.equal(result.similarContents[0].contentId, 22);
-    assert.equal(result.similarContents[0].contentType, 'DRAMA');
-    assert.ok(calls.some((pathname) => pathname.endsWith('/similar')));
-  } finally {
-    global.fetch = originalFetch;
-  }
+test('primary detail failure still rejects and is not cached', async (t) => {
+  let fail = true;
+  await withTmdbDetail(t, {
+    onFetch: () => (fail ? { ok: false, status: 503, text: async () => 'synthetic unavailable' } : null),
+  }, async (client) => {
+    const args = { contentId: 101, contentType: 'MOVIE' };
+    await assert.rejects(client.getContentPageDetailFromTmdb(args), /TMDB request failed: 503/);
+    fail = false;
+    assert.equal((await client.getContentPageDetailFromTmdb(args)).source, 'TMDB');
+  });
 });

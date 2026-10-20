@@ -147,8 +147,8 @@ module.exports = spec => {
 
   // ── Content detail (getContentPageDetail, services/tmdbClient.js, services/ottProviders.js)
   const detail = spec.paths['/api/contents/{contentType}/{contentId}/detail'].get;
-  detail.description += ' OTT 로고는 응답 ottProviders의 name·logoUrl을 사용하며 KR 구독형 flatrate만 표시합니다. AVAILABLE은 목록 있음, EMPTY는 정보 없음, ERROR는 선택적 OTT 조회 실패입니다. EMPTY·ERROR여도 작품 상세를 표시하고 없는 플랫폼을 생성하지 않습니다. 클릭은 검증된 watchUrl 또는 fallbackUrl만 사용하며 둘 다 null이면 비활성화합니다. 시청 제공 정보의 출처를 JustWatch로 표기해야 합니다.';
-  detail.description += ' contentId는 내부 ID 조회를 우선하고 없으면 TMDB ID로 해석합니다. 응답 content.contentId는 내부 DB ID, tmdbId는 TMDB ID입니다. content.genres는 TMDB 장르 객체이며 온보딩 genreIds와 다릅니다. ottProviders는 KR flatrate만이고 watchUrl은 공식 링크 매핑이 없어 null입니다(fallbackUrl 사용).';
+  detail.description += ' OTT 로고는 응답 ottProviders의 name·logoUrl을 사용하며 KR 구독형 flatrate만 표시합니다. AVAILABLE은 목록 있음, EMPTY는 정보 없음, ERROR는 선택적 OTT 조회 실패입니다. EMPTY·ERROR여도 작품 상세를 표시하고 없는 플랫폼을 생성하지 않습니다. 클릭은 linkUrl(= watchUrl, 작품 검색 → OTT 홈 → TMDB/JustWatch 순)을 사용하며 null이면 비활성화합니다. 시청 제공 정보의 출처를 JustWatch로 표기해야 합니다.';
+  detail.description += ' contentId는 내부 ID 조회를 우선하고 없으면 TMDB ID로 해석합니다. 응답 content.contentId는 내부 DB ID, tmdbId는 TMDB ID입니다. content.genres는 TMDB 장르 객체이며 온보딩 genreIds와 다릅니다. ottProviders는 KR flatrate만이며 대여·구매는 watchProviders에만 있습니다. TMDB 부가 데이터(등급·영상·OTT·출연진·유사작) 일부가 실패해도 상세는 200이고 해당 필드만 null/[]입니다.';
   const detailProps = detail.responses['200'].content['application/json'].schema.properties;
   if (detailProps.myRecord) detailProps.myRecord.description = '공개 상세에서는 항상 null';
   detailProps.userState = { type: 'object', nullable: true, description: '공개 상세에서는 항상 null' };

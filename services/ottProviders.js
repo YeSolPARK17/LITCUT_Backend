@@ -1,28 +1,75 @@
-// No DB access: official provider mapping and verified links are not available yet.
+// No DB access. TMDB gives no per-title OTT deep links, so links come from config/ottProviderLinks.json.
+const path = require('path');
+const { logWarning } = require('../utils/logger');
+
 const TMDB_IMAGE_BASE_URL = 'https://image.tmdb.org/t/p/w500';
 const FALLBACK_HOSTS = new Set(['www.themoviedb.org', 'themoviedb.org']);
+const PROVIDER_LINKS_PATH = path.join(__dirname, '..', 'config', 'ottProviderLinks.json');
+const TITLE_PLACEHOLDER = '{title}';
 
-const validateTmdbFallbackUrl = (value) => {
+const isSafeHttpsUrl = (value) => {
   if (typeof value !== 'string' || !value || value !== value.trim()
-    || /[\\\s\u0000-\u001f\u007f]/.test(value)) return null;
+    || /[\\\s\u0000-\u001f\u007f]/.test(value)) return false;
   try {
     const url = new URL(value);
-    if (url.protocol !== 'https:' || !FALLBACK_HOSTS.has(url.hostname)
-      || url.username || url.password || (url.port && url.port !== '443')) return null;
-    // Keep the supplied TMDB watch-information URL; never construct an OTT title URL.
-    return value;
+    return url.protocol === 'https:' && !url.username && !url.password
+      && (!url.port || url.port === '443');
   } catch {
-    return null;
+    return false;
   }
 };
 
-const resolveOfficialWatchUrl = ({ providerId, contentId, contentType }) => {
-  // Extension point only. Internal ott_id is NOT a TMDB provider_id.
-  // Enable a read-only lookup only after explicit mapping and official URL validation exist.
-  return null;
+const validateTmdbFallbackUrl = (value) => {
+  if (!isSafeHttpsUrl(value) || !FALLBACK_HOSTS.has(new URL(value).hostname)) return null;
+  // Keep the supplied TMDB watch-information (JustWatch) URL as is.
+  return value;
 };
 
-const toOttProviders = (data, { contentId, contentType } = {}) => {
+const validSearchTemplate = (value) => typeof value === 'string'
+  && value.split(TITLE_PLACEHOLDER).length === 2
+  && isSafeHttpsUrl(value.replace(TITLE_PLACEHOLDER, 'title'));
+
+// Entries with providerId null (not confirmed yet) or unsafe URLs are skipped, never thrown,
+// so a bad config line cannot stop the server.
+const loadProviderLinks = (config) => {
+  const links = new Map();
+
+  for (const entry of config?.providers || []) {
+    if (entry?.providerId === null || entry?.providerId === undefined) continue;
+    if (!Number.isSafeInteger(entry.providerId) || entry.providerId <= 0
+      || (entry.homeUrl != null && !isSafeHttpsUrl(entry.homeUrl))
+      || (entry.logoUrl != null && !isSafeHttpsUrl(entry.logoUrl))
+      || (entry.searchUrlTemplate != null && !validSearchTemplate(entry.searchUrlTemplate))) {
+      logWarning('ott_provider_link_skipped', { providerId: entry.providerId ?? null, name: entry.name ?? null });
+      continue;
+    }
+    links.set(entry.providerId, {
+      providerId: entry.providerId,
+      name: entry.name || null,
+      logoUrl: entry.logoUrl || null,
+      homeUrl: entry.homeUrl || null,
+      searchUrlTemplate: entry.searchUrlTemplate || null,
+      appScheme: entry.appScheme || null,
+    });
+  }
+
+  return links;
+};
+
+// Loaded once at startup.
+const providerLinks = loadProviderLinks(require(PROVIDER_LINKS_PATH));
+
+// Priority: title search URL -> OTT home -> TMDB/JustWatch link -> null.
+const resolveLinkUrl = ({ link, title, fallbackUrl }) => {
+  const trimmedTitle = typeof title === 'string' ? title.trim() : '';
+  if (link?.searchUrlTemplate && trimmedTitle) {
+    return link.searchUrlTemplate.replace(TITLE_PLACEHOLDER, encodeURIComponent(trimmedTitle));
+  }
+  return link?.homeUrl || fallbackUrl || null;
+};
+
+// KR flatrate (subscription) only; rent/buy stay in watchProviders.
+const toOttProviders = (data, { title = null, links = providerLinks } = {}) => {
   const kr = data.results?.KR;
   const seen = new Set();
   const fallbackUrl = validateTmdbFallbackUrl(kr?.link);
@@ -30,12 +77,17 @@ const toOttProviders = (data, { contentId, contentType } = {}) => {
     const providerId = provider?.provider_id;
     if (!Number.isSafeInteger(providerId) || providerId <= 0 || seen.has(providerId)) return [];
     seen.add(providerId);
+    const link = links.get(providerId);
+    const linkUrl = resolveLinkUrl({ link, title, fallbackUrl });
     return [{
       providerId,
       name: provider.provider_name,
-      logoUrl: provider.logo_path ? `${TMDB_IMAGE_BASE_URL}${provider.logo_path}` : null,
+      logoUrl: provider.logo_path ? `${TMDB_IMAGE_BASE_URL}${provider.logo_path}` : (link?.logoUrl || null),
       availabilityType: 'flatrate',
-      watchUrl: resolveOfficialWatchUrl({ providerId, contentId, contentType }),
+      type: 'flatrate',
+      linkUrl,
+      // Same value as linkUrl so existing clients (watchUrl ?: fallbackUrl) work unchanged.
+      watchUrl: linkUrl,
       fallbackUrl,
     }];
   });
@@ -61,4 +113,10 @@ const validateProviderResponse = (data) => {
   return data;
 };
 
-module.exports = { toOttProviders, validateTmdbFallbackUrl, resolveOfficialWatchUrl, validateProviderResponse };
+module.exports = {
+  loadProviderLinks,
+  resolveLinkUrl,
+  toOttProviders,
+  validateProviderResponse,
+  validateTmdbFallbackUrl,
+};

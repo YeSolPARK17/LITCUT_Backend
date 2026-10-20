@@ -4,8 +4,6 @@ const {
   getContentsFromTmdb,
   getVideosFromTmdb,
 } = require('../services/tmdbClient');
-const { searchVideos } = require('../services/youtubeClient');
-const { withYoutubeFallback } = require('../services/videoService');
 const homeService = require('../services/homeService');
 const pool = require('../config/db');
 const errorResponse = require('../utils/errorResponse');
@@ -810,6 +808,9 @@ const getContentDetails = async (req, res) => {
 // Same as getContentPageDetailFromTmdb's default videoLimit.
 const DETAIL_VIDEO_LIMIT = 8;
 
+// Official TMDB YouTube videos only; nothing is substituted when there are none.
+const toVideosSource = (videos) => (videos.length ? 'TMDB' : 'NONE');
+
 const getContentPageDetail = async (req, res) => {
   const { contentType } = req.params;
   const contentId = Number(req.params.contentId);
@@ -839,17 +840,12 @@ const getContentPageDetail = async (req, res) => {
       fallbackDbContentId: contentIdentity.dbContentId,
     });
 
-    const videoResult = await withYoutubeFallback({
-      tmdbVideos: detailResult.videos || [],
-      title: detailResult.content?.title,
-      maxResults: DETAIL_VIDEO_LIMIT,
-      searchVideos,
-    });
+    const videos = (detailResult.videos || []).slice(0, DETAIL_VIDEO_LIMIT);
 
     return res.status(200).json({
       ...detailResult,
-      videos: videoResult.videos,
-      videosSource: videoResult.source,
+      videos,
+      videosSource: toVideosSource(videos),
       content: {
         ...detailResult.content,
         contentId: ensuredContent.dbContentId,
@@ -945,10 +941,9 @@ const getVideos = async (req, res) => {
     return errorResponse(res, 400, 'INVALID_REQUEST', `maxResults must be an integer between 1 and ${VIDEO_MAX_RESULTS}.`);
   }
 
-  // Query-only search (no content): YouTube directly.
+  // Query-only requests used to search YouTube. Only official TMDB videos are served now.
   if (!contentId && !tmdbId) {
-    const result = await withYoutubeFallback({ query, maxResults, searchVideos });
-    return res.status(200).json({ success: true, contentId: null, tmdbId: null, contentType: null, ...result });
+    return res.status(200).json({ success: true, contentId: null, tmdbId: null, contentType: null, videos: [], source: 'NONE' });
   }
 
   let row;
@@ -968,21 +963,17 @@ const getVideos = async (req, res) => {
   };
 
   try {
-    const tmdbVideos = target.tmdbId
+    const videos = target.tmdbId
       ? (await getVideosFromTmdb({ contentId: target.tmdbId, contentType: target.contentType, maxResults })).videos
       : [];
-    let title = row?.title || null;
-    if (!tmdbVideos.length && !query && !title) {
-      title = (await getContentDetailsFromTmdb({ contentId: target.tmdbId, contentType: target.contentType })).content?.title || null;
-    }
-    const result = await withYoutubeFallback({ tmdbVideos, title, query, maxResults, searchVideos });
 
     return res.status(200).json({
       success: true,
       contentId: target.contentId,
       tmdbId: target.tmdbId === null ? null : String(target.tmdbId),
       contentType: target.contentType,
-      ...result,
+      videos,
+      source: toVideosSource(videos),
     });
   } catch {
     return errorResponse(res, 502, 'UPSTREAM_API_ERROR', 'The request could not be completed.');

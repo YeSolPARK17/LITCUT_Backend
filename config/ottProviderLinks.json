@@ -1,0 +1,77 @@
+{
+  "_comment": "KR OTT link mapping. providerId is the TMDB provider_id confirmed by scripts/fetch_kr_watch_providers.js. Entries with providerId null are ignored. searchUrlTemplate must contain {title}; set null unless the search page was confirmed to work. appScheme is null unless confirmed. See docs/CONTENT_DETAIL_TMDB.md for verification notes.",
+  "providers": [
+    {
+      "providerId": null,
+      "name": "Netflix",
+      "logoUrl": null,
+      "homeUrl": "https://www.netflix.com/kr/",
+      "searchUrlTemplate": null,
+      "appScheme": null
+    },
+    {
+      "providerId": null,
+      "name": "TVING",
+      "logoUrl": null,
+      "homeUrl": "https://www.tving.com/",
+      "searchUrlTemplate": null,
+      "appScheme": null
+    },
+    {
+      "providerId": null,
+      "name": "Wavve",
+      "logoUrl": null,
+      "homeUrl": "https://www.wavve.com/",
+      "searchUrlTemplate": null,
+      "appScheme": null
+    },
+    {
+      "providerId": null,
+      "name": "Coupang Play",
+      "logoUrl": null,
+      "homeUrl": "https://www.coupangplay.com/",
+      "searchUrlTemplate": null,
+      "appScheme": null
+    },
+    {
+      "providerId": null,
+      "name": "Disney Plus",
+      "logoUrl": null,
+      "homeUrl": "https://www.disneyplus.com/ko-kr",
+      "searchUrlTemplate": null,
+      "appScheme": null
+    },
+    {
+      "providerId": null,
+      "name": "Watcha",
+      "logoUrl": null,
+      "homeUrl": "https://watcha.com/",
+      "searchUrlTemplate": "https://watcha.com/search?query={title}",
+      "appScheme": null
+    },
+    {
+      "providerId": null,
+      "name": "Apple TV+",
+      "logoUrl": null,
+      "homeUrl": "https://tv.apple.com/kr",
+      "searchUrlTemplate": "https://tv.apple.com/kr/search?term={title}",
+      "appScheme": null
+    },
+    {
+      "providerId": null,
+      "name": "Amazon Prime Video",
+      "logoUrl": null,
+      "homeUrl": "https://www.primevideo.com/",
+      "searchUrlTemplate": "https://www.primevideo.com/search?phrase={title}",
+      "appScheme": null
+    },
+    {
+      "providerId": null,
+      "name": "Laftel",
+      "logoUrl": null,
+      "homeUrl": "https://laftel.net/",
+      "searchUrlTemplate": "https://laftel.net/search?keyword={title}",
+      "appScheme": null
+    }
+  ]
+}

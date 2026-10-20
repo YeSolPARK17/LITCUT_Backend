@@ -118,7 +118,17 @@ const logException = (error, req) => {
   return true;
 };
 
+// Non-fatal problems (e.g. one optional TMDB part failed); the request still succeeds.
+const logWarning = (event, details = {}) => {
+  writeLog('error.log', {
+    event,
+    level: 'warn',
+    ...details,
+  });
+};
+
 module.exports = {
   logException,
+  logWarning,
   requestLogger,
 };

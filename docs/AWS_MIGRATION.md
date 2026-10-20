@@ -25,7 +25,7 @@ Nginx/HTTPS/PM2는 이후 단계다. 최종 Android 공개 서비스에는 HTTPS
 | `config/security.js` | CORS 허용 목록·credentials, 기본 보안 헤더. production은 미설정/빈 값/잘못된 목록/wildcard를 fail-closed 처리. 개발 기본 permissive 동작 유지 |
 | `routes/contentRoutes.js` | `/api` 아래 홈·콘텐츠·영상·감정·시청상태·기록 CRUD. 별도 인증/소유권 미들웨어 없음 |
 | `controllers/` | contentController/recordController; DB 직접 접근 및 서비스 호출. 다수 오류 응답에 원문 error.message 사용 |
-| `services/` | TMDB, YouTube, 메모리 캐시, 홈 서비스. 캐시는 재시작 시 소실되고 프로세스 간 공유되지 않음 |
+| `services/` | TMDB, 메모리 캐시, 홈 서비스. 캐시는 재시작 시 소실되고 프로세스 간 공유되지 않음 |
 | `repositories/homeRepository.js` | 홈 조회 SQL. user 없으면 USER 테이블로 재시도하므로 실제 테이블 대소문자 점검 필요 |
 | `swagger/index.js` | 실제 실행 중 사용되는 통합 명세. PUBLIC_BASE_URL 또는 상대 URL `/` |
 | `swagger/swagger.js`, `recordSwagger.js` | 별도 명세 구성 파일, app의 주 명세로 사용되지 않음. 삭제하지 않음. swagger.js의 routes glob은 CWD 기준 |
@@ -55,7 +55,7 @@ Nginx/HTTPS/PM2는 이후 단계다. 최종 Android 공개 서비스에는 HTTPS
 | CORS_ORIGINS | 쉼표로 나눈 정확한 http(s) origin. production에서 빈 값/미설정/잘못된 항목/wildcard는 교차 출처 허용 없음. URL path/query/credentials/trailing slash 제외 |
 | CORS_CREDENTIALS | `true`만 활성화, 기본 false. 필요하지 않으면 false 유지 |
 | TMDB_API_KEY | TMDB 콘텐츠 검색·상세 기능 필요. 서버 전용 |
-| YOUTUBE_API_KEY | YouTube 검색 기능 필요. 서버 전용 |
+| YOUTUBE_API_KEY | 더 이상 사용하지 않음(2026-10-20 YouTube 검색 대체 제거). 설정하지 않아도 됨 |
 | LOG_DIR | 선택. 운영 시 프로세스 계정이 쓸 수 있는 절대 경로 권장 |
 | LOG_FILE_ENABLED | `false`일 때만 파일 기록 해제, 기본 true |
 | LOG_CONSOLE_ENABLED | `true`일 때 콘솔 기록, 기본 false |

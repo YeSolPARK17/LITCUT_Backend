@@ -4,8 +4,13 @@ const TMDB_PROFILE_BASE_URL = 'https://image.tmdb.org/t/p/w185';
 const cache = require('./memoryCache');
 const { toOttProviders, validateProviderResponse } = require('./ottProviders');
 const { pickTmdbVideos } = require('./videoFormat');
+const { extractAgeRating } = require('./ageRating');
+const { logWarning } = require('../utils/logger');
+const { errorCode } = require('../utils/redact');
 
 const CACHE_TTL_MS = 1000 * 60 * 60 * 12;
+// A result with a failed optional part is kept briefly so a TMDB outage is not hit on every request.
+const PARTIAL_CACHE_TTL_MS = 1000 * 60 * 5;
 const NETWORK_RETRY_COUNT = 2;
 
 const getApiKey = () => {
@@ -49,11 +54,13 @@ const requestTmdb = async (path, params = {}, { timeoutMs } = {}) => {
 
   if (!response.ok) {
     const details = await response.text();
-    throw new Error(`TMDB request failed: ${response.status} ${details}`);
+    throw Object.assign(new Error(`TMDB request failed: ${response.status} ${details}`), { status: response.status });
   }
 
   return response.json();
 };
+
+const textOrNull = (value) => (typeof value === 'string' && value.trim() ? value : null);
 
 const toContent = (item) => {
   const mediaType = item.media_type || (item.title ? 'movie' : 'tv');
@@ -67,7 +74,7 @@ const toContent = (item) => {
     releaseYear: Number((releaseDate || '').slice(0, 4)) || null,
     posterUrl: item.poster_path ? `${TMDB_IMAGE_BASE_URL}${item.poster_path}` : null,
     backdropUrl: item.backdrop_path ? `${TMDB_IMAGE_BASE_URL}${item.backdrop_path}` : null,
-    overview: item.overview || '',
+    overview: textOrNull(item.overview),
     popularity: item.popularity ?? null,
     voteAverage: item.vote_average ?? null,
   };
@@ -76,12 +83,27 @@ const toContent = (item) => {
 const toSeason = (item) => ({
   seasonId: item.id,
   seasonNumber: item.season_number,
-  name: item.name,
-  overview: item.overview || '',
+  name: item.name || null,
+  overview: textOrNull(item.overview),
   airDate: item.air_date || null,
   episodeCount: item.episode_count ?? 0,
   posterUrl: item.poster_path ? `${TMDB_IMAGE_BASE_URL}${item.poster_path}` : null,
 });
+
+// season_number 0 is "Specials" and is not part of the episode numbering.
+const toRegularSeasons = (detail) => (Array.isArray(detail.seasons) ? detail.seasons : [])
+  .filter((item) => Number.isInteger(item?.season_number) && item.season_number > 0)
+  .sort((a, b) => a.season_number - b.season_number)
+  .map(toSeason);
+
+// Episodes are recorded with one running number (1..totalEpisodes) across seasons.
+const toTotalEpisodes = ({ mediaPath, detail, seasons }) => {
+  if (mediaPath !== 'tv') return null;
+  const total = seasons.length
+    ? seasons.reduce((sum, season) => sum + season.episodeCount, 0)
+    : (detail.number_of_episodes ?? 0);
+  return total > 0 ? total : null;
+};
 
 const mediaPathByContentType = {
   MOVIE: 'movie',
@@ -120,6 +142,58 @@ const getContentsFromTmdb = async ({ query, contentType, page, size }) => {
   };
 };
 
+const logPartFailure = ({ part, contentType, contentId, error }) => {
+  logWarning('tmdb_detail_part_failed', {
+    part,
+    contentType,
+    contentId,
+    status: error?.status ?? null,
+    code: errorCode(error),
+    reason: error?.name || null,
+  });
+};
+
+// ko-KR overview first; an extra en-US request is made only when it is empty.
+const resolveOverview = async ({ mediaPath, contentId, contentType, detail }) => {
+  const korean = textOrNull(detail.overview);
+  if (korean) return { overview: korean, overviewLanguage: 'ko', failed: false };
+
+  try {
+    const english = textOrNull((await requestTmdb(`/${mediaPath}/${contentId}`, { language: 'en-US' })).overview);
+    return { overview: english, overviewLanguage: english ? 'en' : null, failed: false };
+  } catch (error) {
+    logPartFailure({ part: 'overview_en', contentType, contentId, error });
+    return { overview: null, overviewLanguage: null, failed: true };
+  }
+};
+
+const toDetailContent = ({ mediaPath, detail, overview }) => {
+  const seasons = toRegularSeasons(detail);
+
+  return {
+    ...toContent({
+      ...detail,
+      media_type: mediaPath,
+    }),
+    overview: overview.overview,
+    overviewLanguage: overview.overviewLanguage,
+    originalTitle: detail.original_title || detail.original_name || null,
+    originalLanguage: detail.original_language || null,
+    productionCountries: detail.production_countries || [],
+    voteCount: detail.vote_count ?? null,
+    numberOfSeasons: detail.number_of_seasons ?? null,
+    numberOfEpisodes: detail.number_of_episodes ?? null,
+    seasons,
+    totalEpisodes: toTotalEpisodes({ mediaPath, detail, seasons }),
+    genres: detail.genres || [],
+    homepage: detail.homepage || null,
+    runtime: detail.runtime ?? null,
+    episodeRunTime: detail.episode_run_time || [],
+    status: detail.status || null,
+    tagline: textOrNull(detail.tagline),
+  };
+};
+
 const getContentDetailsFromTmdb = async ({ contentId, contentType }) => {
   const mediaPath = mediaPathByContentType[contentType];
 
@@ -127,7 +201,7 @@ const getContentDetailsFromTmdb = async ({ contentId, contentType }) => {
     throw new Error('contentType must be MOVIE or DRAMA.');
   }
 
-  const cacheKey = `tmdb-detail:${contentType}:${contentId}`;
+  const cacheKey = `tmdb-detail:v2:${contentType}:${contentId}`;
   const cached = cache.get(cacheKey);
 
   if (cached) {
@@ -137,28 +211,11 @@ const getContentDetailsFromTmdb = async ({ contentId, contentType }) => {
     };
   }
 
-  const data = await requestTmdb(`/${mediaPath}/${contentId}`);
-  const content = {
-    ...toContent({
-      ...data,
-      media_type: mediaPath,
-    }),
-    originalTitle: data.original_title || data.original_name || null,
-    originalLanguage: data.original_language || null,
-    productionCountries: data.production_countries || [],
-    voteCount: data.vote_count ?? null,
-    numberOfSeasons: data.number_of_seasons ?? null,
-    numberOfEpisodes: data.number_of_episodes ?? null,
-    seasons: (data.seasons || []).map(toSeason),
-    genres: data.genres || [],
-    homepage: data.homepage || null,
-    runtime: data.runtime ?? null,
-    episodeRunTime: data.episode_run_time || [],
-    status: data.status || null,
-    tagline: data.tagline || '',
-  };
+  const detail = await requestTmdb(`/${mediaPath}/${contentId}`);
+  const overview = await resolveOverview({ mediaPath, contentId, contentType, detail });
+  const content = toDetailContent({ mediaPath, detail, overview });
 
-  cache.set(cacheKey, content, CACHE_TTL_MS);
+  cache.set(cacheKey, content, overview.failed ? PARTIAL_CACHE_TTL_MS : CACHE_TTL_MS);
 
   return {
     content,
@@ -166,27 +223,7 @@ const getContentDetailsFromTmdb = async ({ contentId, contentType }) => {
   };
 };
 
-// TMDB returns only ko-KR videos unless other languages are requested explicitly.
-const VIDEO_LANGUAGE_PARAMS = { include_video_language: 'ko,en,null' };
-
-const extractWatchGrade = ({ contentType, data }) => {
-  if (contentType === 'MOVIE') {
-    const countries = data.results || [];
-    const country = countries.find((item) => item.iso_3166_1 === 'KR')
-      || countries.find((item) => item.iso_3166_1 === 'US');
-    const certification = (country?.release_dates || [])
-      .map((item) => item.certification)
-      .find(Boolean);
-
-    return certification || null;
-  }
-
-  const countries = data.results || [];
-  const country = countries.find((item) => item.iso_3166_1 === 'KR')
-    || countries.find((item) => item.iso_3166_1 === 'US');
-
-  return country?.rating || null;
-};
+const VIDEO_LANGUAGE_PARAMS = { include_video_language: 'ko,en' };
 
 const toWatchProviders = (data, countryCode = 'KR') => {
   const countryProviders = data.results?.[countryCode] || {};
@@ -206,6 +243,11 @@ const toCast = (item) => ({
   profileUrl: item.profile_path ? `${TMDB_PROFILE_BASE_URL}${item.profile_path}` : null,
 });
 
+const requireArray = (value, label) => {
+  if (!Array.isArray(value)) throw new Error(`Invalid ${label}`);
+  return value;
+};
+
 const getContentPageDetailFromTmdb = async ({
   contentId,
   contentType,
@@ -220,7 +262,7 @@ const getContentPageDetailFromTmdb = async ({
     throw new Error('contentType must be MOVIE or DRAMA.');
   }
 
-  const cacheKey = `tmdb-page-detail:v3:${contentType}:${contentId}:${castLimit}:${videoLimit}:${similarLimit}:${watchRegion}`;
+  const cacheKey = `tmdb-page-detail:v4:${contentType}:${contentId}:${castLimit}:${videoLimit}:${similarLimit}:${watchRegion}`;
   const cached = cache.get(cacheKey);
 
   if (cached) {
@@ -231,58 +273,60 @@ const getContentPageDetailFromTmdb = async ({
   }
 
   const ratingPath = contentType === 'MOVIE' ? 'release_dates' : 'content_ratings';
-  const [detail, ratings, providerResult, credits, videosData, similarData] = await Promise.all([
-    requestTmdb(`/${mediaPath}/${contentId}`),
-    requestTmdb(`/${mediaPath}/${contentId}/${ratingPath}`),
-    requestTmdb(`/${mediaPath}/${contentId}/watch/providers`, {}, { timeoutMs: 5000 })
-      .then(validateProviderResponse)
-      .then((data) => ({ data, failed: false }))
-      .catch(() => ({ data: { results: {} }, failed: true })),
-    requestTmdb(`/${mediaPath}/${contentId}/credits`),
-    requestTmdb(`/${mediaPath}/${contentId}/videos`, VIDEO_LANGUAGE_PARAMS),
-    requestTmdb(`/${mediaPath}/${contentId}/similar`, { page: 1 }),
-  ]);
+  // One request for the detail and every sub-resource the page needs.
+  const detail = await requestTmdb(`/${mediaPath}/${contentId}`, {
+    append_to_response: ['credits', 'videos', 'similar', ratingPath, 'watch/providers'].join(','),
+    ...VIDEO_LANGUAGE_PARAMS,
+  });
 
-  const content = {
-    ...toContent({
-      ...detail,
-      media_type: mediaPath,
-    }),
-    originalTitle: detail.original_title || detail.original_name || null,
-    originalLanguage: detail.original_language || null,
-    productionCountries: detail.production_countries || [],
-    voteCount: detail.vote_count ?? null,
-    numberOfSeasons: detail.number_of_seasons ?? null,
-    numberOfEpisodes: detail.number_of_episodes ?? null,
-    seasons: (detail.seasons || []).map(toSeason),
-    watchGrade: extractWatchGrade({ contentType, data: ratings }),
-    genres: detail.genres || [],
-    homepage: detail.homepage || null,
-    runtime: detail.runtime ?? null,
-    episodeRunTime: detail.episode_run_time || [],
-    status: detail.status || null,
-    tagline: detail.tagline || '',
+  // A broken optional part becomes null/[] and is logged; the page itself still succeeds.
+  let partial = false;
+  const optionalPart = (part, read, fallback) => {
+    try {
+      return read();
+    } catch (error) {
+      partial = true;
+      logPartFailure({ part, contentType, contentId, error });
+      return fallback;
+    }
   };
 
-  const ottProviders = toOttProviders(providerResult.data, { contentId, contentType });
+  const overview = await resolveOverview({ mediaPath, contentId, contentType, detail });
+  if (overview.failed) partial = true;
+
+  const ageRating = optionalPart('age_rating', () => {
+    requireArray(detail[ratingPath]?.results, ratingPath);
+    return extractAgeRating({ contentType, data: detail[ratingPath] });
+  }, null);
+
+  const providerData = optionalPart('watch_providers', () => validateProviderResponse(detail['watch/providers']), null);
+
+  const content = {
+    ...toDetailContent({ mediaPath, detail, overview }),
+    // Same field as before; now the raw value of ageRating (KR first, then US).
+    watchGrade: ageRating?.raw ?? null,
+    ageRating,
+  };
+
+  const ottProviders = providerData ? toOttProviders(providerData, { title: content.title }) : [];
   const result = {
     content,
-    watchProviders: toWatchProviders(providerResult.data, watchRegion),
+    watchProviders: providerData ? toWatchProviders(providerData, watchRegion) : [],
     ottProviders,
-    ottProvidersStatus: providerResult.failed ? 'ERROR' : (ottProviders.length ? 'AVAILABLE' : 'EMPTY'),
-    casts: (credits.cast || []).slice(0, castLimit).map(toCast),
-    videos: pickTmdbVideos(videosData.results, videoLimit),
-    similarContents: (similarData.results || [])
+    ottProvidersStatus: providerData ? (ottProviders.length ? 'AVAILABLE' : 'EMPTY') : 'ERROR',
+    casts: optionalPart('credits', () => requireArray(detail.credits?.cast, 'credits')
+      .slice(0, castLimit).map(toCast), []),
+    videos: optionalPart('videos', () => pickTmdbVideos(requireArray(detail.videos?.results, 'videos'), videoLimit), []),
+    similarContents: optionalPart('similar', () => requireArray(detail.similar?.results, 'similar')
       .slice(0, similarLimit)
       .map((item) => toContent({
         ...item,
         media_type: mediaPath,
-      })),
+      })), []),
     source: 'TMDB',
   };
 
-  // Do not cache a transient provider failure as a normal empty result.
-  if (!providerResult.failed) cache.set(cacheKey, result, CACHE_TTL_MS);
+  cache.set(cacheKey, result, partial ? PARTIAL_CACHE_TTL_MS : CACHE_TTL_MS);
 
   return result;
 };
@@ -294,7 +338,7 @@ const getVideosFromTmdb = async ({ contentId, contentType, maxResults = 3 }) => 
     throw new Error('contentType must be MOVIE or DRAMA.');
   }
 
-  const cacheKey = `tmdb-videos:v2:${contentType}:${contentId}:${maxResults}`;
+  const cacheKey = `tmdb-videos:v3:${contentType}:${contentId}:${maxResults}`;
   const cached = cache.get(cacheKey);
 
   if (cached) {

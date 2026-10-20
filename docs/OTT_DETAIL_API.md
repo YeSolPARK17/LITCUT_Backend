@@ -3,19 +3,34 @@
 기존 GET /api/contents/{contentType}/{contentId}/detail 경로와 인증 정책을 유지한다.
 원본의 공개 상세 응답에서 myRecord와 userState는 null이며 개인 정보는 인증된 /me에서 조회한다.
 
-ottProviders는 TMDB results.KR.flatrate만 변환한다. providerId 중복은 첫 항목을 유지하며 순서는 보존한다.
-각 항목은 providerId, name, logoUrl, availabilityType, watchUrl, fallbackUrl을 포함한다.
-availabilityType은 flatrate, watchUrl은 항상 null이다. logoUrl과 fallbackUrl도 null일 수 있다.
-providerId는 TMDB ID이며 내부 ott_id가 아니다. 공식 링크 DB 연동은 제외한다.
+ottProviders는 TMDB results.KR.flatrate만 변환한다. rent/buy는 섞지 않는다(기존 watchProviders에만 있음).
+providerId 중복은 첫 항목을 유지하며 순서는 보존한다.
+각 항목은 providerId, name, logoUrl, availabilityType, type, linkUrl, watchUrl, fallbackUrl을 포함한다.
+availabilityType과 type은 flatrate이다. logoUrl, linkUrl, watchUrl, fallbackUrl은 null일 수 있다.
+providerId는 TMDB ID이며 내부 ott_id가 아니다.
 
-상태는 AVAILABLE, EMPTY, ERROR이다. 제공자 요청 실패는 상세 전체 실패로 전파하지 않는다.
+## 링크 (2026-10-20)
+
+TMDB는 작품별 OTT 딥링크를 주지 않는다. provider별 링크는 config/ottProviderLinks.json에서 관리하고 서버 기동 시 한 번 읽는다.
+linkUrl 우선순위: 작품 제목 검색 URL(searchUrlTemplate의 {title}에 URL 인코딩한 한국어 제목) → OTT 홈(homeUrl) → TMDB 시청 정보 페이지(fallbackUrl, JustWatch 데이터) → null.
+watchUrl은 linkUrl과 같은 값이다. 기존 Android의 `watchUrl ?: fallbackUrl`이 수정 없이 동작하게 하기 위함이다.
+매핑에 없는 provider와 providerId가 null(미확인)인 매핑 항목은 fallbackUrl로 이동한다.
+매핑의 URL은 https만 허용하고, 잘못된 항목은 경고 로그를 남기고 건너뛴다(서버는 정상 기동).
+providerId는 scripts/fetch_kr_watch_providers.js로 실제 TMDB 목록을 확인한 값만 넣는다. 검증 결과는 docs/CONTENT_DETAIL_TMDB.md에 있다.
+
+## 상태와 실패 처리
+
+상태는 AVAILABLE, EMPTY, ERROR이다. 제공자 데이터 실패는 상세 전체 실패로 전파하지 않는다.
+제공자 데이터는 상세 본 요청의 append_to_response=watch/providers로 함께 받는다(별도 요청 없음).
+watch/providers 부분이 없거나 형식이 잘못되면 ERROR, ottProviders와 watchProviders는 []이다.
+정상 결과는 12시간, ERROR 등 부분 실패 결과는 5분 캐시한다(TMDB 장애 시 요청 폭주 방지). 캐시 키는 v4이다.
+본 요청 자체가 실패하면 기존처럼 502이며 캐시하지 않는다.
 기존 watchProviders의 flatrate/rent/buy 구조와 watchRegion 동작은 유지한다.
-제공자 요청은 원본의 최대 2회 재시도를 유지하되 단일 AbortSignal로 모든 시도와 응답 본문 읽기에 총 5초를 적용한다.
-정상 결과는 기존 12시간 캐시를 사용하며 실패 결과는 캐시하지 않는다. 캐시 키는 v2이다.
-다른 필수 상세 요청의 실패 처리와 timeout 정책은 변경하지 않는다.
 
 fallback은 정확한 themoviedb.org 또는 www.themoviedb.org HTTPS 호스트, 사용자 정보 없음, 기본 HTTPS 포트만 허용한다.
 fallback은 OTT 직접 링크가 아닌 TMDB 시청 정보 페이지다. Android도 독립적으로 URL을 검증해야 한다.
+
+## 출처 표기
 
 TMDB 승인 로고와 출처/비보증 안내는 About/Credits에 표시한다.
 This product uses the TMDB API but is not endorsed or certified by TMDB.

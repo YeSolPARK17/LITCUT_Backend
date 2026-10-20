@@ -11,13 +11,12 @@ const homeRepositoryPath = require.resolve('../repositories/homeRepository');
 const homeOnboardingAdapterPath = require.resolve('../services/homeOnboardingAdapter');
 const onboardingRepositoryPath = require.resolve('../repositories/onboardingRepository');
 const tmdbPath = require.resolve('../services/tmdbClient');
-const youtubePath = require.resolve('../services/youtubeClient');
 const authenticatePath = require.resolve('../middleware/authenticate');
 const realAuthenticate = require('../middleware/authenticate');
 const securityPath = require.resolve('../config/security');
 
 const clearAppModules = () => {
-  for (const modulePath of [appPath, controllerPath, routesPath, dbPath, homeServicePath, homeRepositoryPath, homeOnboardingAdapterPath, onboardingRepositoryPath, tmdbPath, youtubePath, securityPath]) {
+  for (const modulePath of [appPath, controllerPath, routesPath, dbPath, homeServicePath, homeRepositoryPath, homeOnboardingAdapterPath, onboardingRepositoryPath, tmdbPath, securityPath]) {
     delete require.cache[modulePath];
   }
 };
@@ -164,11 +163,6 @@ const loadApp = ({
         totalPages: tmdbContents.length > 0 ? 1 : 0,
       }),
       getVideosFromTmdb: async () => ({ videos: [], source: 'TMDB' }),
-    },
-  };
-  require.cache[youtubePath] = {
-    exports: {
-      searchVideos: async () => ({ videos: [], source: 'YOUTUBE' }),
     },
   };
 
@@ -489,6 +483,7 @@ test('detail page API returns all content page data', async () => {
   assert.equal(response.body.watchProviders[0].providerName, 'Netflix');
   assert.equal(response.body.casts[0].actorName, 'Song Kang-ho');
   assert.equal(response.body.videos[0].embedUrl, 'https://www.youtube.com/embed/abc123');
+  assert.equal(response.body.videosSource, 'TMDB');
   assert.equal(response.body.myRecord, null);
 });
 
