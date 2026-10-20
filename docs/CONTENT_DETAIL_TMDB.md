@@ -30,39 +30,75 @@ TMDB 호출 수(상세 1건): 기존 6회(병렬) → 1회. 한국어 줄거리�
 
 US 매핑은 Android `RatingBadge.kt`의 기존 배지 매핑과 같다.
 
-## OTT URL 확인 결과 (2026-10-20, curl, Android Chrome UA)
+## OTT 매핑 (2026-10-20)
 
-"확인"은 실제로 요청해서 응답 HTML에 검색어나 결과가 들어 있는지까지 본 경우다. 확인하지 못한 검색 URL은 `null`로 두었다.
+### provider_id (TMDB `watch/providers/{movie,tv}?watch_region=KR` 실제 조회, KR 39개)
 
-| OTT | homeUrl | 확인 | searchUrlTemplate | 확인 |
+| OTT | providerId | TMDB 이름 | 비고 |
+| --- | --- | --- | --- |
+| Netflix | 8 | Netflix | |
+| Netflix 광고형 | 1796 | Netflix Standard with Ads | Netflix와 같은 링크 |
+| TVING | 1883 | TVING | |
+| Wavve | 356 | wavve | |
+| Coupang Play | 1881 | Coupang Play | TMDB에는 tv만 등록 |
+| Disney+ | 337 | Disney Plus | |
+| Watcha | 97 | Watcha | |
+| Apple TV+ | 350 | Apple TV | TMDB 표기가 "Apple TV"로 바뀜 |
+| Prime Video | 119 | Amazon Prime Video | |
+| Laftel | null | (KR 목록에 없음) | 매핑 비활성. TMDB에 생기면 다시 확인 |
+
+### 링크 확인 결과 (curl, Android Chrome UA)
+
+"확인"은 실제로 요청해서 응답 HTML에 검색어나 결과가 들어 있는지까지 본 경우다.
+
+| OTT | 사용 링크 | homeUrl | searchUrlTemplate | 확인 내용 |
 | --- | --- | --- | --- | --- |
-| Netflix | `https://www.netflix.com/kr/` | 200 | null (후보 `https://www.netflix.com/search?q={title}`) | **미확인**: 로그인 페이지로 리다이렉트(`nextpage`에 검색 URL 보존). 로그인 후 결과 화면은 확인 못 함 |
-| TVING | `https://www.tving.com/` | 200 → `/onboarding` | null (후보 `https://www.tving.com/search?keyword={title}`) | **미확인**: `/onboarding`으로 리다이렉트 |
-| Wavve | `https://www.wavve.com/` | 200 | null (후보 `https://www.wavve.com/search?searchWord={title}`) | **미확인**: 200이지만 SPA라 서버 HTML에 결과 없음 |
-| Coupang Play | `https://www.coupangplay.com/` | 200 | null (`?keyword=`, `?q=` 모두 홈으로 리다이렉트) | **미확인** |
-| Disney+ | `https://www.disneyplus.com/ko-kr` | 200 | null (`/search?q=`, `/ko-kr/search?q=` 모두 404) | **미확인** |
-| Watcha | `https://watcha.com/` | 200 → `/ko/browse/all` | `https://watcha.com/search?query={title}` | 확인(→ `/ko/search?query=`, 검색어 반영) |
-| Apple TV+ | `https://tv.apple.com/kr` | 200 | `https://tv.apple.com/kr/search?term={title}` | 확인(결과에 검색어 28회) |
-| Prime Video | `https://www.primevideo.com/` | 200 → 비회원 홈 | `https://www.primevideo.com/search?phrase={title}` | 확인("Prime Video: Search", 검색어 반영) |
-| Laftel | `https://laftel.net/` | 200 | `https://laftel.net/search?keyword={title}` | 확인(title "'오징어 게임'에 대한 검색 결과") |
+| Netflix | 검색 | `https://www.netflix.com/kr/` | `https://www.netflix.com/search?q={title}` | 실사용자는 로그인 상태라 동작하는 것으로 판단(결정 2026-10-20). **비로그인 상태면 로그인 화면으로 이동**하고, 검색 URL은 `nextpage`에 보존된다. 로그인 후 결과 화면은 직접 확인하지 못함 |
+| TVING | 홈 | `https://www.tving.com/` (→ `/onboarding`) | null | 검색 URL(`/search?keyword=`)이 `/onboarding`으로 리다이렉트됨 |
+| Wavve | 홈 | `https://www.wavve.com/` | null | 검색 URL(`/search?searchWord=`)이 200이지만 SPA라 결과 확인 불가 |
+| Coupang Play | 홈 | `https://www.coupangplay.com/` | null | `?keyword=`, `?q=` 모두 홈으로 리다이렉트 |
+| Disney+ | 홈 | `https://www.disneyplus.com/ko-kr` | null | `/search?q=`, `/ko-kr/search?q=` 모두 404 |
+| Watcha | 검색 | `https://watcha.com/` | `https://watcha.com/search?query={title}` | 확인(→ `/ko/search?query=`, 검색어 반영) |
+| Apple TV | 검색 | `https://tv.apple.com/kr` | `https://tv.apple.com/kr/search?term={title}` | 확인(결과에 검색어 28회) |
+| Prime Video | 검색 | `https://www.primevideo.com/` | `https://www.primevideo.com/search?phrase={title}` | 확인("Prime Video: Search", 검색어 반영) |
+| Laftel | (비활성) | `https://laftel.net/` | `https://laftel.net/search?keyword={title}` | 확인(title "'오징어 게임'에 대한 검색 결과"). providerId가 없어 현재 사용 안 됨 |
 
-공식 앱 스킴(`appScheme`)은 확실한 값이 없어서 모두 null로 두었다.
-`providerId`는 `scripts/fetch_kr_watch_providers.js`로 실제 TMDB KR 목록을 확인한 뒤 채운다. 그 전까지는 모든 항목이 비활성이고, 모든 OTT가 `fallbackUrl`(TMDB/JustWatch)로 이동한다.
+공식 앱 스킴(`appScheme`)은 확실한 값이 없어서 모두 null이다. 매핑에 없는 provider는 `fallbackUrl`(TMDB/JustWatch)로 이동한다.
 
 ## 테스트
 
-`npm test`: 337개 통과(모킹, 실제 네트워크·DB 없음).
+`npm test`: 전부 통과(모킹, 실제 네트워크·DB 없음). 개수는 커밋 시점 기준으로 아래 검증 기록에 적는다.
 주요 파일: `test/tmdbClient.test.js`, `test/ageRating.test.js`, `test/videos.test.js`, `test/ottProviders.test.js`, `test/helpers/tmdbDetailFixture.js`.
 `test/ottIntegration.test.js`(provider 단독 요청의 재시도·5초 데드라인)는 provider를 별도로 요청하지 않게 되어 삭제했다. 부분 실패 격리는 `tmdbClient.test.js`의 partial 케이스가 대신 검증한다.
 
-## 실제 TMDB 검증 (§7)
+## 실제 TMDB 검증 (§7, 2026-10-20)
 
-`node scripts/verify_content_detail_live.js` 결과를 여기에 기록한다. (TMDB 키 입력 후 실행 예정)
+`node scripts/verify_content_detail_live.js`로 실행했다(읽기 전용, DB·서버 없이 `getContentPageDetailFromTmdb` 호출).
+한국 드라마와 미드는 제목 검색으로 찾고, 나머지 4개는 TMDB discover(원어 fr/es/de/it, 투표수 순 6페이지) 후보 9개를 스캔해 조건에 맞는 작품을 케이스마다 하나씩 골랐다.
+
+| 케이스 | 작품 (TMDB ID) | 확인한 값 |
+| --- | --- | --- |
+| 한국 드라마 | 사랑의 불시착 (tv 94796) | `seasons` = [시즌 1: 16화], `totalEpisodes` 16, `ageRating` {15, KR, "15"}, 영상 8개(ko 1개 먼저, 이후 en Trailer → Teaser → Clip, 각 그룹 최신순), OTT Netflix·Netflix 광고형(검색 URL), TVING(홈) |
+| 시즌이 여러 개인 미드 | 브레이킹 배드 (tv 1396) | `seasons` 1~5 = 7/13/13/13/16화, `totalEpisodes` 62 = `numberOfEpisodes` 62, `ageRating` {19, KR, "19"}, `videos` [] (TMDB 영상 1개가 `official: false`라 제외. 원본 확인함) |
+| 한국어 줄거리가 없는 외국 작품 | 레 투셰 (movie 66129) | `overviewLanguage` "en", 영어 줄거리로 대체, `ageRating` null, OTT EMPTY |
+| KR 등급이 없는 해외 영화 | 장난감이 살아있다 (movie 153158) | `ageRating` {12, US, "PG"} (KR 없음 → US), `watchGrade` "PG", OTT wavve(홈)·Watcha(검색 URL) |
+| 공식 영상이 없는 작품 | 히어로익 루저스 (movie 596054) | `videos` [], `videosSource`는 컨트롤러에서 NONE |
+| KR OTT 정보가 없는 작품 | 인게이지먼트 (movie 2841) | `ottProvidersStatus` EMPTY, `ottProviders` [], 상세는 정상(`ageRating` {15, KR}) |
+
+### 한국 드라마 실제 상세 API 응답
+
+`GET /api/contents/DRAMA/94796/detail`, HTTP 200. 전체 응답 원본: `docs/samples/content-detail-DRAMA-94796.json`.
+실제 Express 앱과 라우트·컨트롤러·TMDB로 받았다. 이 폴더에는 DB 접속 정보가 없어서 `config/db`만 "등록된 행 없음"으로 바꿨기 때문에 `content.contentId`(내부 DB ID)만 null이다. 실제 서버에서는 내부 ID가 들어간다.
+
+관찰:
+- `similarContents`는 TMDB `/similar` 결과를 그대로 쓴다. 이 작품에서는 태국·중국 드라마 등 관련성이 낮은 결과가 많았다(이번 변경 전과 같은 동작). 아래 TODO 참고.
+- 첫 시도마다 일시적인 `fetch failed`가 났다. 서비스(`requestTmdb`)는 네트워크 오류를 2회 재시도하므로 영향이 없었다. 스크립트의 자체 TMDB 호출에도 같은 재시도를 넣었다.
 
 ## 남은 TODO
 
-- `config/ottProviderLinks.json`의 `providerId` 채우기(실제 TMDB 호출 필요).
-- 미확인 검색 URL(Netflix, TVING, Wavve, Coupang Play, Disney+): 로그인한 실제 기기에서 확인한 뒤 `searchUrlTemplate`에 넣는다.
+- 로그인한 실제 기기에서 Netflix 검색 URL 결과 화면 확인. TVING, Wavve, Coupang Play, Disney+는 검색 URL이 확인되면 `searchUrlTemplate`에 넣는다(지금은 홈).
+- Laftel이 TMDB KR 목록에 생기면 providerId를 채운다.
+- `similarContents` 품질: TMDB `/recommendations`로 바꿀지 검토.
 - 등급 매핑 정책 확인: KR `7`→ALL, US `PG`/`TV-PG`→12, `R`→19가 기획 의도와 맞는지.
 - 상세 본 요청에는 타임아웃이 없다(기존 정책 유지). 예전에는 provider 요청에만 5초 타임아웃이 있었다. 필요하면 본 요청에 타임아웃을 추가한다.
 - `rentBuyProviders`(대여·구매 분리 필드)는 이번에 만들지 않았다. 지금은 `watchProviders`에 type별로 있다.

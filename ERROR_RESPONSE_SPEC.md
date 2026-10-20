@@ -74,7 +74,7 @@ async function requestContents(url: string) {
 | `500` | `DATABASE_ERROR` | Database write failed. | Show temporary server error message. |
 | `500` | `CONTENT_LOOKUP_ERROR` | Content lookup failed because of database or internal server error. | Show retry UI. |
 | `500` | `INTERNAL_SERVER_ERROR` | Unexpected server error outside route handlers. | Show generic server error message. |
-| `502` | `UPSTREAM_API_ERROR` | External API call failed, such as TMDB or YouTube. | Show temporary external service error and retry option. |
+| `502` | `UPSTREAM_API_ERROR` | External API call failed, such as TMDB. | Show temporary external service error and retry option. |
 
 ## 4. Content List Error Examples
 

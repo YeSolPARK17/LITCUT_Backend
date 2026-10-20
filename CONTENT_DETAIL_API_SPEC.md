@@ -335,7 +335,7 @@ Similar movie or drama list from TMDB. These IDs are TMDB IDs, not app DB conten
 | `releaseYear` | number | Yes | Release year. |
 | `posterUrl` | string | Yes | Poster image URL. |
 | `backdropUrl` | string | Yes | Backdrop image URL. |
-| `overview` | string | No | Overview. Can be an empty string. |
+| `overview` | string | Yes | Overview. `null` when empty. |
 | `popularity` | number | Yes | TMDB popularity score. |
 | `voteAverage` | number | Yes | TMDB vote average. |
 

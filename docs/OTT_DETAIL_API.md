@@ -17,6 +17,8 @@ watchUrl은 linkUrl과 같은 값이다. 기존 Android의 `watchUrl ?: fallback
 매핑에 없는 provider와 providerId가 null(미확인)인 매핑 항목은 fallbackUrl로 이동한다.
 매핑의 URL은 https만 허용하고, 잘못된 항목은 경고 로그를 남기고 건너뛴다(서버는 정상 기동).
 providerId는 scripts/fetch_kr_watch_providers.js로 실제 TMDB 목록을 확인한 값만 넣는다. 검증 결과는 docs/CONTENT_DETAIL_TMDB.md에 있다.
+넷플릭스 검색 URL은 로그인한 사용자 기준으로 동작한다. 비로그인 상태면 넷플릭스 로그인 화면으로 이동하고, 로그인 후 검색 화면으로 돌아간다(nextpage).
+티빙, 웨이브, 쿠팡플레이, 디즈니+는 검색 URL을 확인하지 못해 searchUrlTemplate을 null로 두고 홈으로 이동한다.
 
 ## 상태와 실패 처리
 
@@ -40,5 +42,5 @@ https://developer.themoviedb.org/docs/faq
 https://developer.themoviedb.org/reference/movie-watch-providers
 https://developer.themoviedb.org/reference/tv-series-watch-providers
 
-검증 작업공간의 .verification/network-guard.cjs를 preload하여 Mock 테스트만 실행한다.
-실제 DB, TMDB, AWS 연결과 배포는 별도 승인 대상이다.
+자동 테스트(npm test)는 fetch를 모킹하며 실제 TMDB·DB에 연결하지 않는다.
+실제 TMDB 확인은 읽기 전용 스크립트(scripts/fetch_kr_watch_providers.js, scripts/verify_content_detail_live.js)로만 하고, 실제 DB·AWS 연결과 배포는 별도 승인 대상이다.

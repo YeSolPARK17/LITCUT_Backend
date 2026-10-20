@@ -35,7 +35,9 @@ The server also sends these security headers:
 3. Detail page calls `GET /api/contents/{contentType}/{contentId}`.
 4. Detail page calls `GET /api/videos?contentId={contentId}&contentType={contentType}` for embedded YouTube videos.
 
-Content search and detail data use TMDB. YouTube Data API search is not used in the normal flow.
+Content search and detail data use TMDB. YouTube Data API is not used at all (the YouTube search fallback was removed on 2026-10-20).
+
+The current contract for the detail page and videos is `CONTENT_DETAIL_API_SPEC.md` and Swagger (`/api-docs`). If this file disagrees, those win.
 
 ## 1. Content List
 
@@ -246,11 +248,12 @@ Status: `200 OK`
     "numberOfSeasons": null,
     "numberOfEpisodes": null,
     "seasons": [],
+    "totalEpisodes": null,
     "genres": [],
     "runtime": 132,
     "episodeRunTime": [],
     "status": "Released",
-    "tagline": ""
+    "tagline": null
   },
   "watchProviders": [
     {
@@ -269,14 +272,22 @@ Status: `200 OK`
   ],
   "videos": [
     {
-      "videoId": "abc123",
-      "title": "Official Trailer",
-      "site": "YouTube",
+      "key": "abc123",
+      "name": "Official Trailer",
       "type": "Trailer",
       "official": true,
-      "thumbnailUrl": "https://i.ytimg.com/vi/abc123/hqdefault.jpg",
+      "language": "en",
+      "publishedAt": "2022-11-30T05:33:03.000Z",
+      "webUrl": "https://www.youtube.com/watch?v=abc123",
+      "appUrlIos": "youtube://www.youtube.com/watch?v=abc123",
+      "appUrlAndroid": "vnd.youtube:abc123",
+      "thumbnailUrl": "https://img.youtube.com/vi/abc123/hqdefault.jpg",
+      "videoId": "abc123",
+      "title": "Official Trailer",
       "url": "https://www.youtube.com/watch?v=abc123",
-      "embedUrl": "https://www.youtube.com/embed/abc123"
+      "embedUrl": "https://www.youtube.com/embed/abc123",
+      "channelTitle": null,
+      "source": "TMDB"
     }
   ],
   "similarContents": [
@@ -328,7 +339,8 @@ If no `userId` is provided or the user has no saved record, `myRecord` is `null`
 
 ### `GET /api/videos`
 
-Returns YouTube videos linked from TMDB. Use `embedUrl` in an iframe on the detail page.
+Returns official YouTube videos from TMDB only (Trailer/Teaser/Clip/Featurette, ko or en). When there are none the response is `videos: []` with `source: "NONE"`; nothing else is substituted.
+`contentId` is the internal content ID; the legacy form is `tmdbId` + `contentType`. See Swagger for all parameters.
 
 ### Query Parameters
 
@@ -352,15 +364,22 @@ Status: `200 OK`
 {
   "videos": [
     {
-      "videoId": "jD5dwCIOvtM",
-      "title": "Parasite Official Trailer",
-      "site": "YouTube",
+      "key": "jD5dwCIOvtM",
+      "name": "Parasite Official Trailer",
       "type": "Trailer",
       "official": true,
+      "language": "en",
       "publishedAt": "2022-11-30T05:33:03.000Z",
-      "thumbnailUrl": "https://i.ytimg.com/vi/jD5dwCIOvtM/hqdefault.jpg",
+      "webUrl": "https://www.youtube.com/watch?v=jD5dwCIOvtM",
+      "appUrlIos": "youtube://www.youtube.com/watch?v=jD5dwCIOvtM",
+      "appUrlAndroid": "vnd.youtube:jD5dwCIOvtM",
+      "thumbnailUrl": "https://img.youtube.com/vi/jD5dwCIOvtM/hqdefault.jpg",
+      "videoId": "jD5dwCIOvtM",
+      "title": "Parasite Official Trailer",
       "url": "https://www.youtube.com/watch?v=jD5dwCIOvtM",
-      "embedUrl": "https://www.youtube.com/embed/jD5dwCIOvtM"
+      "embedUrl": "https://www.youtube.com/embed/jD5dwCIOvtM",
+      "channelTitle": null,
+      "source": "TMDB"
     }
   ],
   "source": "TMDB"
@@ -382,5 +401,6 @@ Status: `200 OK`
 - Search autocomplete/list should call only `GET /api/contents`.
 - Do not call `GET /api/videos` while the user is typing.
 - Call `GET /api/videos` only after the user opens the detail page.
-- `source: "TMDB"` or `source: "TMDB_CACHE"` means YouTube Data API search quota was not used.
+- `source` is `TMDB` (videos found) or `NONE` (no official videos). Hide the video area when `videos` is empty.
+- Open a video with `appUrlAndroid` (iOS: `appUrlIos`) first, then `webUrl` if the app cannot be opened.
 - Use `contentId` and `contentType` from list response as the stable keys for detail and video requests.

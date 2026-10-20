@@ -7745,7 +7745,7 @@
           "TMDB",
           "NONE"
         ],
-        "description": "영상 목록 출처. TMDB=TMDB 영상, YOUTUBE=YouTube 검색 대체(0개일 수 있음), NONE=검색할 제목 없음, YOUTUBE_NOT_CONFIGURED=서버에 YouTube 키 없음, YOUTUBE_QUOTA_EXCEEDED=할당량 초과, YOUTUBE_ERROR=YouTube 조회 실패. YOUTUBE_* 오류일 때 videos는 빈 배열입니다.",
+        "description": "영상 목록 출처. TMDB=공식 TMDB 영상이 1개 이상, NONE=공식 영상 없음(videos는 빈 배열). YouTube 검색 대체는 2026-10-20에 제거되어 YOUTUBE* 값은 더 이상 오지 않습니다.",
         "example": "TMDB"
       },
       "ContentDetail": {

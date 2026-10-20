@@ -1,66 +1,74 @@
 {
-  "_comment": "KR OTT link mapping. providerId is the TMDB provider_id confirmed by scripts/fetch_kr_watch_providers.js. Entries with providerId null are ignored. searchUrlTemplate must contain {title}; set null unless the search page was confirmed to work. appScheme is null unless confirmed. See docs/CONTENT_DETAIL_TMDB.md for verification notes.",
+  "_comment": "KR OTT link mapping. providerId is the TMDB provider_id confirmed by scripts/fetch_kr_watch_providers.js (watch_region=KR, checked 2026-10-20). Entries with providerId null are ignored (Laftel is not in the TMDB KR list). searchUrlTemplate must contain {title}; null means the OTT home is used. appScheme is null unless confirmed. See docs/CONTENT_DETAIL_TMDB.md for verification notes.",
   "providers": [
     {
-      "providerId": null,
+      "providerId": 8,
       "name": "Netflix",
-      "logoUrl": null,
+      "logoUrl": "https://image.tmdb.org/t/p/w92/rK1KljqmbvO9HQa1PBFLILWah72.png",
       "homeUrl": "https://www.netflix.com/kr/",
-      "searchUrlTemplate": null,
+      "searchUrlTemplate": "https://www.netflix.com/search?q={title}",
       "appScheme": null
     },
     {
-      "providerId": null,
-      "name": "TVING",
+      "providerId": 1796,
+      "name": "Netflix Standard with Ads",
       "logoUrl": null,
+      "homeUrl": "https://www.netflix.com/kr/",
+      "searchUrlTemplate": "https://www.netflix.com/search?q={title}",
+      "appScheme": null
+    },
+    {
+      "providerId": 1883,
+      "name": "TVING",
+      "logoUrl": "https://image.tmdb.org/t/p/w92/w4ov8Zx73eu2TjHsDs5EmiuYKA4.png",
       "homeUrl": "https://www.tving.com/",
       "searchUrlTemplate": null,
       "appScheme": null
     },
     {
-      "providerId": null,
+      "providerId": 356,
       "name": "Wavve",
-      "logoUrl": null,
+      "logoUrl": "https://image.tmdb.org/t/p/w92/mh1vBeclG7Eq15TjRnmyustqp3v.png",
       "homeUrl": "https://www.wavve.com/",
       "searchUrlTemplate": null,
       "appScheme": null
     },
     {
-      "providerId": null,
+      "providerId": 1881,
       "name": "Coupang Play",
-      "logoUrl": null,
+      "logoUrl": "https://image.tmdb.org/t/p/w92/bP0TPAhxmSdIthEWbzdI1NQB4C2.png",
       "homeUrl": "https://www.coupangplay.com/",
       "searchUrlTemplate": null,
       "appScheme": null
     },
     {
-      "providerId": null,
+      "providerId": 337,
       "name": "Disney Plus",
-      "logoUrl": null,
+      "logoUrl": "https://image.tmdb.org/t/p/w92/5eZ872CghnHFLB1j8grszbrx0dx.png",
       "homeUrl": "https://www.disneyplus.com/ko-kr",
       "searchUrlTemplate": null,
       "appScheme": null
     },
     {
-      "providerId": null,
+      "providerId": 97,
       "name": "Watcha",
-      "logoUrl": null,
+      "logoUrl": "https://image.tmdb.org/t/p/w92/ppQIS7UMtBwJSspSoGqDR8wO1Gr.png",
       "homeUrl": "https://watcha.com/",
       "searchUrlTemplate": "https://watcha.com/search?query={title}",
       "appScheme": null
     },
     {
-      "providerId": null,
-      "name": "Apple TV+",
+      "providerId": 350,
+      "name": "Apple TV",
       "logoUrl": null,
       "homeUrl": "https://tv.apple.com/kr",
       "searchUrlTemplate": "https://tv.apple.com/kr/search?term={title}",
       "appScheme": null
     },
     {
-      "providerId": null,
+      "providerId": 119,
       "name": "Amazon Prime Video",
-      "logoUrl": null,
+      "logoUrl": "https://image.tmdb.org/t/p/w92/gMZdpavHmxFNnLpMHwVxfqeux2g.png",
       "homeUrl": "https://www.primevideo.com/",
       "searchUrlTemplate": "https://www.primevideo.com/search?phrase={title}",
       "appScheme": null

@@ -57,9 +57,9 @@
 ### OTT 로고
 
 - `GET /api/contents/{contentType}/{contentId}/detail`의 `ottProviders` 사용. `watchProviders`는 rent/buy가 섞인 기존 계약이므로 구독 로고의 원본으로 사용하지 않습니다.
-- `{providerId,name,logoUrl,availabilityType:"flatrate",watchUrl:null,fallbackUrl}`. 한국 KR 구독형만 표시하고 API가 반환한 로고 URL을 사용합니다. `providerId`는 TMDB ID이며 내부 `ott_id`가 아닙니다.
+- `{providerId,name,logoUrl,availabilityType:"flatrate",type:"flatrate",linkUrl,watchUrl,fallbackUrl}`. 한국 KR 구독형만 표시하고 API가 반환한 로고 URL을 사용합니다. `providerId`는 TMDB ID이며 내부 `ott_id`가 아닙니다.
 - `ottProvidersStatus`: AVAILABLE 목록 표시, EMPTY 안내/숨김, ERROR OTT 정보만 재시도 안내. 작품·포스터·기록은 계속 표시합니다. 로고가 null/로딩 실패하면 텍스트 대체 표시합니다.
-- 현재 watchUrl은 항상 null이며 검증된 TMDB HTTPS fallbackUrl만 사용합니다. 둘 다 없으면 클릭 비활성화합니다. 플랫폼 URL·지원되지 않는 라프텔 로고·가용성을 만들지 않습니다.
+- (2026-10-20 변경) `linkUrl`(= `watchUrl`)은 `config/ottProviderLinks.json` 매핑으로 만든 작품 검색 URL → OTT 홈 → TMDB HTTPS fallbackUrl 순의 링크입니다. null이면 클릭 비활성화합니다. 가용성(어느 OTT에 있는지)은 만들지 않고 TMDB KR flatrate만 따릅니다. 자세한 내용은 `docs/OTT_DETAIL_API.md`.
 - **JustWatch 출처 표기 필수**. 로고 영역에 `시청 제공 정보: JustWatch` 등 눈에 보이는 표기를 둡니다. TMDB 제공 링크는 직접 재생 링크가 아닙니다.
 - 공식 근거: https://developer.themoviedb.org/reference/movie-watch-providers 및 https://developer.themoviedb.org/reference/tv-series-watch-providers
 

@@ -409,7 +409,7 @@ A(schema.sql), B(개별 SQL), C(Node 컨트롤러/홈 repository/추천 DB bridg
 - 경로는 `/api/contents/:contentId/records`처럼 ID 값 없는 template이다. 미매칭 route나 JSON 파싱 오류는 `[UNMATCHED_ROUTE]`가 될 수 있다. API query를 포함하는 `/api?...`도 로그 대상으로 인식한다.
 - 클라이언트가 준 X-Request-Id는 로그에 복사하지 않는다. 새 UUID를 응답 X-Request-Id에 제공한다. 기존 요청 ID의 그대로 반환을 기대하는 외부 도구가 있다면 새 ID로 연동한다.
 - 공통 `utils/redact.js`: 대소문자/underscore/hyphen을 정규화해 authorization, cookie, password/passwd, secret, token/accessToken/refreshToken, apiKey/API_KEY, credential 키를 재귀 마스킹한다. 배열·순환 참조를 처리하고 원본 객체를 수정하지 않는다.
-- 설정된 TMDB_API_KEY/YOUTUBE_API_KEY/DB_PASSWORD 등 secret 환경변수 값과 URL 인코딩 값, Bearer/Basic, 문자열 내 이름 붙은 비밀값, URL userinfo를 마스킹한다. 실제 Error 객체는 code만 남기고 message를 `[REDACTED]` 처리한다. 라벨 없는 임의 문자열의 모든 비밀을 찾아낼 수 있는 함수는 아니므로 raw request/error를 전달하지 않는 정책이 우선이다.
+- 설정된 TMDB_API_KEY/DB_PASSWORD 등 secret 환경변수 값과 URL 인코딩 값, Bearer/Basic, 문자열 내 이름 붙은 비밀값, URL userinfo를 마스킹한다. 실제 Error 객체는 code만 남기고 message를 `[REDACTED]` 처리한다. 라벨 없는 임의 문자열의 모든 비밀을 찾아낼 수 있는 함수는 아니므로 raw request/error를 전달하지 않는 정책이 우선이다.
 - 파일 기록 실패의 stderr와 서버 시작 실패도 원문 Error를 출력하지 않고 code만 출력한다. env 검증 상세는 별도 검증 명령으로 확인하며 secret 값은 출력하지 않는다.
 
 HTTP 응답 계약은 유지했으므로 컨트롤러가 반환하는 원문 `error.message`는 아직 클라이언트에 노출될 수 있다. 이번 로그 보호가 API 오류 응답까지 안전하게 바꾼 것은 아니다. AWS 공개 전에 5xx 응답을 일반화하고 진단 code/request ID로 연계해야 한다.

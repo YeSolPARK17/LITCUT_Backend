@@ -12,9 +12,16 @@ const tmdb = async (path, params = {}) => {
   url.searchParams.set('api_key', process.env.TMDB_API_KEY || '');
   url.searchParams.set('language', 'ko-KR');
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
-  const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
-  if (!response.ok) throw new Error(`TMDB ${path} failed: ${response.status}`);
-  return response.json();
+  // Same network retry count as services/tmdbClient.js (transient "fetch failed" seen locally).
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
+      if (!response.ok) throw new Error(`TMDB ${path} failed: ${response.status}`);
+      return response.json();
+    } catch (error) {
+      if (attempt >= 2 || error.message.startsWith('TMDB ')) throw error;
+    }
+  }
 };
 
 const summarize = (label, contentType, tmdbId, detail) => ({
@@ -44,7 +51,8 @@ const searchFirst = async (contentType, query) => {
 
 const conditionCases = [
   { label: '한국어 줄거리가 없는 외국 작품', test: (d) => d.content.overviewLanguage !== 'ko' },
-  { label: 'KR 등급이 없는 해외 영화', movieOnly: true, test: (d) => d.content.ageRating?.source !== 'KR' },
+  // No KR rating but a US one, so the KR -> US fallback is visible.
+  { label: 'KR 등급이 없는 해외 영화', movieOnly: true, test: (d) => d.content.ageRating?.source === 'US' },
   { label: '공식 영상이 없는 작품', test: (d) => d.videos.length === 0 },
   { label: 'KR OTT 정보가 없는 작품', test: (d) => d.ottProvidersStatus === 'EMPTY' },
 ];
@@ -79,12 +87,11 @@ const main = async () => {
     if (!pending.length || scanned >= MAX_SCANNED_DETAILS) break;
     scanned += 1;
     const detail = await getContentPageDetailFromTmdb({ contentId: candidate.tmdbId, contentType: candidate.contentType });
-    for (const item of [...pending]) {
-      if (item.movieOnly && candidate.contentType !== 'MOVIE') continue;
-      if (!item.test(detail)) continue;
-      report.push(summarize(item.label, candidate.contentType, candidate.tmdbId, detail));
-      pending.splice(pending.indexOf(item), 1);
-    }
+    // One work per case, so each case is shown by a different title.
+    const item = pending.find((entry) => (!entry.movieOnly || candidate.contentType === 'MOVIE') && entry.test(detail));
+    if (!item) continue;
+    report.push(summarize(item.label, candidate.contentType, candidate.tmdbId, detail));
+    pending.splice(pending.indexOf(item), 1);
   }
 
   console.log(JSON.stringify({ scanned, notFound: pending.map((item) => item.label), report }, null, 2));
