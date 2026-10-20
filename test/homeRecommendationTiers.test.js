@@ -30,10 +30,12 @@ const makeRepository = ({ onboarding = () => [], popular = () => [] } = {}) => {
   };
 };
 
-const homeFor = (repository, onboarding) => getHomeView({ userId: 7, repository, onboardingAdapter: adapterReturning(onboarding) });
+// The TMDB Korean popular tier is covered in homeColdStart.test.js; here it yields nothing.
+const noKoreanPopular = { getContentIds: async () => [] };
+const homeFor = (repository, onboarding) => getHomeView({ userId: 7, repository, onboardingAdapter: adapterReturning(onboarding), koreanPopular: noKoreanPopular });
 
 test('source values are the documented contract', () => {
-  assert.deepEqual(Object.values(RECOMMENDATION_SOURCE), ['ALGORITHM', 'ONBOARDING_PREFERENCE', 'POPULAR_FALLBACK', 'EMPTY']);
+  assert.deepEqual(Object.values(RECOMMENDATION_SOURCE), ['ALGORITHM', 'ONBOARDING_PREFERENCE', 'POPULAR_FALLBACK', 'EMPTY', 'RECORD']);
 });
 
 test('onboarding fills first, popular tops up the rest, and duplicates are skipped', async () => {
@@ -105,7 +107,7 @@ test('completed onboarding with no genre or OTT picks goes straight to popular',
   assert.equal(repository.calls.onboarding.length, 0);
 });
 
-test('missing onboarding-side tables skip the tier; other errors still surface', async () => {
+test('missing onboarding-side tables skip the tier; other errors are isolated to that tier', async () => {
   const missing = makeRepository({
     onboarding: () => { throw Object.assign(new Error('no table'), { code: 'ER_NO_SUCH_TABLE' }); },
     popular: ({ contentType }) => [row(9, contentType)],
@@ -113,8 +115,14 @@ test('missing onboarding-side tables skip the tier; other errors still surface',
   const view = await homeFor(missing, completed());
   assert.equal(view.recommendationSources.recommendedMovies, 'POPULAR_FALLBACK');
 
-  const broken = makeRepository({ onboarding: () => { throw Object.assign(new Error('down'), { code: 'ECONNRESET' }); } });
-  await assert.rejects(homeFor(broken, completed()), { code: 'ECONNRESET' });
+  // Home must stay 200: a broken onboarding query is skipped and popular fills the section.
+  const broken = makeRepository({
+    onboarding: () => { throw Object.assign(new Error('down'), { code: 'ECONNRESET' }); },
+    popular: ({ contentType }) => [row(9, contentType)],
+  });
+  const brokenView = await homeFor(broken, completed());
+  assert.deepEqual(brokenView.recommendedMovies.map((i) => [i.contentId, i.recommendationSource]), [[9, 'POPULAR_FALLBACK']]);
+  assert.deepEqual(brokenView.recommendationSections.recommendedMovies.origins, ['DB_POPULAR']);
 });
 
 test('popular tier falls back to the legacy query on older content schemas', async () => {
@@ -137,7 +145,7 @@ test('an extra tier can be placed in front without changing the item contract', 
   const repository = makeRepository({ popular: ({ contentType }) => [row(78, contentType)] });
   const { DEFAULT_RECOMMENDATION_TIERS } = require('../services/homeService');
   const view = await getHomeView({
-    userId: 7, repository, onboardingAdapter: adapterReturning(completed({ status: 'REQUIRED' })),
+    userId: 7, repository, onboardingAdapter: adapterReturning(completed({ status: 'REQUIRED' })), koreanPopular: noKoreanPopular,
     tiers: [algorithmTier, ...DEFAULT_RECOMMENDATION_TIERS],
   });
   assert.deepEqual(view.recommendedMovies.map((i) => [i.contentId, i.recommendationSource]), [[77, 'ALGORITHM'], [78, 'POPULAR_FALLBACK']]);

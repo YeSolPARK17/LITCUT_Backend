@@ -34,7 +34,8 @@ const unavailableOnboarding = {
   },
 };
 
-const view = (repository, onboardingAdapter = unavailableOnboarding) => getHomeView({ userId: '7', repository, onboardingAdapter });
+const noKoreanPopular = { getContentIds: async () => [] };
+const view = (repository, onboardingAdapter = unavailableOnboarding) => getHomeView({ userId: '7', repository, onboardingAdapter, koreanPopular: noKoreanPopular });
 
 test('recent record maps record IDs as strings and preserves all legacy fields and dates', async (t) => {
   for (const [type, id] of [['OVERALL', '11'], ['SCENE', '22'], ['EPISODE', '33']]) {
@@ -102,9 +103,12 @@ test('home recommendations no longer depend on the recommendation table', async 
   assert.equal(result.recommendedDramas.length, 1);
 });
 
-test('unexpected recommendation failures still surface', async () => {
+test('unexpected recommendation failures are isolated: empty sections with source EMPTY, no throw', async () => {
   const repository = makeRepository({
     async getPopularCandidates() { throw Object.assign(new Error('unavailable'), { code: 'ECONNRESET' }); },
   });
-  await assert.rejects(view(repository), { code: 'ECONNRESET' });
+  const result = await view(repository);
+  assert.deepEqual(result.recommendedMovies, []);
+  assert.deepEqual(result.recommendationSources, { recommendedMovies: 'EMPTY', recommendedDramas: 'EMPTY' });
+  assert.deepEqual(result.recommendationSections.recommendedMovies, { source: 'EMPTY', sources: [], origins: [], count: 0, limit: 10 });
 });

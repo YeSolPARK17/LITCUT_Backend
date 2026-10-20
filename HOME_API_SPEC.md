@@ -22,8 +22,9 @@ It returns:
 | --- | --- | --- |
 | Greeting | `data.user.nickname` | Used for `안녕하세요, OO님` |
 | Recent record | `data.recentRecord` | Latest content recorded by the user |
-| Movie recommendations | `data.recommendedMovies` | Personal movie recommendations, with popular movie fallback |
-| Drama recommendations | `data.recommendedDramas` | Personal drama recommendations, with popular drama fallback |
+| Movie recommendations | `data.recommendedMovies` | Up to 10 movies: onboarding preference, then Korean popular (TMDB), then DB popular |
+| Drama recommendations | `data.recommendedDramas` | Up to 10 dramas, same tiers |
+| Recommendation sources | `data.recommendationSources`, `data.recommendationSections` | Which tiers filled each section (see 4) |
 | New contents | `data.newContents` | Recently added contents |
 
 ## 2. Endpoint
@@ -135,33 +136,36 @@ If the user has no records:
 
 The `description` value is trimmed to 80 characters.
 
-### `recommendedMovies`
+### `recommendedMovies` / `recommendedDramas` (updated 2026-10-21)
 
-Primary source:
+Each section is filled tier by tier up to 10 items. A later tier only tops up what earlier tiers left.
 
-```text
-recommendation + content where content_type = 'MOVIE'
+| Order | Tier (`origins` value) | Card `recommendationSource` | Source |
+| --- | --- | --- | --- |
+| 1 | `RECORD` | `RECORD` | Record-based. Placeholder until the per-row criteria are decided; yields nothing now |
+| 2 | `ONBOARDING` | `ONBOARDING_PREFERENCE` | Onboarding COMPLETED users: preferred genres / OTT match in `content` (`preferredContentType` must allow the section) |
+| 3 | `TMDB_KR_POPULAR` | `POPULAR_FALLBACK` | TMDB discover, `watch_region=KR`, `sort_by=popularity.desc`, Korean originals (`with_original_language=ko`) first, then any language. Dramas exclude TMDB genres Animation, Kids, News, Reality, Talk |
+| 4 | `DB_POPULAR` | `POPULAR_FALLBACK` | `content.popularity` order; only used when TMDB failed or ran short |
+
+- Every tier excludes contents the user already has a status row for (records, favorites, watch status) and onboarding interested contents. No content appears twice.
+- The Korean popular list does not depend on the user. It is built once per content type, saved to `content` (upsert by `tmdb_id` + `content_type`) and cached for 24 hours; cards carry the internal `contentId`. A TMDB failure is cached for 5 minutes (DB popular is used meanwhile).
+- Moods and watch status are not used for recommendations (unchanged).
+
+`recommendationSources.{section}` is the source of the first card, or `EMPTY`.
+
+`recommendationSections.{section}` (added 2026-10-21):
+
+```json
+{
+  "source": "ONBOARDING_PREFERENCE",
+  "sources": ["ONBOARDING_PREFERENCE", "POPULAR_FALLBACK"],
+  "origins": ["ONBOARDING", "TMDB_KR_POPULAR"],
+  "count": 10,
+  "limit": 10
+}
 ```
 
-Fallback source when there are no recommendation rows, or recommendation table/columns are unavailable:
-
-```text
-content + user_content_status popularity count where content_type = 'MOVIE'
-```
-
-### `recommendedDramas`
-
-Primary source:
-
-```text
-recommendation + content where content_type = 'DRAMA'
-```
-
-Fallback source when there are no recommendation rows, or recommendation table/columns are unavailable:
-
-```text
-content + user_content_status popularity count where content_type = 'DRAMA'
-```
+When nothing could be found (TMDB and DB both failed): `{ "source": "EMPTY", "sources": [], "origins": [], "count": 0, "limit": 10 }` with an empty list.
 
 ### Detail Navigation
 
@@ -209,7 +213,7 @@ Invalid or missing `userId`:
 }
 ```
 
-Database error:
+Unexpected internal error only. A failing recommendation tier, recent record, user or onboarding lookup does not fail the request: the part is logged and replaced by the next tier or its empty value (`null` / `[]`), and an onboarding lookup failure returns `onboardingStatus: "UNAVAILABLE"` (not `REQUIRED`).
 
 ```http
 500 Internal Server Error

@@ -361,7 +361,51 @@ const getVideosFromTmdb = async ({ contentId, contentType, maxResults = 3 }) => 
   };
 };
 
+// Home cold-start list: Korean-language titles first, then any language, all with watch_region=KR.
+// Pages that fail are skipped; it throws only when every page failed. Callers cache the result.
+// TMDB "tv" also holds variety, kids and animation; the drama row leaves out
+// Animation (16), Kids (10762), News (10763), Reality (10764) and Talk (10767).
+const NON_DRAMA_TV_GENRES = '16,10762,10763,10764,10767';
+const KOREAN_POPULAR_PAGES = [
+  { with_original_language: 'ko', page: 1 },
+  { with_original_language: 'ko', page: 2 },
+  { with_original_language: 'ko', page: 3 },
+  { page: 1 },
+  { page: 2 },
+];
+
+const getKoreanPopularFromTmdb = async ({ contentType }) => {
+  const mediaPath = mediaPathByContentType[contentType];
+
+  if (!mediaPath) {
+    throw new Error('contentType must be MOVIE or DRAMA.');
+  }
+
+  const settled = await Promise.allSettled(KOREAN_POPULAR_PAGES.map((pageParams) => requestTmdb(
+    `/discover/${mediaPath}`,
+    {
+      watch_region: 'KR',
+      sort_by: 'popularity.desc',
+      include_adult: false,
+      without_genres: mediaPath === 'tv' ? NON_DRAMA_TV_GENRES : undefined,
+      ...pageParams,
+    },
+    { timeoutMs: DETAIL_TIMEOUT_MS },
+  )));
+
+  if (settled.every((result) => result.status === 'rejected')) {
+    throw settled[0].reason;
+  }
+
+  const seen = new Set();
+  return settled
+    .flatMap((result) => (result.status === 'fulfilled' && Array.isArray(result.value?.results) ? result.value.results : []))
+    .filter((item) => Number.isSafeInteger(item?.id) && item.id > 0 && (item.title || item.name) && !seen.has(item.id) && seen.add(item.id))
+    .map((item) => toContent({ ...item, media_type: mediaPath }));
+};
+
 module.exports = {
+  getKoreanPopularFromTmdb,
   getContentDetailsFromTmdb,
   getContentPageDetailFromTmdb,
   getContentsFromTmdb,

@@ -26,13 +26,14 @@ Binge(LITCUT) 영화·드라마 감상 기록 앱의 REST API입니다. **이 �
 | 작품 상세 | \`GET /api/contents/{contentType}/{contentId}/detail\` → 표시 후 \`PUT /api/contents/{contentId}/view-history\` | — |
 | 탈퇴 후 | 같은 카카오 계정으로 로그인 | 새 회원 가입 → 온보딩 \`REQUIRED\`로 **다시 표시** |
 
-**홈 추천 출처** (\`recommendationSources\`는 섹션 첫 카드의 출처, 카드별 출처는 \`recommendationSource\`)
+**홈 추천 출처** (\`recommendationSources\`는 섹션 첫 카드의 출처, 섹션 채움 정보는 \`recommendationSections\`, 카드별 출처는 \`recommendationSource\`)
 
 | 값 | 의미 |
 | --- | --- |
+| \`RECORD\` | 기록 기반 추천. 기준 확정 전이라 현재는 오지 않음 |
 | \`ONBOARDING_PREFERENCE\` | 온보딩 완료 사용자의 선호 장르·OTT와 맞는 작품. 카드 \`reason\`에 이유 문자열 |
-| \`POPULAR_FALLBACK\` | 인기순 대체 추천(\`reason\`은 null). 한 섹션 안에서 선호 추천과 섞일 수 있음 |
-| \`EMPTY\` | 그 섹션에 보여 줄 추천이 없음 |
+| \`POPULAR_FALLBACK\` | 국내 인기작(TMDB, 한국어 원작 우선) 또는 DB 인기순(\`reason\`은 null). 어느 쪽인지는 \`recommendationSections.*.origins\` |
+| \`EMPTY\` | 그 섹션에 보여 줄 추천이 없음(TMDB·DB 모두 실패한 경우 등) |
 | \`ALGORITHM\` | 예약 값. 현재는 오지 않음. 모르는 값은 인기 추천처럼 처리 |
 
 ### 3. 기능별 호출 시점
@@ -75,6 +76,7 @@ Binge(LITCUT) 영화·드라마 감상 기록 앱의 REST API입니다. **이 �
 
 | 날짜 | 내용 |
 | --- | --- |
+| 2026-10-21 | **홈 콜드스타트**: 기록·온보딩이 없어도 TMDB 국내 인기작으로 추천을 채움, \`recommendationSections\`(섹션별 source·sources·origins·count·limit) 추가, 출처 값 \`RECORD\` 추가(현재 미사용), 추천·최근 기록·온보딩 조회 실패 시에도 200 |
 | 2026-10-21 | **기록 삭제**: 명장면·총평·회차 기록 단건 삭제 응답에 \`contentId\`·\`archive\`(바뀐 기록 상태) 추가, 작품 기록 전체 삭제 \`DELETE /api/contents/{contentId}/records\` 추가 |
 | 2026-10-20 | **작품 상세 TMDB 개선**: \`content.ageRating\`·\`overviewLanguage\`·\`totalEpisodes\` 추가, \`seasons\`에서 스페셜(0) 제외, 빈 \`overview\`는 null. 영상은 공식 YouTube 영상만(\`key\`·\`webUrl\`·\`appUrlAndroid\`·\`appUrlIos\` 추가, YouTube 검색 대체 제거, \`source\`는 TMDB/NONE). OTT에 \`linkUrl\`·\`type\` 추가, \`watchUrl\`에 같은 값이 채워짐 |
 | 2026-10-17 | **\`GET /api/videos\` 계약 변경**: \`contentId\`는 내부 ID(이전엔 TMDB ID로 잘못 처리), 이전 방식은 \`tmdbId\`+\`contentType\`. TMDB 영상이 없으면 서버가 YouTube 검색으로 자동 대체. 응답 항목 형식 통일(\`Video\`), 상세 응답에 \`videosSource\` 추가 |

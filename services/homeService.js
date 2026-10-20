@@ -1,6 +1,9 @@
 const homeRepository = require('../repositories/homeRepository');
 const homeOnboardingAdapter = require('./homeOnboardingAdapter');
 const { ONBOARDING_STATUS } = require('./homeOnboardingAdapter');
+const koreanPopularContents = require('./koreanPopularContents');
+const { logWarning } = require('../utils/logger');
+const { errorCode } = require('../utils/redact');
 
 const HOME_RECOMMENDATION_LIMIT = 10;
 const DESCRIPTION_LIMIT = 80;
@@ -13,6 +16,15 @@ const RECOMMENDATION_SOURCE = Object.freeze({
   ONBOARDING_PREFERENCE: 'ONBOARDING_PREFERENCE',
   POPULAR_FALLBACK: 'POPULAR_FALLBACK',
   EMPTY: 'EMPTY',
+  RECORD: 'RECORD',
+});
+
+// Finer than source: which tier filled the items (recommendationSections[].origins).
+const RECOMMENDATION_ORIGIN = Object.freeze({
+  RECORD: 'RECORD',
+  ONBOARDING: 'ONBOARDING',
+  TMDB_KR_POPULAR: 'TMDB_KR_POPULAR',
+  DB_POPULAR: 'DB_POPULAR',
 });
 
 const truncateText = (value) => {
@@ -74,8 +86,19 @@ const toRecentRecord = (row) => {
   };
 };
 
+// Record-based recommendations come first once the per-row criteria are decided by the team.
+// Until then the tier yields nothing and users with records fall through to onboarding/popular.
+const recordTier = {
+  source: RECOMMENDATION_SOURCE.RECORD,
+  origin: RECOMMENDATION_ORIGIN.RECORD,
+  appliesTo: () => true,
+  fetch: async () => [],
+  reason: () => null,
+};
+
 const onboardingTier = {
   source: RECOMMENDATION_SOURCE.ONBOARDING_PREFERENCE,
+  origin: RECOMMENDATION_ORIGIN.ONBOARDING,
   appliesTo: ({ onboarding, contentType }) => onboarding.status === ONBOARDING_STATUS.COMPLETED
     && [contentType, 'BOTH', null].includes(onboarding.preferredContentType)
     && (onboarding.genreIds.length > 0 || onboarding.ottIds.length > 0),
@@ -100,8 +123,22 @@ const onboardingTier = {
   },
 };
 
+// TMDB discover (watch_region=KR, Korean originals first), cached for all users.
+const koreanPopularTier = {
+  source: RECOMMENDATION_SOURCE.POPULAR_FALLBACK,
+  origin: RECOMMENDATION_ORIGIN.TMDB_KR_POPULAR,
+  appliesTo: () => true,
+  async fetch({ repository, koreanPopular, userId, contentType, excludeIds, limit }) {
+    const ids = await koreanPopular.getContentIds(contentType);
+    return repository.getContentsByIds({ userId, contentType, ids, excludeIds, limit });
+  },
+  reason: () => null,
+};
+
+// Popular contents already in the DB; only tops up when TMDB failed or ran short.
 const popularTier = {
   source: RECOMMENDATION_SOURCE.POPULAR_FALLBACK,
+  origin: RECOMMENDATION_ORIGIN.DB_POPULAR,
   appliesTo: () => true,
   async fetch({ repository, userId, contentType, excludeIds, limit }) {
     try {
@@ -115,55 +152,101 @@ const popularTier = {
   reason: () => null,
 };
 
-const DEFAULT_RECOMMENDATION_TIERS = Object.freeze([onboardingTier, popularTier]);
+const DEFAULT_RECOMMENDATION_TIERS = Object.freeze([recordTier, onboardingTier, koreanPopularTier, popularTier]);
+
+const logHomeFailure = (part, error, details = {}) => {
+  logWarning('home_part_failed', { part, ...details, code: errorCode(error), reason: error?.name || null });
+};
 
 // Fills one section tier by tier; later tiers only top up what earlier tiers left empty.
-const buildRecommendationSection = async ({ repository, tiers, userId, contentType, onboarding, limit }) => {
+// A failing tier is logged and skipped, so the section is filled by the next tiers instead of a 500.
+const buildRecommendationSection = async ({ repository, koreanPopular, tiers, userId, contentType, onboarding, limit }) => {
   const excluded = new Set(onboarding.interestedContentIds.map(String));
   const items = [];
+  const origins = [];
 
   for (const tier of tiers) {
     if (items.length >= limit) break;
     if (!tier.appliesTo({ onboarding, contentType })) continue;
 
-    const rows = await tier.fetch({
-      repository,
-      userId,
-      contentType,
-      onboarding,
-      excludeIds: [...excluded],
-      limit: limit - items.length,
-    });
+    let rows;
+    try {
+      rows = await tier.fetch({
+        repository,
+        koreanPopular,
+        userId,
+        contentType,
+        onboarding,
+        excludeIds: [...excluded],
+        limit: limit - items.length,
+      });
+    } catch (error) {
+      logHomeFailure('recommendation_tier', error, { tier: tier.origin || tier.source, contentType });
+      continue;
+    }
 
-    for (const row of rows) {
+    const before = items.length;
+    for (const row of rows || []) {
       const key = String(row.content_id);
       if (excluded.has(key)) continue;
       excluded.add(key);
       items.push(toRecommendedContent(row, tier.source, tier.reason(row)));
       if (items.length >= limit) break;
     }
+    if (items.length > before) origins.push(tier.origin || tier.source);
   }
 
   return {
     contents: items,
     source: items.length > 0 ? items[0].recommendationSource : RECOMMENDATION_SOURCE.EMPTY,
+    sources: [...new Set(items.map((item) => item.recommendationSource))],
+    origins,
+    limit,
   };
+};
+
+const toSectionSummary = (section) => ({
+  source: section.source,
+  sources: section.sources,
+  origins: section.origins,
+  count: section.contents.length,
+  limit: section.limit,
+});
+
+const unavailableOnboarding = () => ({
+  status: ONBOARDING_STATUS.UNAVAILABLE,
+  preferredContentType: null,
+  genreIds: [],
+  ottIds: [],
+  interestedContentIds: [],
+});
+
+// Every part of the home view is optional: a failure is logged and replaced by its empty value.
+const settle = async (part, load, fallback) => {
+  try {
+    return await load();
+  } catch (error) {
+    logHomeFailure(part, error);
+    return fallback();
+  }
 };
 
 const getHomeView = async ({
   userId,
   repository = homeRepository,
   onboardingAdapter = homeOnboardingAdapter,
+  koreanPopular = koreanPopularContents,
   tiers = DEFAULT_RECOMMENDATION_TIERS,
 }) => {
   const [user, recentRecord, onboarding, newContents] = await Promise.all([
-    repository.getUserById(userId),
-    repository.getRecentRecord(userId),
-    onboardingAdapter.getOnboardingPreferences(userId),
-    repository.getNewContents(HOME_RECOMMENDATION_LIMIT),
+    settle('user', () => repository.getUserById(userId), () => null),
+    settle('recent_record', () => repository.getRecentRecord(userId), () => null),
+    // UNAVAILABLE, not REQUIRED: a lookup failure must not send the user back to onboarding.
+    settle('onboarding', () => onboardingAdapter.getOnboardingPreferences(userId), unavailableOnboarding),
+    settle('new_contents', () => repository.getNewContents(HOME_RECOMMENDATION_LIMIT), () => []),
   ]);
 
-  const sectionOptions = { repository, tiers, userId, onboarding, limit: HOME_RECOMMENDATION_LIMIT };
+  const sectionOptions = { repository, koreanPopular, tiers, userId, onboarding, limit: HOME_RECOMMENDATION_LIMIT };
   const [recommendedMovies, recommendedDramas] = await Promise.all([
     buildRecommendationSection({ ...sectionOptions, contentType: 'MOVIE' }),
     buildRecommendationSection({ ...sectionOptions, contentType: 'DRAMA' }),
@@ -184,6 +267,10 @@ const getHomeView = async ({
       recommendedMovies: recommendedMovies.source,
       recommendedDramas: recommendedDramas.source,
     },
+    recommendationSections: {
+      recommendedMovies: toSectionSummary(recommendedMovies),
+      recommendedDramas: toSectionSummary(recommendedDramas),
+    },
     onboardingStatus: onboarding.status,
     newContents: newContents.map(toHomeContent),
   };
@@ -191,6 +278,8 @@ const getHomeView = async ({
 
 module.exports = {
   DEFAULT_RECOMMENDATION_TIERS,
+  HOME_RECOMMENDATION_LIMIT,
+  RECOMMENDATION_ORIGIN,
   RECOMMENDATION_SOURCE,
   buildRecommendationSection,
   getHomeView,

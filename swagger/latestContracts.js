@@ -143,7 +143,42 @@ module.exports = spec => {
     oneOf: [{ type: 'integer', minimum: 1 }, { type: 'string', pattern: '^[1-9][0-9]*$' }],
     description: '사용자 행이 있으면 DB의 정수 ID, 없으면 토큰의 사용자 ID 문자열',
   };
-  home.responses['500'] = { description: '홈 화면 조회 실패(HOME_LOOKUP_ERROR)', ...json(ref('ApiError'), examples(['HOME_LOOKUP_ERROR'])) };
+  // Home cold start (services/homeService.js tiers, services/koreanPopularContents.js)
+  schemas.HomeRecommendationSection = {
+    type: 'object',
+    required: ['source', 'sources', 'origins', 'count', 'limit'],
+    description: '섹션을 어떤 기준으로 채웠는지. 줄별 안내 문구를 고를 때 씁니다.',
+    properties: {
+      source: { ...ref('HomeRecommendationSource'), description: 'recommendationSources와 같은 값(첫 항목 출처, 비면 EMPTY)' },
+      sources: { type: 'array', items: { type: 'string', enum: ['RECORD', 'ONBOARDING_PREFERENCE', 'POPULAR_FALLBACK', 'ALGORITHM'] }, description: '섹션에 들어간 출처를 채운 순서대로(중복 없음). 비면 []' },
+      origins: {
+        type: 'array',
+        items: { type: 'string', enum: ['RECORD', 'ONBOARDING', 'TMDB_KR_POPULAR', 'DB_POPULAR'] },
+        description: '실제로 항목을 채운 단계(순서대로). TMDB_KR_POPULAR=TMDB 국내 인기작, DB_POPULAR=TMDB 실패·부족 시 DB 인기순. 비면 []',
+      },
+      count: { type: 'integer', minimum: 0, maximum: 10 },
+      limit: { type: 'integer', example: 10, description: '섹션 최대 개수' },
+    },
+    example: { source: 'ONBOARDING_PREFERENCE', sources: ['ONBOARDING_PREFERENCE', 'POPULAR_FALLBACK'], origins: ['ONBOARDING', 'TMDB_KR_POPULAR'], count: 10, limit: 10 },
+  };
+  const homeData = home.responses['200'].content['application/json'].schema.properties.data.properties;
+  homeData.recommendationSections = {
+    type: 'object',
+    description: '섹션별 채움 정보(추가 필드)',
+    properties: { recommendedMovies: ref('HomeRecommendationSection'), recommendedDramas: ref('HomeRecommendationSection') },
+  };
+  for (const example of Object.values(home.responses['200'].content['application/json'].examples)) {
+    const data = example.value.data;
+    const section = (items) => ({
+      source: items.length ? items[0].recommendationSource : 'EMPTY',
+      sources: [...new Set(items.map((item) => item.recommendationSource))],
+      origins: items.length ? [items[0].recommendationSource === 'ONBOARDING_PREFERENCE' ? 'ONBOARDING' : 'TMDB_KR_POPULAR'] : [],
+      count: items.length,
+      limit: 10,
+    });
+    data.recommendationSections = { recommendedMovies: section(data.recommendedMovies), recommendedDramas: section(data.recommendedDramas) };
+  }
+  home.responses['500'] = { description: '예기치 않은 내부 오류(HOME_LOOKUP_ERROR). 추천·최근 기록·온보딩 조회 실패는 500이 아니라 격리되어 200으로 응답합니다.', ...json(ref('ApiError'), examples(['HOME_LOOKUP_ERROR'])) };
 
   // ── Content detail (getContentPageDetail, services/tmdbClient.js, services/ottProviders.js)
   const detail = spec.paths['/api/contents/{contentType}/{contentId}/detail'].get;

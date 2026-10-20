@@ -256,7 +256,86 @@ const createHomeRepository = (db = pool) => {
     return rows;
   };
 
+  // Same upsert as the search API's saveTmdbContentsToDb (unique key tmdb_id + content_type).
+  const upsertTmdbContents = async (contents) => {
+    if (!contents.length) return;
+    await db.query(
+      `
+        INSERT INTO content (
+          tmdb_id,
+          title,
+          content_type,
+          release_year,
+          release_date,
+          overview,
+          poster_url,
+          popularity,
+          vote_average
+        )
+        VALUES ?
+        ON DUPLICATE KEY UPDATE
+          title = VALUES(title),
+          release_year = VALUES(release_year),
+          release_date = VALUES(release_date),
+          overview = VALUES(overview),
+          poster_url = VALUES(poster_url),
+          popularity = VALUES(popularity),
+          vote_average = VALUES(vote_average),
+          updated_at = CURRENT_TIMESTAMP
+      `,
+      [contents.map((content) => [
+        content.contentId,
+        content.title,
+        content.contentType,
+        content.releaseYear || null,
+        content.releaseDate || null,
+        content.overview || null,
+        content.posterUrl || null,
+        content.popularity ?? null,
+        content.voteAverage ?? null,
+      ])],
+    );
+  };
+
+  const findContentIdsByTmdbIds = async ({ contentType, tmdbIds }) => {
+    if (!tmdbIds.length) return [];
+    const [rows] = await db.query(
+      `
+        SELECT content_id, tmdb_id
+        FROM content
+        WHERE deleted_at IS NULL
+          AND content_type = ?
+          AND tmdb_id IN (${tmdbIds.map(() => '?').join(', ')})
+      `,
+      [contentType, ...tmdbIds],
+    );
+    return rows;
+  };
+
+  // Candidates from a ranked ID list (e.g. the cached Korean popular list), in that order,
+  // with the same exclusions as the other tiers.
+  const getContentsByIds = async ({ userId, contentType, ids = [], excludeIds = [], limit }) => {
+    if (!ids.length) return [];
+    const exclusion = buildExclusion({ userId, excludeIds });
+    const placeholders = ids.map(() => '?').join(', ');
+    const [rows] = await db.query(
+      `
+        SELECT ${HOME_CANDIDATE_SELECT.trim()}
+        FROM content c
+        WHERE c.deleted_at IS NULL
+          AND c.content_type = ?
+          AND c.content_id IN (${placeholders})${exclusion.sql}
+        ORDER BY FIELD(c.content_id, ${placeholders})
+        LIMIT ?
+      `,
+      [contentType, ...ids, ...exclusion.params, ...ids, limit],
+    );
+    return rows;
+  };
+
   return {
+    findContentIdsByTmdbIds,
+    getContentsByIds,
     getNewContents,
     getOnboardingCandidates,
     getPopularCandidates,
@@ -264,6 +343,7 @@ const createHomeRepository = (db = pool) => {
     getRecentRecord,
     getRecommendedContents,
     getUserById,
+    upsertTmdbContents,
   };
 };
 

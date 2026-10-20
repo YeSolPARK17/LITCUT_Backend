@@ -25,8 +25,10 @@ const swaggerSpec = {
         summary: '홈 화면 데이터 조회',
         description: [
           '앱 홈 화면에 필요한 사용자 정보, 최근 기록, 추천 영화/드라마, 신규 컨텐츠를 한 번에 반환합니다. 사용자는 Bearer 토큰으로 식별합니다.',
-          '추천은 섹션(영화·드라마)마다 단계 순서대로 채웁니다: ALGORITHM(예약, 현재 미사용) → ONBOARDING_PREFERENCE(온보딩 COMPLETED 사용자의 선호 장르·OTT 일치) → POPULAR_FALLBACK(인기순)으로 최대 10개. 앞 단계가 다 못 채우면 다음 단계가 나머지를 채웁니다.',
-          'recommendationSources는 섹션의 첫 항목 출처이고, 결과가 없으면 EMPTY입니다. 항목별 출처는 각 카드의 recommendationSource를 봅니다.',
+          '추천은 섹션(영화·드라마)마다 단계 순서대로 최대 10개를 채웁니다: RECORD(기록 기반, 기준 확정 전이라 현재 0개) → ONBOARDING_PREFERENCE(온보딩 COMPLETED 사용자의 선호 장르·OTT 일치) → POPULAR_FALLBACK(① TMDB 국내 인기작: watch_region=KR, 한국어 원작 우선, 인기순 ② TMDB 실패·부족 시 DB 인기순). 앞 단계가 다 못 채우면 다음 단계가 나머지를 채웁니다.',
+          '기록·온보딩이 없는 사용자도 국내 인기작으로 채워집니다. 국내 인기작은 사용자와 무관하게 24시간 캐시되고, 콘텐츠 DB에 저장된 뒤 내부 contentId로 내려갑니다. 드라마 줄은 TMDB의 애니메이션·아동·뉴스·리얼리티·토크 장르를 제외합니다.',
+          '추천 단계·최근 기록·온보딩 조회 중 일부가 실패해도 홈은 200입니다. 실패한 부분은 다음 단계로 채우거나 빈 값(null/[])이 되고, 온보딩 조회 실패는 REQUIRED가 아니라 UNAVAILABLE입니다.',
+          'recommendationSources는 섹션의 첫 항목 출처이고, 결과가 없으면 EMPTY입니다. 섹션을 어떤 단계로 채웠는지는 recommendationSections를, 항목별 출처는 각 카드의 recommendationSource를 봅니다.',
           '이미 기록·찜으로 상태가 있는 콘텐츠와 온보딩에서 고른 관심 작품은 추천에서 제외합니다.',
         ].join('\n\n'),
         security: [{ bearerAuth: [] }],
@@ -815,8 +817,8 @@ const swaggerSpec = {
       },
       HomeRecommendationSource: {
         type: 'string',
-        enum: ['ALGORITHM', 'ONBOARDING_PREFERENCE', 'POPULAR_FALLBACK', 'EMPTY'],
-        description: 'ALGORITHM은 예약값(현재 미사용). 카드의 recommendationSource에는 EMPTY가 오지 않습니다.',
+        enum: ['ALGORITHM', 'ONBOARDING_PREFERENCE', 'POPULAR_FALLBACK', 'EMPTY', 'RECORD'],
+        description: 'ALGORITHM은 예약값(현재 미사용). RECORD는 기록 기반 추천용으로 추가된 값이며 기준 확정 전이라 현재는 오지 않습니다. 카드의 recommendationSource에는 EMPTY가 오지 않습니다. 모르는 값은 인기 추천처럼 처리합니다.',
       },
       HomeRecommendedContent: {
         description: '홈 추천 카드. HomeContentSummary에 추천 정보가 더해집니다.',
@@ -830,7 +832,7 @@ const swaggerSpec = {
               overview: { type: 'string', nullable: true, description: '최대 80자로 자른 줄거리' },
               popularity: { type: 'number', nullable: true, example: 87.5 },
               voteAverage: { type: 'number', nullable: true, example: 8.1 },
-              recommendationSource: { type: 'string', enum: ['ALGORITHM', 'ONBOARDING_PREFERENCE', 'POPULAR_FALLBACK'] },
+              recommendationSource: { type: 'string', enum: ['ALGORITHM', 'ONBOARDING_PREFERENCE', 'POPULAR_FALLBACK', 'RECORD'] },
               reason: { type: 'string', nullable: true, description: '추천 이유. 예: "선호 장르: 액션", "구독 중인 OTT에서 볼 수 있어요". 인기 대체는 null', example: '선호 장르: 액션' },
             },
           },
