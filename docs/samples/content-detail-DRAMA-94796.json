@@ -84,8 +84,8 @@
       "logoUrl": "https://image.tmdb.org/t/p/w500/rK1KljqmbvO9HQa1PBFLILWah72.png",
       "availabilityType": "flatrate",
       "type": "flatrate",
-      "linkUrl": "https://www.netflix.com/search?q=%EC%82%AC%EB%9E%91%EC%9D%98%20%EB%B6%88%EC%8B%9C%EC%B0%A9",
-      "watchUrl": "https://www.netflix.com/search?q=%EC%82%AC%EB%9E%91%EC%9D%98%20%EB%B6%88%EC%8B%9C%EC%B0%A9",
+      "linkUrl": "https://www.netflix.com/kr/",
+      "watchUrl": "https://www.netflix.com/kr/",
       "fallbackUrl": "https://www.themoviedb.org/tv/94796/watch?locale=KR"
     },
     {

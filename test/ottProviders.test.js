@@ -146,10 +146,16 @@ test('legacy watchRegion override does not change the KR-only ottProviders contr
 test('Netflix with Ads (1796) is merged into Netflix (8) when both are listed, using the real config', () => {
   const both = toOttProviders({ results: { KR: { flatrate: [provider(1796), provider(8), provider(1883)] } } }, { title: '사랑의 불시착' });
   assert.deepEqual(both.map((p) => p.providerId), [8, 1883]);
-  assert.equal(both[0].linkUrl, 'https://www.netflix.com/search?q=%EC%82%AC%EB%9E%91%EC%9D%98%20%EB%B6%88%EC%8B%9C%EC%B0%A9');
 
   const adsOnly = toOttProviders({ results: { KR: { flatrate: [provider(1796)] } } }, { title: 'x' });
   assert.deepEqual(adsOnly.map((p) => p.providerId), [1796], 'kept when Netflix itself is not listed');
+});
+
+test('real config: Netflix (8, 1796) opens the home URL because the Android app ignores the search query', () => {
+  const items = toOttProviders({ results: { KR: { flatrate: [provider(8)] } } }, { title: '사랑의 불시착' });
+  assert.equal(items[0].linkUrl, 'https://www.netflix.com/kr/');
+  assert.equal(items[0].watchUrl, 'https://www.netflix.com/kr/');
+  assert.equal(toOttProviders({ results: { KR: { flatrate: [provider(1796)] } } }, { title: '사랑의 불시착' })[0].linkUrl, 'https://www.netflix.com/kr/');
 });
 
 test('merge only affects ottProviders; legacy watchProviders keeps both entries', async (t) => {

@@ -18,8 +18,9 @@ watchUrl은 linkUrl과 같은 값이다. 기존 Android의 `watchUrl ?: fallback
 같은 OTT의 다른 요금제는 mergeIntoProviderId로 합친다. 넷플릭스 광고형(1796)은 mergeIntoProviderId 8이라, 같은 작품에 넷플릭스(8)가 있으면 ottProviders에서 빠지고 광고형만 있으면 그대로 남는다. watchProviders는 합치지 않는다.
 매핑의 URL은 https만 허용하고, 잘못된 항목은 경고 로그를 남기고 건너뛴다(서버는 정상 기동).
 providerId는 scripts/fetch_kr_watch_providers.js로 실제 TMDB 목록을 확인한 값만 넣는다. 검증 결과는 docs/CONTENT_DETAIL_TMDB.md에 있다.
-넷플릭스 검색 URL은 로그인한 사용자 기준으로 동작한다. 비로그인 상태면 넷플릭스 로그인 화면으로 이동하고, 로그인 후 검색 화면으로 돌아간다(nextpage).
+넷플릭스(8, 1796)는 앱 설치 시 검색어가 무시돼 홈 URL을 쓴다. 실제 Android 폰에서 검색 URL이 넷플릭스 앱으로 열리지만 검색어가 무시된 채 홈으로만 가는 것을 확인했다(2026-10-20).
 티빙, 웨이브, 쿠팡플레이, 디즈니+는 검색 URL을 확인하지 못해 searchUrlTemplate을 null로 두고 홈으로 이동한다.
+검색 URL을 쓰는 OTT는 왓챠, Apple TV, Prime Video뿐이다.
 
 ## 상태와 실패 처리
 

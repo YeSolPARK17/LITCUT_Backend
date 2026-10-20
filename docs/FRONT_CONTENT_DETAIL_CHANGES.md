@@ -17,7 +17,7 @@ TMDB 부가 데이터(등급, 영상, OTT, 출연진, 유사작, 영어 줄거�
 | `videos[]` | `webUrl` | string | `https://www.youtube.com/watch?v={key}` |
 | `videos[]` | `appUrlAndroid` | string | `vnd.youtube:{key}` |
 | `videos[]` | `appUrlIos` | string | `youtube://www.youtube.com/watch?v={key}` |
-| `ottProviders[]` | `linkUrl` | string \| null | OTT 이동 링크. 작품 제목 검색 URL → OTT 홈 → TMDB(JustWatch) 시청 정보 페이지 순 |
+| `ottProviders[]` | `linkUrl` | string \| null | OTT 이동 링크. 작품 제목 검색 URL → OTT 홈 → TMDB(JustWatch) 시청 정보 페이지 순. 검색 URL은 왓챠·Apple TV·Prime Video만, 넷플릭스·티빙·웨이브·쿠팡플레이·디즈니+는 홈 |
 | `ottProviders[]` | `type` | `"flatrate"` | `availabilityType`과 같은 값 |
 
 ## 값이 바뀐 기존 필드
@@ -38,6 +38,7 @@ TMDB 부가 데이터(등급, 영상, OTT, 출연진, 유사작, 영어 줄거�
 
 영상 정렬: 한국어 우선 → Trailer > Teaser > 나머지 → `publishedAt` 최신순, `key` 기준 중복 제거.
 `ottProviders`는 지금처럼 KR 구독형(flatrate)만이다. 대여·구매는 기존 `watchProviders`에만 있다.
+넷플릭스는 앱 설치 시 검색어가 무시돼 홈 URL을 쓴다(실제 Android 폰에서 검색 URL이 넷플릭스 앱 홈으로만 열리는 것을 확인, 2026-10-20).
 같은 작품에 넷플릭스(8)와 넷플릭스 광고형(1796)이 함께 있으면 `ottProviders`에는 넷플릭스(8) 하나만 온다. 광고형만 있으면 광고형(1796)이 그대로 온다. `watchProviders`는 TMDB 원본대로 둘 다 온다.
 TMDB 상세 조회는 10초 안에 끝나지 않으면 기존과 같이 502 `UPSTREAM_API_ERROR`를 반환한다(재시도 UI로 처리).
 

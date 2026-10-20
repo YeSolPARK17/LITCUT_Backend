@@ -6,7 +6,7 @@
       "name": "Netflix",
       "logoUrl": "https://image.tmdb.org/t/p/w92/rK1KljqmbvO9HQa1PBFLILWah72.png",
       "homeUrl": "https://www.netflix.com/kr/",
-      "searchUrlTemplate": "https://www.netflix.com/search?q={title}",
+      "searchUrlTemplate": null,
       "appScheme": null
     },
     {
@@ -14,7 +14,7 @@
       "name": "Netflix Standard with Ads",
       "logoUrl": null,
       "homeUrl": "https://www.netflix.com/kr/",
-      "searchUrlTemplate": "https://www.netflix.com/search?q={title}",
+      "searchUrlTemplate": null,
       "appScheme": null,
       "mergeIntoProviderId": 8
     },

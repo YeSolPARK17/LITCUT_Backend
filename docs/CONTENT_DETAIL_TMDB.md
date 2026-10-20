@@ -38,7 +38,7 @@ US 매핑은 Android `RatingBadge.kt`의 기존 배지 매핑과 같다.
 | OTT | providerId | TMDB 이름 | 비고 |
 | --- | --- | --- | --- |
 | Netflix | 8 | Netflix | |
-| Netflix 광고형 | 1796 | Netflix Standard with Ads | Netflix와 같은 링크. `mergeIntoProviderId: 8`이라 같은 작품에 Netflix(8)도 있으면 `ottProviders`에서 빠진다 |
+| Netflix 광고형 | 1796 | Netflix Standard with Ads | Netflix와 같은 링크(홈). `mergeIntoProviderId: 8`이라 같은 작품에 Netflix(8)도 있으면 `ottProviders`에서 빠진다 |
 | TVING | 1883 | TVING | |
 | Wavve | 356 | wavve | |
 | Coupang Play | 1881 | Coupang Play | TMDB에는 tv만 등록 |
@@ -54,7 +54,7 @@ US 매핑은 Android `RatingBadge.kt`의 기존 배지 매핑과 같다.
 
 | OTT | 사용 링크 | homeUrl | searchUrlTemplate | 확인 내용 |
 | --- | --- | --- | --- | --- |
-| Netflix | 검색 | `https://www.netflix.com/kr/` | `https://www.netflix.com/search?q={title}` | 실사용자는 로그인 상태라 동작하는 것으로 판단(결정 2026-10-20). **비로그인 상태면 로그인 화면으로 이동**하고, 검색 URL은 `nextpage`에 보존된다. 로그인 후 결과 화면은 직접 확인하지 못함 |
+| Netflix | 홈 | `https://www.netflix.com/kr/` | null | **앱 설치 시 검색어가 무시돼 홈 URL 사용.** 실제 Android 폰 확인(2026-10-20): 검색 URL이 넷플릭스 앱으로 열리지만 검색어가 무시된 채 홈으로만 감. 그 전 curl 확인에서는 비로그인 시 로그인 화면으로 리다이렉트되고 검색 URL이 `nextpage`에 보존됐음 |
 | TVING | 홈 | `https://www.tving.com/` (→ `/onboarding`) | null | 검색 URL(`/search?keyword=`)이 `/onboarding`으로 리다이렉트됨 |
 | Wavve | 홈 | `https://www.wavve.com/` | null | 검색 URL(`/search?searchWord=`)이 200이지만 SPA라 결과 확인 불가 |
 | Coupang Play | 홈 | `https://www.coupangplay.com/` | null | `?keyword=`, `?q=` 모두 홈으로 리다이렉트 |
@@ -79,7 +79,7 @@ US 매핑은 Android `RatingBadge.kt`의 기존 배지 매핑과 같다.
 
 | 케이스 | 작품 (TMDB ID) | 확인한 값 |
 | --- | --- | --- |
-| 한국 드라마 | 사랑의 불시착 (tv 94796) | `seasons` = [시즌 1: 16화], `totalEpisodes` 16, `ageRating` {15, KR, "15"}, 영상 8개(ko 1개 먼저, 이후 en Trailer → Teaser → Clip, 각 그룹 최신순), OTT Netflix(검색 URL)·TVING(홈). TMDB에는 Netflix 광고형(1796)도 있지만 Netflix(8)로 합쳐짐(`watchProviders`에는 셋 다 남음) |
+| 한국 드라마 | 사랑의 불시착 (tv 94796) | `seasons` = [시즌 1: 16화], `totalEpisodes` 16, `ageRating` {15, KR, "15"}, 영상 8개(ko 1개 먼저, 이후 en Trailer → Teaser → Clip, 각 그룹 최신순), OTT Netflix(홈)·TVING(홈). TMDB에는 Netflix 광고형(1796)도 있지만 Netflix(8)로 합쳐짐(`watchProviders`에는 셋 다 남음) |
 | 시즌이 여러 개인 미드 | 브레이킹 배드 (tv 1396) | `seasons` 1~5 = 7/13/13/13/16화, `totalEpisodes` 62 = `numberOfEpisodes` 62, `ageRating` {19, KR, "19"}, `videos` [] (TMDB 영상 1개가 `official: false`라 제외. 원본 확인함) |
 | 한국어 줄거리가 없는 외국 작품 | 레 투셰 (movie 66129) | `overviewLanguage` "en", 영어 줄거리로 대체, `ageRating` null, OTT EMPTY |
 | KR 등급이 없는 해외 영화 | 장난감이 살아있다 (movie 153158) | `ageRating` {12, US, "PG"} (KR 없음 → US), `watchGrade` "PG", OTT wavve(홈)·Watcha(검색 URL) |
@@ -97,7 +97,7 @@ US 매핑은 Android `RatingBadge.kt`의 기존 배지 매핑과 같다.
 
 ## 남은 TODO
 
-- 로그인한 실제 기기에서 Netflix 검색 URL 결과 화면 확인. TVING, Wavve, Coupang Play, Disney+는 검색 URL이 확인되면 `searchUrlTemplate`에 넣는다(지금은 홈).
+- TVING, Wavve, Coupang Play, Disney+는 검색 URL이 확인되면 `searchUrlTemplate`에 넣는다(지금은 홈). 넣기 전에 Netflix처럼 앱 설치 상태에서 검색어가 유지되는지 실제 폰으로 확인한다.
 - Laftel이 TMDB KR 목록에 생기면 providerId를 채운다.
 - `similarContents` 품질: TMDB `/recommendations`로 바꿀지 검토.
 - 등급 매핑 정책 확인: KR `7`→ALL, US `PG`/`TV-PG`→12, `R`→19가 기획 의도와 맞는지.
