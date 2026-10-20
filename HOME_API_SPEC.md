@@ -148,6 +148,7 @@ Each section is filled tier by tier up to 10 items. A later tier only tops up wh
 | 4 | `DB_POPULAR` | `POPULAR_FALLBACK` | `content.popularity` order; only used when TMDB failed or ran short |
 
 - Every tier excludes contents the user already has a status row for (records, favorites, watch status) and onboarding interested contents. No content appears twice.
+- Deploy prerequisite: the upsert relies on the `content` unique key `uk_content_tmdb_type (tmdb_id, content_type)`. Check it before deploying: `docs/DB_CONTENT_UNIQUE_KEY.md`.
 - The Korean popular list does not depend on the user. It is built once per content type, saved to `content` (upsert by `tmdb_id` + `content_type`) and cached for 24 hours; cards carry the internal `contentId`. A TMDB failure is cached for 5 minutes (DB popular is used meanwhile).
 - Moods and watch status are not used for recommendations (unchanged).
 
