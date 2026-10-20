@@ -11,7 +11,7 @@ const { AuthError } = require('../utils/authError');
 
 const resources = [['scene-records','scene_record','sceneRecordId','sceneTitle'],['overall-reviews','overall_review','overallReviewId','reviewText'],['episode-records','episode_record','episodeRecordId','reviewText']];
 const privateRequests = [
-  ['GET','/home'],['GET','/records/contents'],['GET','/contents/25/records'],
+  ['GET','/home'],['GET','/records/contents'],['GET','/contents/25/records'],['DELETE','/contents/25/records'],
   ['GET','/contents/25/user-state'],['PUT','/contents/25/user-state',{isFavorite:true}],
   ['PUT','/contents/25/watch-status',{status:'WATCHED'}],['GET','/contents/MOVIE/25/me'],
   ...resources.flatMap(([path,,,field]) => [['GET',`/contents/25/${path}`],['POST',`/contents/25/${path}`,{[field]:'synthetic',episodeNumber:1,sceneTime:60}],['GET',`/${path}/11`],['PATCH',`/${path}/11`,{[field]:'updated'}],['DELETE',`/${path}/11`]]),
@@ -39,13 +39,30 @@ async function fixture(env = {}) {
       return /COUNT\(\*\)/.test(sql) ? [[{totalElements:0}]] : [[]];
     }
     if (/LEFT JOIN user_content_status/.test(sql)) return [[]]; // public popularity aggregate
+    // Archive state after a delete: one SELECT with three owner-scoped COUNT subqueries.
+    if (/AS overallReviewCount/.test(sql)) {
+      assert.equal((sql.match(/user_id = \? AND content_id = \?/g)||[]).length,3);
+      const [uid,cid]=params;
+      const count=(name)=>records[name].filter(r=>r.userId===uid&&r.contentId===cid&&!r.deleted).length;
+      return [[{overallReviewCount:count('overall_review'),sceneRecordCount:count('scene_record'),episodeRecordCount:count('episode_record')}]];
+    }
     const table=resources.find(([,table]) => new RegExp(`(?:FROM|UPDATE|INTO) ${table}(?:\\s|$)`).test(sql));
     if (/FOR UPDATE/.test(sql)) {
-      assert.match(sql,/user_id = \?/);const [rid,uid]=params;
-      return [records.episode_record.filter(r=>r.episodeRecordId===rid&&r.userId===uid&&!r.deleted).map(r=>({episode_record_id:r.episodeRecordId}))];
+      assert.match(sql,/user_id = \?/);const [,name,key]=table;
+      if (/WHERE user_id = \? AND content_id = \?/.test(sql)) { // content-wide delete lock
+        const [uid,cid]=params;
+        return [records[name].filter(r=>r.userId===uid&&r.contentId===cid&&!r.deleted).map(r=>({id:r[key],imageUrl:null}))];
+      }
+      const [rid,uid]=params;
+      return [records[name].filter(r=>r[key]===rid&&r.userId===uid&&!r.deleted).map(r=>({[`${name}_id`]:r[key],contentId:r.contentId,imageUrl:null}))];
     }
     if (/DELETE ere/.test(sql)) {assert.match(sql,/er.user_id = \?/);return [{affectedRows:1}];}
     if (/INSERT INTO episode_record_emotion/.test(sql)) return [{affectedRows:1}];
+    if (/UPDATE (scene_record|overall_review|episode_record)/.test(sql) && /WHERE user_id = \?\s+AND content_id = \?/.test(sql)) {
+      const [uid,cid]=params;let affectedRows=0;
+      for(const r of records[table[1]]) if(r.userId===uid&&r.contentId===cid&&!r.deleted){r.deleted=true;affectedRows+=1;}
+      return [{affectedRows}];
+    }
     if (/UPDATE (scene_record|overall_review|episode_record)/.test(sql)) {
       assert.match(sql,/AND user_id = \?/);const [rid,uid]=params.slice(-2);
       const found=records[table[1]].find(r=>r[table[2]]===rid&&r.userId===uid&&!r.deleted);
@@ -124,6 +141,24 @@ test('BOLA: every personal route rejects B userId supplied by A in query or body
   }finally{await f.close();}
 });
 
+test('DELETE /contents/:contentId/records removes only the caller\'s records; others and repeats are 404',async()=>{
+  const f=await fixture();try{
+    const res=await f.request('DELETE','/contents/25/records');
+    assert.equal(res.status,200);
+    assert.deepEqual(res.body,{success:true,contentId:25,deletedCounts:{overallReviewCount:1,sceneRecordCount:1,episodeRecordCount:1},
+      archive:{inArchive:false,archiveStatus:null,overallReviewCount:0,sceneRecordCount:0,episodeRecordCount:0}});
+    for(const [,table] of resources) {
+      assert.equal(f.records[table][0].deleted,true,`${table} own row deleted`);
+      assert.equal(f.records[table][1].deleted,false,`${table} other user's row kept`);
+    }
+    for(const call of f.calls.filter(c=>/UPDATE /.test(c.sql))) {assert.match(call.sql,/user_id = \?/);assert.equal(call.params[0],'1');}
+    const again=await f.request('DELETE','/contents/25/records');
+    const missing=await f.request('DELETE','/contents/999/records');
+    assert.equal(again.status,404);assert.deepEqual(again.body,missing.body);
+    assert.equal((await f.request('DELETE','/contents/25/records',undefined,f.tokens['2'])).status,200,'caller 2 deletes only their own');
+  }finally{await f.close();}
+});
+
 for(const [path,table,id,field]of resources) {
   test(`IDOR ${path}: own GET/PATCH/DELETE succeeds; foreign, missing and deleted IDs are indistinguishable`,async()=>{
     const f=await fixture();try {
@@ -141,6 +176,16 @@ for(const [path,table,id,field]of resources) {
       assert.equal((await f.request('DELETE',`/${path}/11`)).status,200);
       assert.equal((await f.request('GET',`/${path}/11`)).status,404);
       for(const call of f.calls.filter(c=>/UPDATE /.test(c.sql))) {assert.match(call.sql,/AND user_id = \?/);assert.equal(call.params.at(-1),'1');}
+    }finally{await f.close();}
+  });
+  test(`DELETE ${path} returns the caller's recomputed archive state`,async()=>{
+    const f=await fixture();try{
+      const res=await f.request('DELETE',`/${path}/11`);
+      assert.equal(res.status,200);assert.equal(res.body[id],11);assert.equal(res.body.contentId,25);
+      // Caller 1 still has the other two record kinds for content 25; caller 2's rows never count.
+      const left={overallReviewCount:1,sceneRecordCount:1,episodeRecordCount:1,[{'scene-records':'sceneRecordCount','overall-reviews':'overallReviewCount','episode-records':'episodeRecordCount'}[path]]:0};
+      assert.deepEqual(res.body.archive,{inArchive:true,archiveStatus:left.overallReviewCount?'COMPLETED':'IN_PROGRESS',...left});
+      assert(f.calls.some(c=>c.sql==='COMMIT'));
     }finally{await f.close();}
   });
   test(`private ${path} list and counts scope to caller even without userId`,async()=>{

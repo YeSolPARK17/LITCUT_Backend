@@ -194,7 +194,44 @@ Success response:
 }
 ```
 
-### 3.3 Get My Recorded Contents
+### 3.3 Delete All My Records For Content
+
+```http
+DELETE /api/contents/{contentId}/records
+```
+
+Deletes all of the caller's overall reviews, scene records and episode records for one content (archive list "delete this title").
+Scene images are cleaned up as in 4.4. Returns `404 NOT_FOUND` when the caller has no records for the content.
+
+All delete APIs (2026-10-21):
+
+- Soft delete (`deleted_at`). Emotion selections stay in the DB but are never returned once their record is deleted. Watch status and favorite (`user-state`) are not changed.
+- The delete and the state recalculation run in one transaction. On a DB error nothing is deleted (`500 DATABASE_ERROR`).
+- A missing record, another user's record and an already deleted record all return the same `404 NOT_FOUND`.
+- `archive` is the content's record state right after the delete, computed with the same rule as `GET /api/records/contents` (`archiveStatus`): any overall review left → `COMPLETED`; only scene/episode records left → `IN_PROGRESS`; nothing left → `inArchive: false`, `archiveStatus: null` (the content leaves the archive list).
+
+Success response:
+
+```json
+{
+  "success": true,
+  "contentId": 25,
+  "deletedCounts": {
+    "overallReviewCount": 1,
+    "sceneRecordCount": 2,
+    "episodeRecordCount": 3
+  },
+  "archive": {
+    "inArchive": false,
+    "archiveStatus": null,
+    "overallReviewCount": 0,
+    "sceneRecordCount": 0,
+    "episodeRecordCount": 0
+  }
+}
+```
+
+### 3.4 Get My Recorded Contents
 
 Use this API for a "my records by content" page. It returns contents that have at least one record by the user, sorted by the latest record time.
 
@@ -420,14 +457,25 @@ Content-Type: application/json
 DELETE /api/scene-records/{sceneRecordId}
 ```
 
-This API soft deletes the record by setting `deleted_at`.
+This API soft deletes the record by setting `deleted_at`. See "All delete APIs" in 3.3.
+
+Image: when `imageUrl` is a server S3 key (`scene-images/{uuid}.jpg|png|webp`), the S3 object is deleted after the DB commit, unless another active scene record uses the same key.
+A failed file delete still returns 200 (the server logs a `scene_image_delete_failed` warning). Device photo URIs and external URLs are not touched.
 
 ### Success Response
 
 ```json
 {
   "success": true,
-  "sceneRecordId": 10
+  "sceneRecordId": 10,
+  "contentId": 25,
+  "archive": {
+    "inArchive": true,
+    "archiveStatus": "IN_PROGRESS",
+    "overallReviewCount": 0,
+    "sceneRecordCount": 1,
+    "episodeRecordCount": 2
+  }
 }
 ```
 
@@ -587,14 +635,23 @@ Content-Type: application/json
 DELETE /api/overall-reviews/{overallReviewId}
 ```
 
-This API soft deletes the record by setting `deleted_at`.
+This API soft deletes the record by setting `deleted_at`. See "All delete APIs" in 3.3.
+A content can have several overall reviews; `archiveStatus` becomes `IN_PROGRESS` only when the last one is deleted.
 
 ### Success Response
 
 ```json
 {
   "success": true,
-  "overallReviewId": 5
+  "overallReviewId": 5,
+  "contentId": 25,
+  "archive": {
+    "inArchive": true,
+    "archiveStatus": "IN_PROGRESS",
+    "overallReviewCount": 0,
+    "sceneRecordCount": 1,
+    "episodeRecordCount": 2
+  }
 }
 ```
 
@@ -743,14 +800,22 @@ Content-Type: application/json
 DELETE /api/episode-records/{episodeRecordId}
 ```
 
-This API soft deletes the record by setting `deleted_at`.
+This API soft deletes the record by setting `deleted_at`. See "All delete APIs" in 3.3.
 
 ### Success Response
 
 ```json
 {
   "success": true,
-  "episodeRecordId": 8
+  "episodeRecordId": 8,
+  "contentId": 25,
+  "archive": {
+    "inArchive": true,
+    "archiveStatus": "IN_PROGRESS",
+    "overallReviewCount": 0,
+    "sceneRecordCount": 1,
+    "episodeRecordCount": 2
+  }
 }
 ```
 

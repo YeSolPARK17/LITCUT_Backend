@@ -14,6 +14,8 @@
 총평 삭제 후 명장면/회차가 남음 | IN_PROGRESS
 모든 기록 삭제 | 목록 제외
 
+삭제 API(명장면·총평·회차 단건, `DELETE /api/contents/{contentId}/records` 작품 전체)는 삭제 직후 같은 규칙으로 계산한 상태를 응답 `archive`(`inArchive`, `archiveStatus`, 종류별 개수)에 담는다(2026-10-21). 상태는 여전히 저장하지 않는다.
+
 `watchStatus`는 기존 시청 상태(`WANT_TO_WATCH`, `WATCHING`, `WATCHED`, `DROPPED`, `NOT_INTERESTED`)를 유지하며 상태 행이 없으면 null이다. 예를 들어 `watchStatus=WATCHED`이면서 `archiveStatus=IN_PROGRESS`일 수 있다. 기존 watchStatus 요청 필터와 상태 변경 API는 시청 용도로 유지한다. 기록 완료 판정에 사용하지 않는다. 상태 행만 있고 기록이 없으면 목록에 나오지 않는다.
 
 유효성은 기존 기록의 soft delete/사용자 범위를 기준으로 한다. 새로운 본문/감정 필수 조건을 만들지 않으며 총평 emotionIds 계약을 변경하지 않는다. 총평 감정은 회차 감정과 별개다.

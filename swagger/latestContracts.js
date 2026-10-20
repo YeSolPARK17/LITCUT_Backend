@@ -180,4 +180,69 @@ module.exports = spec => {
       op.responses['400'] = { description: '요청 값 또는 감정 ID 오류(INVALID_REQUEST / INVALID_EMOTION_IDS)', ...json(ref('ApiError'), examples(['INVALID_REQUEST', 'INVALID_EMOTION_IDS'])) };
     }
   }
+
+  // ── Record deletion (controllers/recordController.js deleteOwnedRecord / deleteContentRecords)
+  schemas.ArchiveState = {
+    type: 'object',
+    required: ['inArchive', 'archiveStatus', 'overallReviewCount', 'sceneRecordCount', 'episodeRecordCount'],
+    description: '삭제 직후 이 작품의 내 기록 상태. GET /api/records/contents의 archiveStatus와 같은 규칙입니다(남은 총평이 1개 이상이면 COMPLETED, 명장면·회차만 있으면 IN_PROGRESS, 기록이 없으면 목록에서 빠짐).',
+    properties: {
+      inArchive: { type: 'boolean', description: 'false면 기록 탭 목록에서 이 작품을 뺍니다.' },
+      archiveStatus: { type: 'string', enum: ['COMPLETED', 'IN_PROGRESS'], nullable: true, description: 'inArchive가 false면 null' },
+      overallReviewCount: { type: 'integer', minimum: 0 },
+      sceneRecordCount: { type: 'integer', minimum: 0 },
+      episodeRecordCount: { type: 'integer', minimum: 0 },
+    },
+    example: { inArchive: true, archiveStatus: 'IN_PROGRESS', overallReviewCount: 0, sceneRecordCount: 1, episodeRecordCount: 2 },
+  };
+  const deleteNote = '소프트 삭제(deleted_at)이며 감정 선택은 그대로 남지만 어디서도 조회되지 않습니다. 삭제와 상태 재계산은 한 트랜잭션입니다. 시청 상태·좋아요(user-state)는 바뀌지 않습니다.';
+  for (const [path, id, label, image] of [
+    ['/api/scene-records/{sceneRecordId}', 'sceneRecordId', '명장면', true],
+    ['/api/overall-reviews/{overallReviewId}', 'overallReviewId', '총평', false],
+    ['/api/episode-records/{episodeRecordId}', 'episodeRecordId', '회차 기록', false],
+  ]) {
+    const op = spec.paths[path].delete;
+    op.description = `${op.description || ''} ${label} 1개를 삭제하고, 응답 archive에 바뀐 기록 상태를 담습니다. ${deleteNote}${image ? ' imageUrl이 서버 S3 키(scene-images/...)이면 커밋 후 파일도 지웁니다. 다른 기록이 같은 키를 쓰면 지우지 않고, 파일 삭제가 실패해도 200입니다(서버 경고 로그). 기기 사진 URI·외부 URL은 건드리지 않습니다.' : ''}`.trim();
+    op.responses['200'] = {
+      description: '삭제 성공',
+      ...json({
+        type: 'object', required: ['success', id, 'contentId', 'archive'],
+        properties: { success: { type: 'boolean', enum: [true] }, [id]: { type: 'integer', example: 14 }, contentId: { type: 'integer', description: '내부 콘텐츠 ID', example: 25 }, archive: ref('ArchiveState') },
+      }),
+    };
+    op.responses['400'] = { description: `INVALID_REQUEST: ${id} 형식 오류`, ...json(ref('ApiError'), examples(['INVALID_REQUEST'])) };
+    op.responses['404'] = { description: 'NOT_FOUND: 없는 기록, 다른 사용자의 기록, 이미 삭제된 기록(모두 같은 응답)', ...json(ref('ApiError'), examples(['NOT_FOUND'])) };
+    op.responses['500'] = { description: 'DB 처리 오류(DATABASE_ERROR). 전부 롤백되어 아무것도 삭제되지 않습니다.', ...json(ref('ApiError'), examples(['DATABASE_ERROR'])) };
+  }
+  const contentRecords = spec.paths['/api/contents/{contentId}/records'];
+  contentRecords.delete = {
+    tags: contentRecords.get.tags,
+    summary: '작품 기록 전체 삭제',
+    description: `내 총평·명장면·회차 기록을 이 작품에 대해 모두 삭제합니다(기록 탭에서 작품 단위 삭제). ${deleteNote} 중간에 실패하면 전부 롤백합니다. 명장면 이미지는 단건 삭제와 같은 규칙으로 커밋 후 정리합니다. 성공하면 archive.inArchive는 항상 false입니다. userId를 보내지 않습니다(토큰 사용자와 다르면 403).`,
+    security: contentRecords.get.security,
+    parameters: [{ $ref: '#/components/parameters/contentId' }],
+    responses: {
+      200: {
+        description: '삭제 성공',
+        ...json({
+          type: 'object', required: ['success', 'contentId', 'deletedCounts', 'archive'],
+          properties: {
+            success: { type: 'boolean', enum: [true] },
+            contentId: { type: 'integer', example: 25 },
+            deletedCounts: {
+              type: 'object', required: ['overallReviewCount', 'sceneRecordCount', 'episodeRecordCount'],
+              properties: { overallReviewCount: { type: 'integer' }, sceneRecordCount: { type: 'integer' }, episodeRecordCount: { type: 'integer' } },
+              example: { overallReviewCount: 1, sceneRecordCount: 2, episodeRecordCount: 3 },
+            },
+            archive: ref('ArchiveState'),
+          },
+        }),
+      },
+      400: { description: 'INVALID_REQUEST: contentId 형식 오류', ...json(ref('ApiError'), examples(['INVALID_REQUEST'])) },
+      401: { description: '인증 필요', ...json(ref('ApiError'), examples(['AUTHENTICATION_REQUIRED'])) },
+      403: { description: 'FORBIDDEN: 요청 userId가 토큰 사용자와 다름', ...json(ref('ApiError'), examples(['FORBIDDEN'])) },
+      404: { description: 'NOT_FOUND: 이 작품에 내 기록이 없음(이미 모두 삭제된 경우 포함)', ...json(ref('ApiError'), examples(['NOT_FOUND'])) },
+      500: { description: 'DB 처리 오류(DATABASE_ERROR). 전부 롤백되어 아무것도 삭제되지 않습니다.', ...json(ref('ApiError'), examples(['DATABASE_ERROR'])) },
+    },
+  };
 };

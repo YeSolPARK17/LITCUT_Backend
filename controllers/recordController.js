@@ -2,6 +2,9 @@ const pool = require('../config/db');
 const errorResponse = require('../utils/errorResponse');
 const databaseError = require('../utils/databaseError');
 const { getCurrentUserId } = require('../utils/currentUser');
+const { logWarning } = require('../utils/logger');
+const { errorCode } = require('../utils/redact');
+const { deleteImage, isSceneImageKey } = require('../services/s3Service');
 
 const toPositiveInteger = (value) => {
   const parsed = Number(value);
@@ -676,39 +679,6 @@ const updateSceneRecord = async (req, res) => {
   }
 };
 
-const deleteSceneRecord = async (req, res) => {
-  const userId = getCurrentUserId(req,res);
-  if (userId === null) return;
-  const sceneRecordId = toPositiveInteger(req.params.sceneRecordId);
-
-  if (!validateRecordId(res, 'sceneRecordId', sceneRecordId)) {
-    return;
-  }
-
-  try {
-    const [result] = await pool.execute(
-      `
-        UPDATE scene_record
-        SET deleted_at = CURRENT_TIMESTAMP
-        WHERE scene_record_id = ?
-          AND user_id = ?
-          AND deleted_at IS NULL
-      `,
-      [sceneRecordId, userId],
-    );
-
-    if (result.affectedRows === 0) {
-      return errorResponse(res, 404, 'NOT_FOUND', 'Scene record was not found.');
-    }
-
-    return res.status(200).json({
-      success: true,
-      sceneRecordId,
-    });
-  } catch (error) {
-    return databaseError(res,error,req);
-  }
-};
 
 const createOverallReview = async (req, res) => {
   const userId = getCurrentUserId(req,res);
@@ -901,39 +871,6 @@ const updateOverallReview = async (req, res) => {
   }
 };
 
-const deleteOverallReview = async (req, res) => {
-  const userId = getCurrentUserId(req,res);
-  if (userId === null) return;
-  const overallReviewId = toPositiveInteger(req.params.overallReviewId);
-
-  if (!validateRecordId(res, 'overallReviewId', overallReviewId)) {
-    return;
-  }
-
-  try {
-    const [result] = await pool.execute(
-      `
-        UPDATE overall_review
-        SET deleted_at = CURRENT_TIMESTAMP
-        WHERE overall_review_id = ?
-          AND user_id = ?
-          AND deleted_at IS NULL
-      `,
-      [overallReviewId, userId],
-    );
-
-    if (result.affectedRows === 0) {
-      return errorResponse(res, 404, 'NOT_FOUND', 'Overall review was not found.');
-    }
-
-    return res.status(200).json({
-      success: true,
-      overallReviewId,
-    });
-  } catch (error) {
-    return databaseError(res,error,req);
-  }
-};
 
 const createEpisodeRecord = async (req, res) => {
   const userId = getCurrentUserId(req,res);
@@ -1173,38 +1110,198 @@ const updateEpisodeRecord = async (req, res) => {
   }
 };
 
-const deleteEpisodeRecord = async (req, res) => {
+
+// ── Record deletion (soft delete) ──
+// Same rules as GET /api/records/contents: any overall review -> COMPLETED, other records only ->
+// IN_PROGRESS, no records -> not in the archive list. Computed from the rows, never stored.
+const readArchiveState = async (db, userId, contentId) => {
+  const [[row]] = await db.execute(
+    `
+      SELECT
+        (SELECT COUNT(*) FROM overall_review WHERE user_id = ? AND content_id = ? AND deleted_at IS NULL) AS overallReviewCount,
+        (SELECT COUNT(*) FROM scene_record WHERE user_id = ? AND content_id = ? AND deleted_at IS NULL) AS sceneRecordCount,
+        (SELECT COUNT(*) FROM episode_record WHERE user_id = ? AND content_id = ? AND deleted_at IS NULL) AS episodeRecordCount
+    `,
+    [userId, contentId, userId, contentId, userId, contentId],
+  );
+  const overallReviewCount = Number(row?.overallReviewCount || 0);
+  const sceneRecordCount = Number(row?.sceneRecordCount || 0);
+  const episodeRecordCount = Number(row?.episodeRecordCount || 0);
+  const inArchive = overallReviewCount + sceneRecordCount + episodeRecordCount > 0;
+
+  return {
+    inArchive,
+    archiveStatus: inArchive ? (overallReviewCount > 0 ? 'COMPLETED' : 'IN_PROGRESS') : null,
+    overallReviewCount,
+    sceneRecordCount,
+    episodeRecordCount,
+  };
+};
+
+// Runs after the DB commit. A failure never fails the request; it is logged for manual cleanup.
+// Only our S3 keys are deleted (device URIs and external URLs are skipped), and only when no other
+// active scene record still points at the same key.
+const removeSceneImages = async (imageUrls) => {
+  for (const key of new Set(imageUrls.filter(isSceneImageKey))) {
+    try {
+      const [[inUse]] = await pool.execute(
+        'SELECT scene_record_id FROM scene_record WHERE image_url = ? AND deleted_at IS NULL LIMIT 1',
+        [key],
+      );
+      if (inUse) continue;
+      await deleteImage(key);
+    } catch (error) {
+      logWarning('scene_image_delete_failed', { imageKey: key, code: errorCode(error), reason: error?.name || null });
+    }
+  }
+};
+
+// Static table/column names only; nothing here comes from a request.
+// Missing, foreign and already deleted records are all the same 404 (no ID probing).
+const deleteOwnedRecord = ({ table, idColumn, idName, notFoundMessage, hasImage = false }) => async (req, res) => {
   const userId = getCurrentUserId(req,res);
   if (userId === null) return;
-  const episodeRecordId = toPositiveInteger(req.params.episodeRecordId);
+  const recordId = toPositiveInteger(req.params[idName]);
 
-  if (!validateRecordId(res, 'episodeRecordId', episodeRecordId)) {
+  if (!validateRecordId(res, idName, recordId)) {
     return;
   }
 
+  let connection;
+  let owned;
+  let archive;
   try {
-    const [result] = await pool.execute(
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+
+    [[owned]] = await connection.execute(
+      `SELECT content_id AS contentId${hasImage ? ', image_url AS imageUrl' : ''}
+         FROM ${table}
+        WHERE ${idColumn} = ? AND user_id = ? AND deleted_at IS NULL
+        FOR UPDATE`,
+      [recordId, userId],
+    );
+    if (!owned) {
+      await connection.rollback();
+      return errorResponse(res, 404, 'NOT_FOUND', notFoundMessage);
+    }
+
+    await connection.execute(
       `
-        UPDATE episode_record
+        UPDATE ${table}
         SET deleted_at = CURRENT_TIMESTAMP
-        WHERE episode_record_id = ?
+        WHERE ${idColumn} = ?
           AND user_id = ?
           AND deleted_at IS NULL
       `,
-      [episodeRecordId, userId],
+      [recordId, userId],
     );
 
-    if (result.affectedRows === 0) {
-      return errorResponse(res, 404, 'NOT_FOUND', 'Episode record was not found.');
+    archive = await readArchiveState(connection, userId, owned.contentId);
+    await connection.commit();
+  } catch (error) {
+    if (connection) await connection.rollback();
+    return databaseError(res,error,req);
+  } finally {
+    connection?.release();
+  }
+
+  if (hasImage) await removeSceneImages([owned.imageUrl]);
+
+  return res.status(200).json({
+    success: true,
+    [idName]: recordId,
+    contentId: Number(owned.contentId),
+    archive,
+  });
+};
+
+const deleteSceneRecord = deleteOwnedRecord({
+  table: 'scene_record', idColumn: 'scene_record_id', idName: 'sceneRecordId',
+  notFoundMessage: 'Scene record was not found.', hasImage: true,
+});
+const deleteOverallReview = deleteOwnedRecord({
+  table: 'overall_review', idColumn: 'overall_review_id', idName: 'overallReviewId',
+  notFoundMessage: 'Overall review was not found.',
+});
+const deleteEpisodeRecord = deleteOwnedRecord({
+  table: 'episode_record', idColumn: 'episode_record_id', idName: 'episodeRecordId',
+  notFoundMessage: 'Episode record was not found.',
+});
+
+// All of the caller's records for one content, in one transaction. Watch status and favorite
+// (user_content_status) are kept: they are not records.
+const deleteContentRecords = async (req, res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
+  const contentId = toPositiveInteger(req.params.contentId);
+
+  if (!validateContentId(res, contentId)) {
+    return;
+  }
+
+  let connection;
+  let sceneImages;
+  let deletedCounts;
+  let archive;
+  try {
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+
+    const lockOwned = (table, extra = '') => connection.execute(
+      `SELECT ${table}_id AS id${extra} FROM ${table}
+        WHERE user_id = ? AND content_id = ? AND deleted_at IS NULL
+        FOR UPDATE`,
+      [userId, contentId],
+    );
+    const [[overallRows], [sceneRows], [episodeRows]] = [
+      await lockOwned('overall_review'),
+      await lockOwned('scene_record', ', image_url AS imageUrl'),
+      await lockOwned('episode_record'),
+    ];
+
+    if (overallRows.length + sceneRows.length + episodeRows.length === 0) {
+      await connection.rollback();
+      return errorResponse(res, 404, 'NOT_FOUND', 'No records were found for this content.');
     }
 
-    return res.status(200).json({
-      success: true,
-      episodeRecordId,
-    });
+    for (const table of ['overall_review', 'scene_record', 'episode_record']) {
+      await connection.execute(
+        `
+          UPDATE ${table}
+          SET deleted_at = CURRENT_TIMESTAMP
+          WHERE user_id = ?
+            AND content_id = ?
+            AND deleted_at IS NULL
+        `,
+        [userId, contentId],
+      );
+    }
+
+    archive = await readArchiveState(connection, userId, contentId);
+    await connection.commit();
+
+    sceneImages = sceneRows.map((row) => row.imageUrl);
+    deletedCounts = {
+      overallReviewCount: overallRows.length,
+      sceneRecordCount: sceneRows.length,
+      episodeRecordCount: episodeRows.length,
+    };
   } catch (error) {
+    if (connection) await connection.rollback();
     return databaseError(res,error,req);
+  } finally {
+    connection?.release();
   }
+
+  await removeSceneImages(sceneImages);
+
+  return res.status(200).json({
+    success: true,
+    contentId,
+    deletedCounts,
+    archive,
+  });
 };
 
 // Static query definitions; no table/column name comes from a request.
@@ -1245,6 +1342,7 @@ module.exports = {
   createEpisodeRecord,
   createOverallReview,
   createSceneRecord,
+  deleteContentRecords,
   deleteEpisodeRecord,
   deleteOverallReview,
   deleteSceneRecord,

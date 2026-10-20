@@ -1,4 +1,4 @@
-const { S3Client, PutObjectCommand, GetObjectCommand } = require('@aws-sdk/client-s3');
+const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const { randomUUID } = require('node:crypto');
 const FileType = require('file-type');
@@ -7,6 +7,11 @@ const REGION = 'us-west-1';
 const BUCKET = 'project13-113-calif-s3';
 
 const s3 = new S3Client({ region: REGION });
+const SCENE_IMAGE_KEY_PATTERN = /^scene-images\/[0-9a-f-]{36}\.(jpg|png|webp)$/;
+const DELETE_TIMEOUT_MS = 5000;
+
+// image_url can also hold a device URI or an external URL; only our S3 keys match.
+const isSceneImageKey = (key) => typeof key === 'string' && SCENE_IMAGE_KEY_PATTERN.test(key);
 
 const allowedTypes = {
   'image/jpeg': 'jpg',
@@ -72,4 +77,19 @@ async function getImageUrl(key) {
   });
 }
 
-module.exports = { uploadImage, getImageUrl };// S3 이미지 임시 접근 URL 생성
+// 명장면 이미지 삭제(기록 삭제 후 정리용)
+async function deleteImage(key) {
+  if (!isSceneImageKey(key)) {
+    throw new Error('올바르지 않은 이미지 키입니다.');
+  }
+
+  await s3.send(
+    new DeleteObjectCommand({
+      Bucket: BUCKET,
+      Key: key,
+    }),
+    { abortSignal: AbortSignal.timeout(DELETE_TIMEOUT_MS) }
+  );
+}
+
+module.exports = { uploadImage, getImageUrl, deleteImage, isSceneImageKey };// S3 이미지 임시 접근 URL 생성

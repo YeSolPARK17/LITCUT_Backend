@@ -3,7 +3,7 @@
   "info": {
     "title": "Binge API",
     "version": "1.0.0",
-    "description": "Binge(LITCUT) 영화·드라마 감상 기록 앱의 REST API입니다. **이 페이지 하나로 요청·응답 형식과 화면 흐름을 확인할 수 있습니다.** 각 API 설명의 「프론트 안내」에 호출 시점과 부수 효과를 적었습니다.\n\n### 1. 시작하기\n\n| 항목 | 내용 |\n| --- | --- |\n| 서버 주소 | QA 배포 `http://52.53.12.26:3000` · API는 `/api/...` · 이 문서는 `/api-docs`, JSON은 `/api-docs.json` |\n| 로그인 | ① 카카오 SDK accessToken으로 `POST /api/auth/social/kakao` → ② 기존 회원이면 `accessToken`·`refreshToken` 바로 발급, 처음이면 `requiresSignup: true`와 `socialSignupToken` → ③ `POST /api/auth/social/signup`(socialSignupToken + nickname) → 토큰 발급(201) |\n| 인증 헤더 | `Authorization: Bearer <accessToken>`. 이 페이지에서는 오른쪽 위 **Authorize** 버튼에 accessToken 값만 넣습니다(`Bearer ` 접두어 없이) |\n| 토큰 만료 | accessToken 만료는 응답의 `expiresIn`(초) 참고. 401 `INVALID_ACCESS_TOKEN`이면 `POST /api/auth/token/refresh`로 새 토큰 쌍을 받고 **한 번만** 재시도. refreshToken은 1회용이라 새로 받은 값으로 바꿔 저장합니다. refresh도 401이면 로그인 화면으로 |\n| 사용자 식별 | 서버는 토큰으로만 사용자를 식별합니다. `userId`를 보내지 않습니다(보내면 토큰 사용자와 같아야 하며 다르면 403 `USER_ID_MISMATCH`) |\n| ID 형식 | 온보딩·최근 본 콘텐츠·회원 `id`는 문자열입니다. `contentId`는 **내부 DB ID**, `tmdbId`는 TMDB ID로 서로 다릅니다 |\n\n### 2. 화면 흐름\n\n| 시점 | 호출 | 다음 화면 |\n| --- | --- | --- |\n| 로그인·가입 직후, 앱 재시작 시 | `GET /api/onboarding` → 응답 `status` | `REQUIRED` → 온보딩 설문 · `COMPLETED`·`LEGACY_SKIPPED`(기존 회원) → 홈 |\n| 온보딩 설문 | `GET /api/onboarding/options` → `PUT /api/onboarding` | PUT 성공(`COMPLETED`) 후에만 홈으로 |\n| 홈 | `GET /api/home` | 응답 `onboardingStatus`는 참고용(`UNAVAILABLE` = 온보딩 정보를 읽지 못함, 인기 추천으로 대체) |\n| 작품 상세 | `GET /api/contents/{contentType}/{contentId}/detail` → 표시 후 `PUT /api/contents/{contentId}/view-history` | — |\n| 탈퇴 후 | 같은 카카오 계정으로 로그인 | 새 회원 가입 → 온보딩 `REQUIRED`로 **다시 표시** |\n\n**홈 추천 출처** (`recommendationSources`는 섹션 첫 카드의 출처, 카드별 출처는 `recommendationSource`)\n\n| 값 | 의미 |\n| --- | --- |\n| `ONBOARDING_PREFERENCE` | 온보딩 완료 사용자의 선호 장르·OTT와 맞는 작품. 카드 `reason`에 이유 문자열 |\n| `POPULAR_FALLBACK` | 인기순 대체 추천(`reason`은 null). 한 섹션 안에서 선호 추천과 섞일 수 있음 |\n| `EMPTY` | 그 섹션에 보여 줄 추천이 없음 |\n| `ALGORITHM` | 예약 값. 현재는 오지 않음. 모르는 값은 인기 추천처럼 처리 |\n\n### 3. 기능별 호출 시점\n\n| 기능 | 호출 | 언제 / 부수 효과 |\n| --- | --- | --- |\n| 최근 본 콘텐츠 저장 | `PUT /api/contents/{contentId}/view-history` | 상세 화면 표시 성공 후 1회, 상세 응답의 `content.contentId`(내부 ID)로. 실패해도 상세 화면은 유지 |\n| 최근 본 콘텐츠 목록 | `GET /api/recent-contents?limit=20` | 마이페이지. 좋아요 목록과 별개 |\n| 좋아요 | `PUT /api/contents/{contentId}/user-state` `{\"isFavorite\": true}` | 하트 탭. 그 작품에 상태가 없으면 **`WANT_TO_WATCH`(보고싶어요) 상태가 함께 생깁니다**. 좋아요를 취소해도 그 상태는 남습니다 |\n| 좋아요(TMDB ID만 있을 때) | `PUT /api/contents/tmdb/{contentType}/{tmdbId}/user-state` | 미등록 작품을 등록한 뒤 저장. 응답 `contentId`가 내부 ID |\n| 좋아요 목록 | `GET /api/favorites` | 마이페이지. 페이지 나누기 없음 |\n| 내 정보 수정 | `PATCH /api/auth/me` | 바뀐 필드만 전송. 응답으로 화면 갱신 |\n| 탈퇴 | `DELETE /api/auth/me` | 이후 기존 토큰 모두 401. 기기 저장 데이터 삭제 후 시작 화면으로 |\n\n### 4. 정책\n\n- **최근 본 콘텐츠**: 최근 30일만 표시, 계정당 최대 100개(넘으면 오래된 것부터 삭제), 같은 작품은 한 줄(다시 보면 맨 위로), 탈퇴 시 삭제, 30일이 지난 기록은 매일 서버에서 삭제. 서버에서 기능이 꺼져 있으면 503 `RECENT_CONTENT_DISABLED`\n- **온보딩 장르·OTT 목록**: 서버가 **이름순**으로 보냅니다. 화면 순서가 필요하면 앱에서 정렬하세요. 분위기는 서버가 화면 순서로 보냅니다\n- 이미 기록·좋아요(상태 있음)한 작품과 온보딩 관심 작품은 홈 추천에서 빠집니다\n\n### 5. 공통 오류 형식\n\n`{ \"success\": false, \"code\": \"AUTHENTICATION_REQUIRED\", \"message\": \"...\" }` — 분기는 `code`로 하고 `message`는 화면에 그대로 쓰지 않습니다.\n\n| code | HTTP | 뜻 / 처리 |\n| --- | --- | --- |\n| `AUTHENTICATION_REQUIRED` | 401 | 토큰 없음·형식 오류 → 로그인 |\n| `INVALID_ACCESS_TOKEN` | 401 | 만료·폐기·탈퇴 계정 → refresh 후 1회 재시도 |\n| `INVALID_REFRESH_TOKEN` | 401 | refresh 실패 → 로그인 화면 |\n| `USER_ID_MISMATCH` | 403 | 보낸 userId가 토큰과 다름 → userId를 보내지 않기 |\n| `INVALID_REQUEST`, `INVALID_JSON` | 400 | 요청 형식 오류(앱 버그) |\n| `NOT_FOUND` | 404 | 없거나 삭제된 리소스 |\n| `RESOURCE_CONFLICT`, `NICKNAME_UNAVAILABLE` | 409 | 중복·충돌 |\n| `RATE_LIMITED` | 429 | 잠시 후 재시도 |\n| `RECENT_CONTENT_DISABLED` | 503 | 최근 본 콘텐츠 기능 꺼짐 → \"준비 중\" |\n| `UPSTREAM_API_ERROR` | 502 | TMDB 등 외부 조회 실패 → 재시도 |\n| `DATABASE_ERROR`, `INTERNAL_SERVER_ERROR` | 500 | 서버 오류 → 재시도 안내 |\n\n### 6. 변경 이력\n\n| 날짜 | 내용 |\n| --- | --- |\n| 2026-10-20 | **작품 상세 TMDB 개선**: `content.ageRating`·`overviewLanguage`·`totalEpisodes` 추가, `seasons`에서 스페셜(0) 제외, 빈 `overview`는 null. 영상은 공식 YouTube 영상만(`key`·`webUrl`·`appUrlAndroid`·`appUrlIos` 추가, YouTube 검색 대체 제거, `source`는 TMDB/NONE). OTT에 `linkUrl`·`type` 추가, `watchUrl`에 같은 값이 채워짐 |\n| 2026-10-17 | **`GET /api/videos` 계약 변경**: `contentId`는 내부 ID(이전엔 TMDB ID로 잘못 처리), 이전 방식은 `tmdbId`+`contentType`. TMDB 영상이 없으면 서버가 YouTube 검색으로 자동 대체. 응답 항목 형식 통일(`Video`), 상세 응답에 `videosSource` 추가 |\n| 2026-10-17 | 최근 본 콘텐츠 API 추가(`/api/recent-contents`, `view-history`), 좋아요 호출 안내, Swagger 설명 한글화, 이 안내 섹션 추가 |\n| 2026-10-16 | 온보딩 API 3종, 내 정보 수정(`PATCH /api/auth/me`)·탈퇴(`DELETE /api/auth/me`), 홈 추천 출처 변경(`STORED_RECOMMENDATION` 제거 → `ONBOARDING_PREFERENCE`·`POPULAR_FALLBACK`), 홈 `onboardingStatus` 추가, 홈·온보딩·회원 API Bearer 필수 |"
+    "description": "Binge(LITCUT) 영화·드라마 감상 기록 앱의 REST API입니다. **이 페이지 하나로 요청·응답 형식과 화면 흐름을 확인할 수 있습니다.** 각 API 설명의 「프론트 안내」에 호출 시점과 부수 효과를 적었습니다.\n\n### 1. 시작하기\n\n| 항목 | 내용 |\n| --- | --- |\n| 서버 주소 | QA 배포 `http://52.53.12.26:3000` · API는 `/api/...` · 이 문서는 `/api-docs`, JSON은 `/api-docs.json` |\n| 로그인 | ① 카카오 SDK accessToken으로 `POST /api/auth/social/kakao` → ② 기존 회원이면 `accessToken`·`refreshToken` 바로 발급, 처음이면 `requiresSignup: true`와 `socialSignupToken` → ③ `POST /api/auth/social/signup`(socialSignupToken + nickname) → 토큰 발급(201) |\n| 인증 헤더 | `Authorization: Bearer <accessToken>`. 이 페이지에서는 오른쪽 위 **Authorize** 버튼에 accessToken 값만 넣습니다(`Bearer ` 접두어 없이) |\n| 토큰 만료 | accessToken 만료는 응답의 `expiresIn`(초) 참고. 401 `INVALID_ACCESS_TOKEN`이면 `POST /api/auth/token/refresh`로 새 토큰 쌍을 받고 **한 번만** 재시도. refreshToken은 1회용이라 새로 받은 값으로 바꿔 저장합니다. refresh도 401이면 로그인 화면으로 |\n| 사용자 식별 | 서버는 토큰으로만 사용자를 식별합니다. `userId`를 보내지 않습니다(보내면 토큰 사용자와 같아야 하며 다르면 403 `USER_ID_MISMATCH`) |\n| ID 형식 | 온보딩·최근 본 콘텐츠·회원 `id`는 문자열입니다. `contentId`는 **내부 DB ID**, `tmdbId`는 TMDB ID로 서로 다릅니다 |\n\n### 2. 화면 흐름\n\n| 시점 | 호출 | 다음 화면 |\n| --- | --- | --- |\n| 로그인·가입 직후, 앱 재시작 시 | `GET /api/onboarding` → 응답 `status` | `REQUIRED` → 온보딩 설문 · `COMPLETED`·`LEGACY_SKIPPED`(기존 회원) → 홈 |\n| 온보딩 설문 | `GET /api/onboarding/options` → `PUT /api/onboarding` | PUT 성공(`COMPLETED`) 후에만 홈으로 |\n| 홈 | `GET /api/home` | 응답 `onboardingStatus`는 참고용(`UNAVAILABLE` = 온보딩 정보를 읽지 못함, 인기 추천으로 대체) |\n| 작품 상세 | `GET /api/contents/{contentType}/{contentId}/detail` → 표시 후 `PUT /api/contents/{contentId}/view-history` | — |\n| 탈퇴 후 | 같은 카카오 계정으로 로그인 | 새 회원 가입 → 온보딩 `REQUIRED`로 **다시 표시** |\n\n**홈 추천 출처** (`recommendationSources`는 섹션 첫 카드의 출처, 카드별 출처는 `recommendationSource`)\n\n| 값 | 의미 |\n| --- | --- |\n| `ONBOARDING_PREFERENCE` | 온보딩 완료 사용자의 선호 장르·OTT와 맞는 작품. 카드 `reason`에 이유 문자열 |\n| `POPULAR_FALLBACK` | 인기순 대체 추천(`reason`은 null). 한 섹션 안에서 선호 추천과 섞일 수 있음 |\n| `EMPTY` | 그 섹션에 보여 줄 추천이 없음 |\n| `ALGORITHM` | 예약 값. 현재는 오지 않음. 모르는 값은 인기 추천처럼 처리 |\n\n### 3. 기능별 호출 시점\n\n| 기능 | 호출 | 언제 / 부수 효과 |\n| --- | --- | --- |\n| 최근 본 콘텐츠 저장 | `PUT /api/contents/{contentId}/view-history` | 상세 화면 표시 성공 후 1회, 상세 응답의 `content.contentId`(내부 ID)로. 실패해도 상세 화면은 유지 |\n| 최근 본 콘텐츠 목록 | `GET /api/recent-contents?limit=20` | 마이페이지. 좋아요 목록과 별개 |\n| 좋아요 | `PUT /api/contents/{contentId}/user-state` `{\"isFavorite\": true}` | 하트 탭. 그 작품에 상태가 없으면 **`WANT_TO_WATCH`(보고싶어요) 상태가 함께 생깁니다**. 좋아요를 취소해도 그 상태는 남습니다 |\n| 좋아요(TMDB ID만 있을 때) | `PUT /api/contents/tmdb/{contentType}/{tmdbId}/user-state` | 미등록 작품을 등록한 뒤 저장. 응답 `contentId`가 내부 ID |\n| 좋아요 목록 | `GET /api/favorites` | 마이페이지. 페이지 나누기 없음 |\n| 내 정보 수정 | `PATCH /api/auth/me` | 바뀐 필드만 전송. 응답으로 화면 갱신 |\n| 탈퇴 | `DELETE /api/auth/me` | 이후 기존 토큰 모두 401. 기기 저장 데이터 삭제 후 시작 화면으로 |\n\n### 4. 정책\n\n- **최근 본 콘텐츠**: 최근 30일만 표시, 계정당 최대 100개(넘으면 오래된 것부터 삭제), 같은 작품은 한 줄(다시 보면 맨 위로), 탈퇴 시 삭제, 30일이 지난 기록은 매일 서버에서 삭제. 서버에서 기능이 꺼져 있으면 503 `RECENT_CONTENT_DISABLED`\n- **온보딩 장르·OTT 목록**: 서버가 **이름순**으로 보냅니다. 화면 순서가 필요하면 앱에서 정렬하세요. 분위기는 서버가 화면 순서로 보냅니다\n- 이미 기록·좋아요(상태 있음)한 작품과 온보딩 관심 작품은 홈 추천에서 빠집니다\n\n### 5. 공통 오류 형식\n\n`{ \"success\": false, \"code\": \"AUTHENTICATION_REQUIRED\", \"message\": \"...\" }` — 분기는 `code`로 하고 `message`는 화면에 그대로 쓰지 않습니다.\n\n| code | HTTP | 뜻 / 처리 |\n| --- | --- | --- |\n| `AUTHENTICATION_REQUIRED` | 401 | 토큰 없음·형식 오류 → 로그인 |\n| `INVALID_ACCESS_TOKEN` | 401 | 만료·폐기·탈퇴 계정 → refresh 후 1회 재시도 |\n| `INVALID_REFRESH_TOKEN` | 401 | refresh 실패 → 로그인 화면 |\n| `USER_ID_MISMATCH` | 403 | 보낸 userId가 토큰과 다름 → userId를 보내지 않기 |\n| `INVALID_REQUEST`, `INVALID_JSON` | 400 | 요청 형식 오류(앱 버그) |\n| `NOT_FOUND` | 404 | 없거나 삭제된 리소스 |\n| `RESOURCE_CONFLICT`, `NICKNAME_UNAVAILABLE` | 409 | 중복·충돌 |\n| `RATE_LIMITED` | 429 | 잠시 후 재시도 |\n| `RECENT_CONTENT_DISABLED` | 503 | 최근 본 콘텐츠 기능 꺼짐 → \"준비 중\" |\n| `UPSTREAM_API_ERROR` | 502 | TMDB 등 외부 조회 실패 → 재시도 |\n| `DATABASE_ERROR`, `INTERNAL_SERVER_ERROR` | 500 | 서버 오류 → 재시도 안내 |\n\n### 6. 변경 이력\n\n| 날짜 | 내용 |\n| --- | --- |\n| 2026-10-21 | **기록 삭제**: 명장면·총평·회차 기록 단건 삭제 응답에 `contentId`·`archive`(바뀐 기록 상태) 추가, 작품 기록 전체 삭제 `DELETE /api/contents/{contentId}/records` 추가 |\n| 2026-10-20 | **작품 상세 TMDB 개선**: `content.ageRating`·`overviewLanguage`·`totalEpisodes` 추가, `seasons`에서 스페셜(0) 제외, 빈 `overview`는 null. 영상은 공식 YouTube 영상만(`key`·`webUrl`·`appUrlAndroid`·`appUrlIos` 추가, YouTube 검색 대체 제거, `source`는 TMDB/NONE). OTT에 `linkUrl`·`type` 추가, `watchUrl`에 같은 값이 채워짐 |\n| 2026-10-17 | **`GET /api/videos` 계약 변경**: `contentId`는 내부 ID(이전엔 TMDB ID로 잘못 처리), 이전 방식은 `tmdbId`+`contentType`. TMDB 영상이 없으면 서버가 YouTube 검색으로 자동 대체. 응답 항목 형식 통일(`Video`), 상세 응답에 `videosSource` 추가 |\n| 2026-10-17 | 최근 본 콘텐츠 API 추가(`/api/recent-contents`, `view-history`), 좋아요 호출 안내, Swagger 설명 한글화, 이 안내 섹션 추가 |\n| 2026-10-16 | 온보딩 API 3종, 내 정보 수정(`PATCH /api/auth/me`)·탈퇴(`DELETE /api/auth/me`), 홈 추천 출처 변경(`STORED_RECOMMENDATION` 제거 → `ONBOARDING_PREFERENCE`·`POPULAR_FALLBACK`), 홈 `onboardingStatus` 추가, 홈·온보딩·회원 API Bearer 필수 |"
   },
   "servers": [
     {
@@ -1526,6 +1526,175 @@
             "bearerAuth": []
           }
         ]
+      },
+      "delete": {
+        "tags": [
+          "감상 기록"
+        ],
+        "summary": "작품 기록 전체 삭제",
+        "description": "내 총평·명장면·회차 기록을 이 작품에 대해 모두 삭제합니다(기록 탭에서 작품 단위 삭제). 소프트 삭제(deleted_at)이며 감정 선택은 그대로 남지만 어디서도 조회되지 않습니다. 삭제와 상태 재계산은 한 트랜잭션입니다. 시청 상태·좋아요(user-state)는 바뀌지 않습니다. 중간에 실패하면 전부 롤백합니다. 명장면 이미지는 단건 삭제와 같은 규칙으로 커밋 후 정리합니다. 성공하면 archive.inArchive는 항상 false입니다. userId를 보내지 않습니다(토큰 사용자와 다르면 403).\n\n**프론트 안내** 기록 탭에서 작품 단위로 삭제할 때 호출합니다. 성공하면 그 작품을 목록에서 뺍니다(`archive.inArchive`는 항상 false). 시청 상태·좋아요는 남습니다. 404는 지울 기록이 없는 것이므로 목록에서 빼고 새로고침합니다.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/contentId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "삭제 성공",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "contentId",
+                    "deletedCounts",
+                    "archive"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "contentId": {
+                      "type": "integer",
+                      "example": 25
+                    },
+                    "deletedCounts": {
+                      "type": "object",
+                      "required": [
+                        "overallReviewCount",
+                        "sceneRecordCount",
+                        "episodeRecordCount"
+                      ],
+                      "properties": {
+                        "overallReviewCount": {
+                          "type": "integer"
+                        },
+                        "sceneRecordCount": {
+                          "type": "integer"
+                        },
+                        "episodeRecordCount": {
+                          "type": "integer"
+                        }
+                      },
+                      "example": {
+                        "overallReviewCount": 1,
+                        "sceneRecordCount": 2,
+                        "episodeRecordCount": 3
+                      }
+                    },
+                    "archive": {
+                      "$ref": "#/components/schemas/ArchiveState"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST: contentId 형식 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "INVALID_REQUEST": {
+                    "value": {
+                      "success": false,
+                      "code": "INVALID_REQUEST",
+                      "message": "INVALID_REQUEST"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "인증 필요",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "AUTHENTICATION_REQUIRED": {
+                    "value": {
+                      "success": false,
+                      "code": "AUTHENTICATION_REQUIRED",
+                      "message": "AUTHENTICATION_REQUIRED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "FORBIDDEN: 요청 userId가 토큰 사용자와 다름",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "FORBIDDEN": {
+                    "value": {
+                      "success": false,
+                      "code": "FORBIDDEN",
+                      "message": "FORBIDDEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND: 이 작품에 내 기록이 없음(이미 모두 삭제된 경우 포함)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "success": false,
+                      "code": "NOT_FOUND",
+                      "message": "NOT_FOUND"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "DB 처리 오류(DATABASE_ERROR). 전부 롤백되어 아무것도 삭제되지 않습니다.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "DATABASE_ERROR": {
+                    "value": {
+                      "success": false,
+                      "code": "DATABASE_ERROR",
+                      "message": "DATABASE_ERROR"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/contents/{contentId}/scene-records": {
@@ -1727,7 +1896,7 @@
           "명장면 기록"
         ],
         "summary": "명장면 기록 삭제",
-        "description": "JWT로 인증된 사용자만 대상으로 합니다. 기존 userId 파라미터는 보내지 않아도 되며, 토큰 사용자와 다르면 403을 반환합니다. 다른 사용자의 기록과 존재하지 않는 기록은 모두 404를 반환합니다.",
+        "description": "JWT로 인증된 사용자만 대상으로 합니다. 기존 userId 파라미터는 보내지 않아도 되며, 토큰 사용자와 다르면 403을 반환합니다. 다른 사용자의 기록과 존재하지 않는 기록은 모두 404를 반환합니다. 명장면 1개를 삭제하고, 응답 archive에 바뀐 기록 상태를 담습니다. 소프트 삭제(deleted_at)이며 감정 선택은 그대로 남지만 어디서도 조회되지 않습니다. 삭제와 상태 재계산은 한 트랜잭션입니다. 시청 상태·좋아요(user-state)는 바뀌지 않습니다. imageUrl이 서버 S3 키(scene-images/...)이면 커밋 후 파일도 지웁니다. 다른 기록이 같은 키를 쓰면 지우지 않고, 파일 삭제가 실패해도 200입니다(서버 경고 로그). 기기 사진 URI·외부 URL은 건드리지 않습니다.\n\n**프론트 안내** 명장면 1개 삭제(확인 창 후). 응답 `archive`로 화면을 갱신합니다: `inArchive`가 false면 기록 탭 목록에서 작품을 빼고, `archiveStatus`가 바뀌면 기록 중/기록 완료 탭을 옮깁니다. 404는 이미 삭제된 것이므로 목록에서 지우고 새로고침합니다.",
         "parameters": [
           {
             "$ref": "#/components/parameters/sceneRecordId"
@@ -1735,19 +1904,54 @@
         ],
         "responses": {
           "200": {
-            "description": "명장면 기록 삭제 성공",
+            "description": "삭제 성공",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
+                  "required": [
+                    "success",
+                    "sceneRecordId",
+                    "contentId",
+                    "archive"
+                  ],
                   "properties": {
                     "success": {
                       "type": "boolean",
-                      "example": true
+                      "enum": [
+                        true
+                      ]
                     },
                     "sceneRecordId": {
                       "type": "integer",
-                      "example": 10
+                      "example": 14
+                    },
+                    "contentId": {
+                      "type": "integer",
+                      "description": "내부 콘텐츠 ID",
+                      "example": 25
+                    },
+                    "archive": {
+                      "$ref": "#/components/schemas/ArchiveState"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST: sceneRecordId 형식 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "INVALID_REQUEST": {
+                    "value": {
+                      "success": false,
+                      "code": "INVALID_REQUEST",
+                      "message": "INVALID_REQUEST"
                     }
                   }
                 }
@@ -1761,10 +1965,42 @@
             "description": "요청한 사용자 ID가 JWT 인증 사용자와 다름"
           },
           "404": {
-            "description": "기록을 찾을 수 없음"
+            "description": "NOT_FOUND: 없는 기록, 다른 사용자의 기록, 이미 삭제된 기록(모두 같은 응답)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "success": false,
+                      "code": "NOT_FOUND",
+                      "message": "NOT_FOUND"
+                    }
+                  }
+                }
+              }
+            }
           },
           "500": {
-            "description": "서버 오류"
+            "description": "DB 처리 오류(DATABASE_ERROR). 전부 롤백되어 아무것도 삭제되지 않습니다.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "DATABASE_ERROR": {
+                    "value": {
+                      "success": false,
+                      "code": "DATABASE_ERROR",
+                      "message": "DATABASE_ERROR"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "x-access-policy": "OWNER_ONLY",
@@ -2208,7 +2444,7 @@
           "총평"
         ],
         "summary": "총평 삭제",
-        "description": "JWT로 인증된 사용자만 대상으로 합니다. 기존 userId 파라미터는 보내지 않아도 되며, 토큰 사용자와 다르면 403을 반환합니다. 다른 사용자의 기록과 존재하지 않는 기록은 모두 404를 반환합니다.",
+        "description": "JWT로 인증된 사용자만 대상으로 합니다. 기존 userId 파라미터는 보내지 않아도 되며, 토큰 사용자와 다르면 403을 반환합니다. 다른 사용자의 기록과 존재하지 않는 기록은 모두 404를 반환합니다. 총평 1개를 삭제하고, 응답 archive에 바뀐 기록 상태를 담습니다. 소프트 삭제(deleted_at)이며 감정 선택은 그대로 남지만 어디서도 조회되지 않습니다. 삭제와 상태 재계산은 한 트랜잭션입니다. 시청 상태·좋아요(user-state)는 바뀌지 않습니다.\n\n**프론트 안내** 총평 1개 삭제. 남은 총평이 없으면 `archive.archiveStatus`가 IN_PROGRESS(기록 중)로 바뀝니다. 그 밖의 처리는 명장면 삭제와 같습니다.",
         "parameters": [
           {
             "$ref": "#/components/parameters/overallReviewId"
@@ -2216,19 +2452,54 @@
         ],
         "responses": {
           "200": {
-            "description": "총평 삭제 성공",
+            "description": "삭제 성공",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
+                  "required": [
+                    "success",
+                    "overallReviewId",
+                    "contentId",
+                    "archive"
+                  ],
                   "properties": {
                     "success": {
                       "type": "boolean",
-                      "example": true
+                      "enum": [
+                        true
+                      ]
                     },
                     "overallReviewId": {
                       "type": "integer",
-                      "example": 5
+                      "example": 14
+                    },
+                    "contentId": {
+                      "type": "integer",
+                      "description": "내부 콘텐츠 ID",
+                      "example": 25
+                    },
+                    "archive": {
+                      "$ref": "#/components/schemas/ArchiveState"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST: overallReviewId 형식 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "INVALID_REQUEST": {
+                    "value": {
+                      "success": false,
+                      "code": "INVALID_REQUEST",
+                      "message": "INVALID_REQUEST"
                     }
                   }
                 }
@@ -2242,10 +2513,42 @@
             "description": "요청한 사용자 ID가 JWT 인증 사용자와 다름"
           },
           "404": {
-            "description": "총평을 찾을 수 없음"
+            "description": "NOT_FOUND: 없는 기록, 다른 사용자의 기록, 이미 삭제된 기록(모두 같은 응답)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "success": false,
+                      "code": "NOT_FOUND",
+                      "message": "NOT_FOUND"
+                    }
+                  }
+                }
+              }
+            }
           },
           "500": {
-            "description": "서버 오류"
+            "description": "DB 처리 오류(DATABASE_ERROR). 전부 롤백되어 아무것도 삭제되지 않습니다.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "DATABASE_ERROR": {
+                    "value": {
+                      "success": false,
+                      "code": "DATABASE_ERROR",
+                      "message": "DATABASE_ERROR"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "x-access-policy": "OWNER_ONLY",
@@ -2465,7 +2768,7 @@
           "회차 기록"
         ],
         "summary": "회차 기록 삭제",
-        "description": "JWT로 인증된 사용자만 대상으로 합니다. 기존 userId 파라미터는 보내지 않아도 되며, 토큰 사용자와 다르면 403을 반환합니다. 다른 사용자의 기록과 존재하지 않는 기록은 모두 404를 반환합니다.",
+        "description": "JWT로 인증된 사용자만 대상으로 합니다. 기존 userId 파라미터는 보내지 않아도 되며, 토큰 사용자와 다르면 403을 반환합니다. 다른 사용자의 기록과 존재하지 않는 기록은 모두 404를 반환합니다. 회차 기록 1개를 삭제하고, 응답 archive에 바뀐 기록 상태를 담습니다. 소프트 삭제(deleted_at)이며 감정 선택은 그대로 남지만 어디서도 조회되지 않습니다. 삭제와 상태 재계산은 한 트랜잭션입니다. 시청 상태·좋아요(user-state)는 바뀌지 않습니다.\n\n**프론트 안내** 회차 기록 1개 삭제. 처리는 명장면 삭제와 같습니다.",
         "parameters": [
           {
             "$ref": "#/components/parameters/episodeRecordId"
@@ -2473,19 +2776,54 @@
         ],
         "responses": {
           "200": {
-            "description": "회차 기록 삭제 성공",
+            "description": "삭제 성공",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
+                  "required": [
+                    "success",
+                    "episodeRecordId",
+                    "contentId",
+                    "archive"
+                  ],
                   "properties": {
                     "success": {
                       "type": "boolean",
-                      "example": true
+                      "enum": [
+                        true
+                      ]
                     },
                     "episodeRecordId": {
                       "type": "integer",
-                      "example": 8
+                      "example": 14
+                    },
+                    "contentId": {
+                      "type": "integer",
+                      "description": "내부 콘텐츠 ID",
+                      "example": 25
+                    },
+                    "archive": {
+                      "$ref": "#/components/schemas/ArchiveState"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_REQUEST: episodeRecordId 형식 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "INVALID_REQUEST": {
+                    "value": {
+                      "success": false,
+                      "code": "INVALID_REQUEST",
+                      "message": "INVALID_REQUEST"
                     }
                   }
                 }
@@ -2499,10 +2837,42 @@
             "description": "요청한 사용자 ID가 JWT 인증 사용자와 다름"
           },
           "404": {
-            "description": "회차 기록을 찾을 수 없음"
+            "description": "NOT_FOUND: 없는 기록, 다른 사용자의 기록, 이미 삭제된 기록(모두 같은 응답)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "NOT_FOUND": {
+                    "value": {
+                      "success": false,
+                      "code": "NOT_FOUND",
+                      "message": "NOT_FOUND"
+                    }
+                  }
+                }
+              }
+            }
           },
           "500": {
-            "description": "서버 오류"
+            "description": "DB 처리 오류(DATABASE_ERROR). 전부 롤백되어 아무것도 삭제되지 않습니다.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "DATABASE_ERROR": {
+                    "value": {
+                      "success": false,
+                      "code": "DATABASE_ERROR",
+                      "message": "DATABASE_ERROR"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "x-access-policy": "OWNER_ONLY",
@@ -9358,6 +9728,51 @@
           "hasNext": {
             "type": "boolean"
           }
+        }
+      },
+      "ArchiveState": {
+        "type": "object",
+        "required": [
+          "inArchive",
+          "archiveStatus",
+          "overallReviewCount",
+          "sceneRecordCount",
+          "episodeRecordCount"
+        ],
+        "description": "삭제 직후 이 작품의 내 기록 상태. GET /api/records/contents의 archiveStatus와 같은 규칙입니다(남은 총평이 1개 이상이면 COMPLETED, 명장면·회차만 있으면 IN_PROGRESS, 기록이 없으면 목록에서 빠짐).",
+        "properties": {
+          "inArchive": {
+            "type": "boolean",
+            "description": "false면 기록 탭 목록에서 이 작품을 뺍니다."
+          },
+          "archiveStatus": {
+            "type": "string",
+            "enum": [
+              "COMPLETED",
+              "IN_PROGRESS"
+            ],
+            "nullable": true,
+            "description": "inArchive가 false면 null"
+          },
+          "overallReviewCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sceneRecordCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "episodeRecordCount": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "example": {
+          "inArchive": true,
+          "archiveStatus": "IN_PROGRESS",
+          "overallReviewCount": 0,
+          "sceneRecordCount": 1,
+          "episodeRecordCount": 2
         }
       }
     },
