@@ -20,6 +20,13 @@ test('social signup has no verified phone timestamp; phone signup binds verified
   assert.match(calls[2].options.sql,/\(name,nickname,email,phone,/);
   assert.deepEqual(calls[2].args,[null,'kakao','a@example.test',null,null,null,null,null]);
 });
+test('email ownership check does not depend on the active_email generated column',async()=>{
+  const calls=[];const repo=createAuthRepository({async execute(options,args){calls.push({options,args});return [[]];}});
+  assert.equal(await repo.userByActiveEmail('a@example.test'),null);
+  assert.match(calls[0].options.sql,/WHERE email = \? AND deleted_at IS NULL/);
+  assert.doesNotMatch(calls[0].options.sql,/active_email/);
+  assert.deepEqual(calls[0].args,['a@example.test']);
+});
 test('auth transactions commit successful work, roll back errors, always release',async()=>{
   const events=[];const connection={async beginTransaction(){events.push('begin');},async commit(){events.push('commit');},async rollback(){events.push('rollback');},release(){events.push('release');}};
   const repo=createAuthRepository({async getConnection(){return connection;}});

@@ -38,7 +38,9 @@ const createAuthRepository = (pool, { recentContentEnabled = () => process.env.R
     addSocial: (uid,provider,id,db) => execute('INSERT INTO user_social_account(user_id,provider,provider_user_id) VALUES (?,?,?)',[uid,provider,id],db),
     // email column: scripts/migrations/20261021-social-email-and-scene-end-time.sql
     addGrant: (hash,provider,id,expiry,db,email=null) => execute('INSERT INTO auth_social_grant(token_hash,provider,provider_user_id,email,expires_at) VALUES (?,?,?,?,?)',[hash,provider,id,email,expiry],db),
-    userByActiveEmail: (email,db) => one('SELECT user_id FROM `user` WHERE active_email = ?',[email],db),
+    // Same rule as the active_email unique key, without depending on that generated column
+    // (it exists in schema.sql but no migration creates it on older databases).
+    userByActiveEmail: (email,db) => one('SELECT user_id FROM `user` WHERE email = ? AND deleted_at IS NULL LIMIT 1',[email],db),
     setEmailIfEmpty: (uid,email,db) => execute("UPDATE `user` SET email=? WHERE user_id=? AND (email IS NULL OR email='') AND status='ACTIVE' AND deleted_at IS NULL",[email,uid],db),
     grant: (hash,db) => one('SELECT * FROM auth_social_grant WHERE token_hash=? FOR UPDATE',[hash],db),
     useGrant: (hash,db) => execute('UPDATE auth_social_grant SET consumed=true WHERE token_hash=?',[hash],db),
