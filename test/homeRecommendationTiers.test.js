@@ -32,10 +32,11 @@ const makeRepository = ({ onboarding = () => [], popular = () => [] } = {}) => {
 
 // The TMDB Korean popular tier is covered in homeColdStart.test.js; here it yields nothing.
 const noKoreanPopular = { getContentIds: async () => [] };
-const homeFor = (repository, onboarding) => getHomeView({ userId: 7, repository, onboardingAdapter: adapterReturning(onboarding), koreanPopular: noKoreanPopular });
+const noInterestedSimilar = { getCandidates: async () => [] };
+const homeFor = (repository, onboarding) => getHomeView({ userId: 7, repository, onboardingAdapter: adapterReturning(onboarding), koreanPopular: noKoreanPopular, interestedSimilar: noInterestedSimilar });
 
 test('source values are the documented contract', () => {
-  assert.deepEqual(Object.values(RECOMMENDATION_SOURCE), ['ALGORITHM', 'ONBOARDING_PREFERENCE', 'POPULAR_FALLBACK', 'EMPTY', 'RECORD']);
+  assert.deepEqual(Object.values(RECOMMENDATION_SOURCE), ['ALGORITHM', 'ONBOARDING_PREFERENCE', 'POPULAR_FALLBACK', 'EMPTY', 'RECORD', 'INTERESTED_SIMILAR']);
 });
 
 test('onboarding fills first, popular tops up the rest, and duplicates are skipped', async () => {
@@ -145,7 +146,7 @@ test('an extra tier can be placed in front without changing the item contract', 
   const repository = makeRepository({ popular: ({ contentType }) => [row(78, contentType)] });
   const { DEFAULT_RECOMMENDATION_TIERS } = require('../services/homeService');
   const view = await getHomeView({
-    userId: 7, repository, onboardingAdapter: adapterReturning(completed({ status: 'REQUIRED' })), koreanPopular: noKoreanPopular,
+    userId: 7, repository, onboardingAdapter: adapterReturning(completed({ status: 'REQUIRED' })), koreanPopular: noKoreanPopular, interestedSimilar: noInterestedSimilar,
     tiers: [algorithmTier, ...DEFAULT_RECOMMENDATION_TIERS],
   });
   assert.deepEqual(view.recommendedMovies.map((i) => [i.contentId, i.recommendationSource]), [[77, 'ALGORITHM'], [78, 'POPULAR_FALLBACK']]);

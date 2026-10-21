@@ -71,6 +71,8 @@ TMDB 상세 조회는 10초 안에 끝나지 않으면 기존과 같이 502 `UPS
 
 ## 유사 콘텐츠 열기 (2026-10-21)
 
+- 목록 기준이 TMDB `/similar`에서 **`/recommendations`**로 바뀌었고, 한국 작품을 먼저 보여 준다. `/similar`는 한국 작품에도 관련 없는 해외 작품이 많았다(사랑의 불시착: 한국 작품 2/20 → 18/20). 응답 형식은 같다.
+
 - `similarContents[].contentId`는 **TMDB ID**다. 내부 ID가 아니므로 **이동에 쓰지 않는다.** 내부 ID 상세 경로에 넣으면, 같은 숫자의 내부 ID를 가진 다른 작품이 열릴 수 있다.
 - 각 항목에 `tmdbId`와 `detailPath`가 추가됐다. 항목을 누르면 `detailPath`(`GET /api/contents/tmdb/{contentType}/{tmdbId}/detail`)를 호출한다.
 - 그 응답의 `content.contentId`가 내부 ID다. 이후 기록·찜·열람 API에는 이 값을 쓴다.

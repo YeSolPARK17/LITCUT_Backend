@@ -143,12 +143,14 @@ Each section is filled tier by tier up to 10 items. A later tier only tops up wh
 | Order | Tier (`origins` value) | Card `recommendationSource` | Source |
 | --- | --- | --- | --- |
 | 1 | `RECORD` | `RECORD` | Record-based. Placeholder until the per-row criteria are decided; yields nothing now |
-| 2 | `ONBOARDING` | `ONBOARDING_PREFERENCE` | Onboarding COMPLETED users: preferred genres / OTT match in `content` (`preferredContentType` must allow the section) |
-| 3 | `TMDB_KR_POPULAR` | `POPULAR_FALLBACK` | TMDB discover, `watch_region=KR`, `sort_by=popularity.desc`, Korean originals (`with_original_language=ko`) first, then any language. Dramas exclude TMDB genres Animation, Kids, News, Reality, Talk |
-| 4 | `DB_POPULAR` | `POPULAR_FALLBACK` | `content.popularity` order; only used when TMDB failed or ran short |
+| 2 | `INTERESTED_SIMILAR` | `INTERESTED_SIMILAR` | Onboarding interested (liked) titles of the section's type, up to 5: TMDB `/{movie,tv}/{id}/recommendations` per liked title, Korean originals first, liked titles taking turns. `reason`: "좋아하신 OO와 비슷해요" (OO = the liked title that brought it; 와/과 by the final consonant). Added 2026-10-21 |
+| 3 | `ONBOARDING` | `ONBOARDING_PREFERENCE` | Onboarding COMPLETED users: preferred genres / OTT match in `content` (`preferredContentType` must allow the section) |
+| 4 | `TMDB_KR_POPULAR` | `POPULAR_FALLBACK` | TMDB discover, `watch_region=KR`, `sort_by=popularity.desc`, Korean originals (`with_original_language=ko`) first, then any language. Dramas exclude TMDB genres Animation, Kids, News, Reality, Talk |
+| 5 | `DB_POPULAR` | `POPULAR_FALLBACK` | `content.popularity` order; only used when TMDB failed or ran short |
 
 - Every tier excludes contents the user already has a status row for (records, favorites, watch status) and onboarding interested contents. No content appears twice.
 - Deploy prerequisite: the upsert relies on the `content` unique key `uk_content_tmdb_type (tmdb_id, content_type)`. Check it before deploying: `docs/DB_CONTENT_UNIQUE_KEY.md`.
+- Per-liked-title recommendations do not depend on the user either: saved to `content` (same upsert) and cached 24 hours per title, failures 5 minutes. A failing liked title is skipped; if all fail, the tier yields nothing and the next tiers fill the row.
 - The Korean popular list does not depend on the user. It is built once per content type, saved to `content` (upsert by `tmdb_id` + `content_type`) and cached for 24 hours; cards carry the internal `contentId`. A TMDB failure is cached for 5 minutes (DB popular is used meanwhile).
 - Moods and watch status are not used for recommendations (unchanged).
 

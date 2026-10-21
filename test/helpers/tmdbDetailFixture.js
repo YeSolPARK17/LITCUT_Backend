@@ -7,7 +7,7 @@ const ok = (body) => ({ ok: true, json: async () => body });
 const defaultParts = (mediaPath) => ({
   credits: { cast: [] },
   videos: { results: [] },
-  similar: { results: [] },
+  recommendations: { results: [] },
   [mediaPath === 'movie' ? 'release_dates' : 'content_ratings']: { results: [] },
   'watch/providers': { results: {} },
 });

@@ -150,11 +150,11 @@ module.exports = spec => {
     description: '섹션을 어떤 기준으로 채웠는지. 줄별 안내 문구를 고를 때 씁니다.',
     properties: {
       source: { ...ref('HomeRecommendationSource'), description: 'recommendationSources와 같은 값(첫 항목 출처, 비면 EMPTY)' },
-      sources: { type: 'array', items: { type: 'string', enum: ['RECORD', 'ONBOARDING_PREFERENCE', 'POPULAR_FALLBACK', 'ALGORITHM'] }, description: '섹션에 들어간 출처를 채운 순서대로(중복 없음). 비면 []' },
+      sources: { type: 'array', items: { type: 'string', enum: ['RECORD', 'INTERESTED_SIMILAR', 'ONBOARDING_PREFERENCE', 'POPULAR_FALLBACK', 'ALGORITHM'] }, description: '섹션에 들어간 출처를 채운 순서대로(중복 없음). 비면 []' },
       origins: {
         type: 'array',
-        items: { type: 'string', enum: ['RECORD', 'ONBOARDING', 'TMDB_KR_POPULAR', 'DB_POPULAR'] },
-        description: '실제로 항목을 채운 단계(순서대로). TMDB_KR_POPULAR=TMDB 국내 인기작, DB_POPULAR=TMDB 실패·부족 시 DB 인기순. 비면 []',
+        items: { type: 'string', enum: ['RECORD', 'INTERESTED_SIMILAR', 'ONBOARDING', 'TMDB_KR_POPULAR', 'DB_POPULAR'] },
+        description: '실제로 항목을 채운 단계(순서대로). INTERESTED_SIMILAR=좋아한 작품과 비슷한 작품, TMDB_KR_POPULAR=TMDB 국내 인기작, DB_POPULAR=TMDB 실패·부족 시 DB 인기순. 비면 []',
       },
       count: { type: 'integer', minimum: 0, maximum: 10 },
       limit: { type: 'integer', example: 10, description: '섹션 최대 개수' },

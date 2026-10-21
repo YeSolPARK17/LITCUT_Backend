@@ -37,7 +37,7 @@ This API combines:
 - TMDB official YouTube videos
 - User saved records from DB
 
-TMDB data comes from one request (`append_to_response=credits,videos,similar,release_dates|content_ratings,watch/providers`).
+TMDB data comes from one request (`append_to_response=credits,videos,recommendations,release_dates|content_ratings,watch/providers`).
 An extra `en-US` request is made only when the Korean overview is empty.
 If an optional part (ratings, videos, OTT, cast, similar, English overview) is missing or malformed, the API still returns 200 with that field as `null`/`[]` and logs a warning.
 Complete results are cached for 12 hours; results with a failed optional part are cached for 5 minutes.
@@ -333,7 +333,7 @@ If there are no official videos:
 
 ### `similarContents`
 
-Similar movie or drama list from TMDB. **`contentId` here is a TMDB ID, not an app DB content ID. Do not use it for navigation** or with the internal-ID detail route: a TMDB ID can match another title's internal ID and open the wrong title.
+Similar movie or drama list from TMDB `/recommendations` (since 2026-10-21; `/similar` before), Korean originals first, TMDB order inside each group. **`contentId` here is a TMDB ID, not an app DB content ID. Do not use it for navigation** or with the internal-ID detail route: a TMDB ID can match another title's internal ID and open the wrong title.
 To open an item, call its `detailPath` (`GET /api/contents/tmdb/{contentType}/{tmdbId}/detail`). The response's `content.contentId` is the internal ID.
 
 | Field | Type | Nullable | Description |

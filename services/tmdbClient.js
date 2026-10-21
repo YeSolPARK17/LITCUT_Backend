@@ -245,6 +245,15 @@ const toCast = (item) => ({
   profileUrl: item.profile_path ? `${TMDB_PROFILE_BASE_URL}${item.profile_path}` : null,
 });
 
+// TMDB /recommendations ("people who liked this also liked") with Korean originals first,
+// keeping TMDB's order inside each group. Used for detail similarContents and the home
+// interested-content tier. /similar was dropped: for Korean titles it mostly returned unrelated
+// foreign titles (2026-10-21 check: 2/20 Korean for 사랑의 불시착 vs 18/20 with /recommendations).
+const koreanFirst = (items) => [
+  ...items.filter((item) => item?.original_language === 'ko'),
+  ...items.filter((item) => item?.original_language !== 'ko'),
+];
+
 const requireArray = (value, label) => {
   if (!Array.isArray(value)) throw new Error(`Invalid ${label}`);
   return value;
@@ -264,7 +273,7 @@ const getContentPageDetailFromTmdb = async ({
     throw new Error('contentType must be MOVIE or DRAMA.');
   }
 
-  const cacheKey = `tmdb-page-detail:v4:${contentType}:${contentId}:${castLimit}:${videoLimit}:${similarLimit}:${watchRegion}`;
+  const cacheKey = `tmdb-page-detail:v5:${contentType}:${contentId}:${castLimit}:${videoLimit}:${similarLimit}:${watchRegion}`;
   const cached = cache.get(cacheKey);
 
   if (cached) {
@@ -277,7 +286,7 @@ const getContentPageDetailFromTmdb = async ({
   const ratingPath = contentType === 'MOVIE' ? 'release_dates' : 'content_ratings';
   // One request for the detail and every sub-resource the page needs.
   const detail = await requestTmdb(`/${mediaPath}/${contentId}`, {
-    append_to_response: ['credits', 'videos', 'similar', ratingPath, 'watch/providers'].join(','),
+    append_to_response: ['credits', 'videos', 'recommendations', ratingPath, 'watch/providers'].join(','),
     ...VIDEO_LANGUAGE_PARAMS,
   }, { timeoutMs: DETAIL_TIMEOUT_MS });
 
@@ -319,7 +328,7 @@ const getContentPageDetailFromTmdb = async ({
     casts: optionalPart('credits', () => requireArray(detail.credits?.cast, 'credits')
       .slice(0, castLimit).map(toCast), []),
     videos: optionalPart('videos', () => pickTmdbVideos(requireArray(detail.videos?.results, 'videos'), videoLimit), []),
-    similarContents: optionalPart('similar', () => requireArray(detail.similar?.results, 'similar')
+    similarContents: optionalPart('recommendations', () => koreanFirst(requireArray(detail.recommendations?.results, 'recommendations'))
       .slice(0, similarLimit)
       .map((item) => toContent({
         ...item,
@@ -404,8 +413,24 @@ const getKoreanPopularFromTmdb = async ({ contentType }) => {
     .map((item) => toContent({ ...item, media_type: mediaPath }));
 };
 
+// Recommendations for one title, for the home interested-content tier. Throws on failure;
+// the caller caches per title. Each item keeps originalLanguage for Korean-first merging.
+const getRecommendationsFromTmdb = async ({ contentType, tmdbId }) => {
+  const mediaPath = mediaPathByContentType[contentType];
+
+  if (!mediaPath) {
+    throw new Error('contentType must be MOVIE or DRAMA.');
+  }
+
+  const data = await requestTmdb(`/${mediaPath}/${tmdbId}/recommendations`, { page: 1 }, { timeoutMs: DETAIL_TIMEOUT_MS });
+  return koreanFirst(requireArray(data?.results, 'recommendations'))
+    .filter((item) => Number.isSafeInteger(item?.id) && item.id > 0 && (item.title || item.name))
+    .map((item) => ({ ...toContent({ ...item, media_type: mediaPath }), originalLanguage: item.original_language || null }));
+};
+
 module.exports = {
   getKoreanPopularFromTmdb,
+  getRecommendationsFromTmdb,
   getContentDetailsFromTmdb,
   getContentPageDetailFromTmdb,
   getContentsFromTmdb,

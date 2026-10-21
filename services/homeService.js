@@ -2,6 +2,7 @@ const homeRepository = require('../repositories/homeRepository');
 const homeOnboardingAdapter = require('./homeOnboardingAdapter');
 const { ONBOARDING_STATUS } = require('./homeOnboardingAdapter');
 const koreanPopularContents = require('./koreanPopularContents');
+const interestedSimilarContents = require('./interestedSimilarContents');
 const { logWarning } = require('../utils/logger');
 const { errorCode } = require('../utils/redact');
 
@@ -17,11 +18,13 @@ const RECOMMENDATION_SOURCE = Object.freeze({
   POPULAR_FALLBACK: 'POPULAR_FALLBACK',
   EMPTY: 'EMPTY',
   RECORD: 'RECORD',
+  INTERESTED_SIMILAR: 'INTERESTED_SIMILAR',
 });
 
 // Finer than source: which tier filled the items (recommendationSections[].origins).
 const RECOMMENDATION_ORIGIN = Object.freeze({
   RECORD: 'RECORD',
+  INTERESTED_SIMILAR: 'INTERESTED_SIMILAR',
   ONBOARDING: 'ONBOARDING',
   TMDB_KR_POPULAR: 'TMDB_KR_POPULAR',
   DB_POPULAR: 'DB_POPULAR',
@@ -96,6 +99,34 @@ const recordTier = {
   reason: () => null,
 };
 
+// "좋아하신 기생충과 비슷해요": 과 after a final consonant, otherwise 와. A trailing digit is read
+// in Korean (1988 -> 팔 -> 과); other non-Hangul endings (e.g. Latin letters) use 와.
+const DIGITS_WITH_FINAL = new Set(['0', '1', '3', '6', '7', '8']); // 영 일 삼 육 칠 팔
+const withParticle = (title) => {
+  const text = title.trim();
+  const last = text.slice(-1);
+  const code = last.charCodeAt(0) - 0xac00;
+  const hasFinal = (code >= 0 && code <= 11171) ? code % 28 !== 0 : DIGITS_WITH_FINAL.has(last);
+  return `${text}${hasFinal ? '과' : '와'}`;
+};
+
+// Titles recommended by TMDB for the onboarding interested contents (liked titles), Korean first.
+const interestedTier = {
+  source: RECOMMENDATION_SOURCE.INTERESTED_SIMILAR,
+  origin: RECOMMENDATION_ORIGIN.INTERESTED_SIMILAR,
+  appliesTo: ({ onboarding }) => onboarding.interestedContentIds.length > 0,
+  async fetch({ repository, interestedSimilar, userId, contentType, onboarding, excludeIds, limit }) {
+    const candidates = await interestedSimilar.getCandidates({ contentType, interestedContentIds: onboarding.interestedContentIds });
+    if (!candidates.length) return [];
+    const sourceTitle = new Map(candidates.map((candidate) => [String(candidate.contentId), candidate.sourceTitle]));
+    const rows = await repository.getContentsByIds({
+      userId, contentType, ids: candidates.map((candidate) => candidate.contentId), excludeIds, limit,
+    });
+    return rows.map((row) => ({ ...row, interested_source_title: sourceTitle.get(String(row.content_id)) || null }));
+  },
+  reason: (row) => (row.interested_source_title ? `좋아하신 ${withParticle(row.interested_source_title)} 비슷해요` : null),
+};
+
 const onboardingTier = {
   source: RECOMMENDATION_SOURCE.ONBOARDING_PREFERENCE,
   origin: RECOMMENDATION_ORIGIN.ONBOARDING,
@@ -152,7 +183,7 @@ const popularTier = {
   reason: () => null,
 };
 
-const DEFAULT_RECOMMENDATION_TIERS = Object.freeze([recordTier, onboardingTier, koreanPopularTier, popularTier]);
+const DEFAULT_RECOMMENDATION_TIERS = Object.freeze([recordTier, interestedTier, onboardingTier, koreanPopularTier, popularTier]);
 
 const logHomeFailure = (part, error, details = {}) => {
   logWarning('home_part_failed', { part, ...details, code: errorCode(error), reason: error?.name || null });
@@ -160,7 +191,7 @@ const logHomeFailure = (part, error, details = {}) => {
 
 // Fills one section tier by tier; later tiers only top up what earlier tiers left empty.
 // A failing tier is logged and skipped, so the section is filled by the next tiers instead of a 500.
-const buildRecommendationSection = async ({ repository, koreanPopular, tiers, userId, contentType, onboarding, limit }) => {
+const buildRecommendationSection = async ({ repository, koreanPopular, interestedSimilar, tiers, userId, contentType, onboarding, limit }) => {
   const excluded = new Set(onboarding.interestedContentIds.map(String));
   const items = [];
   const origins = [];
@@ -174,6 +205,7 @@ const buildRecommendationSection = async ({ repository, koreanPopular, tiers, us
       rows = await tier.fetch({
         repository,
         koreanPopular,
+        interestedSimilar,
         userId,
         contentType,
         onboarding,
@@ -236,6 +268,7 @@ const getHomeView = async ({
   repository = homeRepository,
   onboardingAdapter = homeOnboardingAdapter,
   koreanPopular = koreanPopularContents,
+  interestedSimilar = interestedSimilarContents,
   tiers = DEFAULT_RECOMMENDATION_TIERS,
 }) => {
   const [user, recentRecord, onboarding, newContents] = await Promise.all([
@@ -246,7 +279,7 @@ const getHomeView = async ({
     settle('new_contents', () => repository.getNewContents(HOME_RECOMMENDATION_LIMIT), () => []),
   ]);
 
-  const sectionOptions = { repository, koreanPopular, tiers, userId, onboarding, limit: HOME_RECOMMENDATION_LIMIT };
+  const sectionOptions = { repository, koreanPopular, interestedSimilar, tiers, userId, onboarding, limit: HOME_RECOMMENDATION_LIMIT };
   const [recommendedMovies, recommendedDramas] = await Promise.all([
     buildRecommendationSection({ ...sectionOptions, contentType: 'MOVIE' }),
     buildRecommendationSection({ ...sectionOptions, contentType: 'DRAMA' }),

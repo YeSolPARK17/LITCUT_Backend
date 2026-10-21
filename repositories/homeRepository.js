@@ -333,8 +333,24 @@ const createHomeRepository = (db = pool) => {
     return rows;
   };
 
+  // TMDB identity and title of the onboarding interested contents (internal IDs).
+  const getContentRefsByIds = async (ids = []) => {
+    if (!ids.length) return [];
+    const [rows] = await db.query(
+      `
+        SELECT content_id, tmdb_id, content_type, title
+        FROM content
+        WHERE deleted_at IS NULL
+          AND content_id IN (${ids.map(() => '?').join(', ')})
+      `,
+      ids,
+    );
+    return rows;
+  };
+
   return {
     findContentIdsByTmdbIds,
+    getContentRefsByIds,
     getContentsByIds,
     getNewContents,
     getOnboardingCandidates,
