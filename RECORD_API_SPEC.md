@@ -308,7 +308,8 @@ POST /api/contents/{contentId}/scene-records
 | `userId` | number | Yes | No | User DB ID. |
 | `episodeNumber` | number | No | Yes | Drama episode number. Use `null` or omit for movies. |
 | `sceneTitle` | string | Yes | No | Scene title shown in the card. |
-| `sceneTime` | number | Yes | No | Scene time in seconds. |
+| `sceneTime` | number | Yes | No | Scene start time in seconds. |
+| `sceneEndTime` | number | No | Yes | Scene end time in seconds (added 2026-10-21). Must be `>= sceneTime`; omitted/`null` means no end time. |
 | `imageUrl` | string | No | Yes | Scene image URL. |
 | `oneLineReview` | string | No | Yes | Short review for the scene. |
 
@@ -325,6 +326,7 @@ Content-Type: application/json
   "episodeNumber": 1,
   "sceneTitle": "엔딩 장면",
   "sceneTime": 3600,
+  "sceneEndTime": 3690,
   "imageUrl": "https://example.com/scene.jpg",
   "oneLineReview": "가장 기억에 남는 장면"
 }
@@ -392,6 +394,7 @@ Response:
       "episodeNumber": 1,
       "sceneTitle": "엔딩 장면",
       "sceneTime": 3600,
+      "sceneEndTime": 3690,
       "imageUrl": "https://example.com/scene.jpg",
       "oneLineReview": "가장 기억에 남는 장면",
       "createdAt": "2026-05-13T07:00:00.000Z",
@@ -425,7 +428,8 @@ Nullable fields can be cleared by sending `null` or an empty string.
 | --- | --- | --- | --- |
 | `episodeNumber` | number | Yes | Drama episode number. |
 | `sceneTitle` | string | No | Scene title. |
-| `sceneTime` | number | No | Scene time in seconds. |
+| `sceneTime` | number | No | Scene start time in seconds. Omitted = unchanged. |
+| `sceneEndTime` | number or null | No | Scene end time in seconds. Omitted = unchanged, `null` = clear. The resulting end time must be `>= sceneTime`; when only one of the two is sent it is compared with the stored other value (`400 INVALID_REQUEST` otherwise). |
 | `imageUrl` | string | Yes | Scene image URL. |
 | `oneLineReview` | string | Yes | Short scene review. |
 
@@ -923,5 +927,6 @@ Response:
 - Use `POST /api/contents/{contentId}/episode-records` for drama episode reviews.
 - Store returned IDs for edit/delete requests.
 - Branch error handling by `code`, not exact `message`.
-- `sceneTime` is stored as seconds.
+- `sceneTime` and `sceneEndTime` are stored as seconds (`scene_record.scene_time`, `scene_end_time`). Omitting them in PATCH never clears them.
+- `sceneEndTime` requires the DB migration `scripts/migrations/20261021-social-email-and-scene-end-time.sql` before deploying.
 - Delete APIs are soft deletes. Deleted rows are excluded from list APIs.

@@ -22,7 +22,9 @@ const createMemoryRepository = () => {
     async proof(h) {return state.proofs[h]||null;}, async useProof(h) {state.proofs[h].consumed=true;},
     async social(provider,id) {return state.social.find(s=>s.provider===provider&&s.provider_user_id===id)||null;},
     async addSocial(user_id,provider,id) {if(state.social.some(s=>s.provider===provider&&(s.provider_user_id===id||String(s.user_id)===String(user_id))))throw Object.assign(new Error(),{code:'ER_DUP_ENTRY'});state.social.push({user_id,provider,provider_user_id:id});},
-    async addGrant(h,provider,provider_user_id,expires_at) {state.grants[h]={provider,provider_user_id,expires_at,consumed:false};},
+    async addGrant(h,provider,provider_user_id,expires_at,db,email=null) {state.grants[h]={provider,provider_user_id,email,expires_at,consumed:false};},
+    async userByActiveEmail(email) {return state.users.find(u=>u.email===email&&u.status==='ACTIVE'&&!u.deleted_at)||null;},
+    async setEmailIfEmpty(uid,email) {const u=state.users.find(x=>String(x.user_id)===String(uid)&&x.status==='ACTIVE'&&!x.deleted_at);if(u&&!u.email)u.email=email;},
     async grant(h) {return state.grants[h]||null;},async useGrant(h) {state.grants[h].consumed=true;},
     async addSession(session_id,user_id,expires_at) {state.sessions[session_id]={session_id,user_id,expires_at,revoked:false};},
     async session(sid) {return state.sessions[sid]||null;},async revokeSession(sid) {if(state.sessions[sid])state.sessions[sid].revoked=true;},
@@ -37,7 +39,7 @@ const createMemoryRepository = () => {
     async deleteSocial(uid) {state.social=state.social.filter(s=>String(s.user_id)!==String(uid));},
     async withdrawUser(uid) {
       const user=state.users.find(u=>String(u.user_id)===String(uid)&&u.status==='ACTIVE'&&!u.deleted_at);if(!user)return {affectedRows:0};
-      Object.assign(user,{status:'DELETED',deleted_at:new Date(),nickname:`deleted_${uid}`,name:null,phone:null,phone_verified_at:null,birth_date:null,gender:null,profile_image_url:null});
+      Object.assign(user,{status:'DELETED',deleted_at:new Date(),nickname:`deleted_${uid}`,name:null,email:null,phone:null,phone_verified_at:null,birth_date:null,gender:null,profile_image_url:null});
       return {affectedRows:1};
     },
     async addRefresh(h,session_id,expires_at) {state.refresh[h]={session_id,expires_at,used:false};},

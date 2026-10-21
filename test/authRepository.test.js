@@ -13,9 +13,12 @@ test('social signup has no verified phone timestamp; phone signup binds verified
   const calls=[];const repo=createAuthRepository({async execute(options,args){calls.push({options,args});return [{insertId:1}];}});
   await repo.createUser({nickname:'social',phone:null,name:null,birthDate:null,gender:null},null);
   assert.match(calls[0].options.sql,/CASE WHEN \? IS NULL THEN NULL ELSE UTC_TIMESTAMP/);
-  assert.deepEqual(calls[0].args,[null,'social',null,null,null,null,null]);
+  assert.deepEqual(calls[0].args,[null,'social',null,null,null,null,null,null]);
   await repo.createUser({nickname:'phone',phone:'01000000000',name:null,birthDate:null,gender:null},null);
-  assert.deepEqual(calls[1].args,[null,'phone','01000000000','01000000000',null,null,null]);
+  assert.deepEqual(calls[1].args,[null,'phone',null,'01000000000','01000000000',null,null,null]);
+  await repo.createUser({nickname:'kakao',phone:null,email:'a@example.test',name:null,birthDate:null,gender:null},null);
+  assert.match(calls[2].options.sql,/\(name,nickname,email,phone,/);
+  assert.deepEqual(calls[2].args,[null,'kakao','a@example.test',null,null,null,null,null]);
 });
 test('auth transactions commit successful work, roll back errors, always release',async()=>{
   const events=[];const connection={async beginTransaction(){events.push('begin');},async commit(){events.push('commit');},async rollback(){events.push('rollback');},release(){events.push('release');}};

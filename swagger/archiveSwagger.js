@@ -28,7 +28,7 @@ module.exports = (spec) => {
             overallReviewId: { type: 'integer' }, reviewText: { type: 'string' }, updatedAt: { type: 'string', format: 'date-time' },
             emotionIds: { type: 'array', items: { type: 'integer', minimum: 1 }, description: '총평에 저장된 감정 ID 목록. 없으면 []이며 회차 기록의 감정과 별개입니다.' },
           } },
-          bestScene: { type: 'object', nullable: true, description: '삭제되지 않은 최신 명장면 요약: sceneRecordId, episodeNumber, sceneTitle, sceneTime, imageUrl, oneLineReview, updatedAt.' },
+          bestScene: { type: 'object', nullable: true, description: '삭제되지 않은 최신 명장면 요약: sceneRecordId, episodeNumber, sceneTitle, sceneTime, sceneEndTime(없으면 null), imageUrl, oneLineReview, updatedAt.' },
           latestEpisodeReview: { type: 'object', nullable: true, description: '삭제되지 않은 최신 회차 감상문 요약: episodeRecordId, episodeNumber, reviewText, updatedAt. 회차 감정은 회차 기록 목록에서 조회합니다.' },
         } },
         userState: { type: 'object', nullable: true, properties: { watchStatus: { type: 'string' }, isFavorite: { type: 'boolean' } } },

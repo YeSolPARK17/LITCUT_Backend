@@ -91,6 +91,7 @@ CREATE TABLE `scene_record` (
   `episode_number` int DEFAULT NULL,
   `scene_title` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL,
   `scene_time` int DEFAULT NULL,
+  `scene_end_time` int DEFAULT NULL,
   `image_url` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `one_line_review` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,

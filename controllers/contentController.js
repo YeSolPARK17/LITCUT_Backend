@@ -493,6 +493,7 @@ const findMyContentRecord = async ({
       episode_number,
       scene_title,
       scene_time,
+      scene_end_time,
       image_url,
       one_line_review,
       updated_at
@@ -546,6 +547,7 @@ const findMyContentRecord = async ({
         episodeNumber: sceneRecord.episode_number,
         sceneTitle: sceneRecord.scene_title,
         sceneTime: sceneRecord.scene_time,
+        sceneEndTime: sceneRecord.scene_end_time ?? null,
         imageUrl: sceneRecord.image_url,
         oneLineReview: sceneRecord.one_line_review,
         updatedAt: sceneRecord.updated_at,

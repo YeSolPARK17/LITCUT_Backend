@@ -26,7 +26,7 @@ const rejects = (fn,code) => assert.rejects(fn,e=>e.code===code);
 test('PATCH /me updates each field and answers in the GET /me shape',async()=>{
   const f=fixture(),me=await f.current(await f.kakao());
   const updated=await f.service.updateMe({nickname:'renamed',name:'홍길동',birthDate:'2000-02-29',gender:'FEMALE',profileImageUrl:'https://cdn.example.com/a.png'},me);
-  assert.deepEqual(updated,{user:{id:'1',nickname:'renamed',name:'홍길동',birthDate:'2000-02-29',gender:'FEMALE',profileImageUrl:'https://cdn.example.com/a.png'}});
+  assert.deepEqual(updated,{user:{id:'1',nickname:'renamed',email:null,name:'홍길동',birthDate:'2000-02-29',gender:'FEMALE',profileImageUrl:'https://cdn.example.com/a.png'}});
   assert.deepEqual(await f.service.me(me),updated);
   for(const [field,value] of [['nickname','solo'],['name','이름'],['birthDate','1999-12-31'],['gender','OTHER'],['profileImageUrl','https://img.example.com/p?x=1']]){
     const result=await f.service.updateMe({[field]:value},me);assert.equal(result.user[field],value);
@@ -37,9 +37,9 @@ test('omitted fields are kept and null clears; nickname cannot be null or blank'
   const f=fixture(),me=await f.current(await f.kakao());
   await f.service.updateMe({name:'이름',birthDate:'2001-01-01',gender:'MALE',profileImageUrl:'https://cdn.example.com/a.png'},me);
   const kept=await f.service.updateMe({gender:'UNSPECIFIED'},me);
-  assert.deepEqual(kept.user,{id:'1',nickname:'first',name:'이름',birthDate:'2001-01-01',gender:'UNSPECIFIED',profileImageUrl:'https://cdn.example.com/a.png'});
+  assert.deepEqual(kept.user,{id:'1',nickname:'first',email:null,name:'이름',birthDate:'2001-01-01',gender:'UNSPECIFIED',profileImageUrl:'https://cdn.example.com/a.png'});
   const cleared=await f.service.updateMe({name:null,birthDate:null,gender:null,profileImageUrl:null},me);
-  assert.deepEqual(cleared.user,{id:'1',nickname:'first',name:null,birthDate:null,gender:null,profileImageUrl:null});
+  assert.deepEqual(cleared.user,{id:'1',nickname:'first',email:null,name:null,birthDate:null,gender:null,profileImageUrl:null});
   for(const nickname of [null,'','   ',123])await rejects(()=>f.service.updateMe({nickname},me),'INVALID_NICKNAME');
   assert.equal((await f.service.me(me)).user.nickname,'first');
 });
@@ -176,7 +176,7 @@ test('SQL: withdraw runs child-to-parent in one transaction and never touches re
   assert.match(sql[1],/^UPDATE auth_refresh_token rt INNER JOIN auth_session s/);
   assert.match(sql[2],/^UPDATE auth_session SET revoked=true WHERE user_id=\?/);
   assert.match(sql[3],/^DELETE FROM user_social_account WHERE user_id=\?/);
-  assert.match(sql[4],/status='DELETED',deleted_at=UTC_TIMESTAMP\(\),nickname=CONCAT\('deleted_',user_id\),name=NULL,phone=NULL,phone_verified_at=NULL,birth_date=NULL,gender=NULL,profile_image_url=NULL/);
+  assert.match(sql[4],/status='DELETED',deleted_at=UTC_TIMESTAMP\(\),nickname=CONCAT\('deleted_',user_id\),name=NULL,email=NULL,phone=NULL,phone_verified_at=NULL,birth_date=NULL,gender=NULL,profile_image_url=NULL/);
   assert.equal(sql.length,5);
   assert(!sql.some(s=>/onboarding|user_preferred|record|review|favorite|recommendation|user_content_status/i.test(s)));
 });

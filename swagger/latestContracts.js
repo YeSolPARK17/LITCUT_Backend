@@ -20,7 +20,7 @@ module.exports = spec => {
   schemas.User.properties.id = { ...userId };
   schemas.Me.properties.user.properties.id = { ...userId };
   // profileUser() always emits every field; missing values are null, never omitted.
-  schemas.Me.properties.user.required = ['id', 'nickname', 'name', 'birthDate', 'gender', 'profileImageUrl'];
+  schemas.Me.properties.user.required = ['id', 'nickname', 'email', 'name', 'birthDate', 'gender', 'profileImageUrl'];
   schemas.Refresh.properties.refreshToken.pattern = '^[A-Za-z0-9_-]{43}$';
   for (const [path, item] of Object.entries(spec.paths)) {
     if (!path.startsWith('/api/auth/')) continue;
@@ -219,7 +219,7 @@ module.exports = spec => {
   }
   const scene = spec.components.requestBodies.SceneRecord.content['application/json'].schema;
   scene.required = ['sceneTitle', 'sceneTime'];
-  scene.description = 'JWT 사용자 본인의 기록. sceneTime은 초 단위 정수입니다.';
+  scene.description = 'JWT 사용자 본인의 기록. sceneTime·sceneEndTime은 초 단위 정수입니다. sceneEndTime은 선택이며 sceneTime 이상이어야 합니다.';
   for (const path of ['/api/contents/{contentId}/overall-reviews', '/api/overall-reviews/{overallReviewId}']) {
     for (const method of ['post', 'patch']) {
       const op = spec.paths[path]?.[method];
