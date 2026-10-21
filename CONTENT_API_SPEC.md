@@ -142,14 +142,15 @@ Status: `502 Bad Gateway`
 
 ### `GET /api/contents/{contentType}/{contentId}`
 
-Returns detail data for a selected content item.
+Returns basic TMDB detail data. **`contentId` in the path and in the response is a TMDB ID**, not the internal content ID (this route calls TMDB directly and does not read the DB). Do not pass an internal ID from the list API here, and do not use the response `content.contentId` with record APIs.
+For the app's detail screen use `GET /api/contents/{contentType}/{contentId}/detail` (internal ID) or `GET /api/contents/tmdb/{contentType}/{tmdbId}/detail` (TMDB ID).
 
 ### Path Parameters
 
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |
 | `contentType` | string | Yes | `MOVIE` or `DRAMA`. |
-| `contentId` | number | Yes | `contentId` from the content list API. |
+| `contentId` | number | Yes | TMDB ID (not the list API's internal `contentId`). |
 
 ### Request Example
 
@@ -164,8 +165,7 @@ Status: `200 OK`
 ```json
 {
   "content": {
-    "contentId": 1,
-    "tmdbId": 496243,
+    "contentId": 496243,
     "title": "Parasite",
     "contentType": "MOVIE",
     "releaseYear": 2019,

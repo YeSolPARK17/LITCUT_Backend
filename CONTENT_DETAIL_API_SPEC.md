@@ -20,6 +20,14 @@ Use the current Cloudflare tunnel URL when testing from another network.
 
 Returns all data needed by the frontend content detail page in one response.
 
+`contentId` is resolved as the internal content ID first, then as a TMDB ID (legacy). Because a TMDB ID can equal another title's internal ID, **use this route only with internal IDs**. When you only have a TMDB ID (e.g. `similarContents`), use the TMDB-ID route below.
+
+### `GET /api/contents/tmdb/{contentType}/{tmdbId}/detail` (added 2026-10-21)
+
+Same response as the route above, but the path ID is **always a TMDB ID**; it is never looked up as an internal `content_id`.
+The title is saved to the DB if needed, and `content.contentId` in the response is the internal ID (use it for record, favorite and view-history APIs). Movie and drama with the same TMDB number are different titles.
+Errors: `400 INVALID_FILTER` (contentType), `400 INVALID_REQUEST` (tmdbId not a positive integer), `500 CONTENT_DETAIL_LOOKUP_ERROR`, `502 UPSTREAM_API_ERROR`.
+
 This API combines:
 
 - TMDB content detail
@@ -325,11 +333,14 @@ If there are no official videos:
 
 ### `similarContents`
 
-Similar movie or drama list from TMDB. These IDs are TMDB IDs, not app DB content IDs. If the user opens one of these items, call the detail API with that ID and the same `contentType`; the backend will save/map it to a DB content ID.
+Similar movie or drama list from TMDB. **`contentId` here is a TMDB ID, not an app DB content ID. Do not use it for navigation** or with the internal-ID detail route: a TMDB ID can match another title's internal ID and open the wrong title.
+To open an item, call its `detailPath` (`GET /api/contents/tmdb/{contentType}/{tmdbId}/detail`). The response's `content.contentId` is the internal ID.
 
 | Field | Type | Nullable | Description |
 | --- | --- | --- | --- |
-| `contentId` | number | No | TMDB content ID. |
+| `contentId` | number | No | TMDB content ID (legacy field, same as `tmdbId`). Do not use for navigation. |
+| `tmdbId` | number | No | TMDB content ID. Added 2026-10-21. |
+| `detailPath` | string | No | `/api/contents/tmdb/{contentType}/{tmdbId}/detail`. Use this to open the item. Added 2026-10-21. |
 | `title` | string | No | Similar content title. |
 | `contentType` | string | No | `MOVIE` or `DRAMA`. |
 | `releaseDate` | string | Yes | Release date or first air date. |

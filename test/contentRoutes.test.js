@@ -584,6 +584,32 @@ test('detail page API returns empty arrays and null profile when optional TMDB d
   assert.deepEqual(response.body.content.episodeRunTime, [60]);
 });
 
+test('TMDB-ID detail route is mounted, public, and links similar contents to itself', async () => {
+  const { app, queryCalls } = loadApp({
+    savedDbContentId: 4,
+    tmdbPageDetail: {
+      content: { contentId: 94796, title: '사랑의 불시착', contentType: 'DRAMA', overview: 'overview' },
+      watchProviders: [], casts: [], videos: [],
+      similarContents: [{ contentId: 93447, title: '유사작', contentType: 'DRAMA' }],
+      source: 'TMDB',
+    },
+  });
+
+  const response = await requestJson(app, '/api/contents/tmdb/DRAMA/94796/detail');
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.content.contentId, 4);
+  assert.equal(response.body.content.tmdbId, 94796);
+  assert.deepEqual(response.body.similarContents[0], {
+    contentId: 93447, title: '유사작', contentType: 'DRAMA', tmdbId: 93447, detailPath: '/api/contents/tmdb/DRAMA/93447/detail',
+  });
+  // The TMDB-ID route never looks the ID up as an internal content_id.
+  assert.ok(!queryCalls.some((call) => call.sql.includes('content_id = ? OR tmdb_id = ?')));
+
+  const invalid = await requestJson(app, '/api/contents/tmdb/DRAMA/abc/detail');
+  assert.equal(invalid.status, 400);
+});
+
 test('detail page API returns null myRecord when user has no saved records', async () => {
   const { app, queryCalls } = loadApp({
     dbRows: [

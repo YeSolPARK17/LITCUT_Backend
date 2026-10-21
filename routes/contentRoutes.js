@@ -83,6 +83,7 @@ router.patch('/episode-records/:episodeRecordId', ...personal, recordController.
 router.delete('/episode-records/:episodeRecordId', ...personal, recordController.deleteEpisodeRecord);
 
 router.get('/contents/:contentType/:contentId/me', ...personal, contentController.getPersonalContentDetail);
+router.get('/contents/tmdb/:contentType/:tmdbId/detail', contentController.getTmdbContentPageDetail);
 router.get('/contents/:contentType/:contentId/detail', contentController.getContentPageDetail);
 router.get('/contents/:contentType/:contentId', contentController.getContentDetails);
 

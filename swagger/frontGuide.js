@@ -76,6 +76,7 @@ Binge(LITCUT) 영화·드라마 감상 기록 앱의 REST API입니다. **이 �
 
 | 날짜 | 내용 |
 | --- | --- |
+| 2026-10-21 | **유사 콘텐츠 이동**: \`GET /api/contents/tmdb/{contentType}/{tmdbId}/detail\` 추가(경로 ID는 항상 TMDB ID). \`similarContents\` 항목에 \`tmdbId\`·\`detailPath\` 추가, 항목의 \`contentId\`는 TMDB ID이므로 이동에 쓰지 않음 |
 | 2026-10-21 | **홈 콜드스타트**: 기록·온보딩이 없어도 TMDB 국내 인기작으로 추천을 채움, \`recommendationSections\`(섹션별 source·sources·origins·count·limit) 추가, 출처 값 \`RECORD\` 추가(현재 미사용), 추천·최근 기록·온보딩 조회 실패 시에도 200 |
 | 2026-10-21 | **기록 삭제**: 명장면·총평·회차 기록 단건 삭제 응답에 \`contentId\`·\`archive\`(바뀐 기록 상태) 추가, 작품 기록 전체 삭제 \`DELETE /api/contents/{contentId}/records\` 추가 |
 | 2026-10-20 | **작품 상세 TMDB 개선**: \`content.ageRating\`·\`overviewLanguage\`·\`totalEpisodes\` 추가, \`seasons\`에서 스페셜(0) 제외, 빈 \`overview\`는 null. 영상은 공식 YouTube 영상만(\`key\`·\`webUrl\`·\`appUrlAndroid\`·\`appUrlIos\` 추가, YouTube 검색 대체 제거, \`source\`는 TMDB/NONE). OTT에 \`linkUrl\`·\`type\` 추가, \`watchUrl\`에 같은 값이 채워짐 |
@@ -108,6 +109,7 @@ const notes = {
   'delete /api/overall-reviews/{overallReviewId}': '총평 상세 화면의 삭제 아이콘에서 호출합니다. 남은 총평이 없으면 `archive.archiveStatus`가 IN_PROGRESS(기록 중)로 바뀝니다. 확인·이동·404 처리는 명장면 삭제와 같습니다.',
   'delete /api/episode-records/{episodeRecordId}': '회차 기록 상세 화면의 삭제 아이콘에서 호출합니다. 확인·이동·404 처리는 명장면 삭제와 같습니다.',
   'delete /api/contents/{contentId}/records': '**현재 앱 UI에서 미사용.** 삭제 UX는 각 기록 상세 화면의 단건 삭제만 씁니다. 나중에 작품 단위 삭제가 생기면 이 API를 씁니다(성공 시 `archive.inArchive`는 항상 false, 시청 상태·좋아요는 남음).',
+  'get /api/contents/tmdb/{contentType}/{tmdbId}/detail': 'TMDB ID만 있는 작품(유사 콘텐츠 등)을 열 때 호출합니다. 유사 콘텐츠는 항목의 `detailPath`를 그대로 쓰면 됩니다. 응답 `content.contentId`가 내부 ID이므로 이후 기록·찜·열람 API에는 이 값을 씁니다.',
   'get /api/videos': '상세 응답의 `videos`와 별도로 예고편만 필요할 때 호출합니다. **`contentId`에는 상세 응답의 `content.contentId`(내부 ID)를 넣습니다.** TMDB ID만 있으면 `tmdbId`와 `contentType`을 함께 보냅니다. 영상이 없어도 200 `videos: []`이므로 오류로 처리하지 말고 영역을 숨깁니다. 공식 TMDB 영상만 내려가며 YouTube 검색 대체는 없습니다(`source`: TMDB/NONE).',
 };
 

@@ -811,23 +811,18 @@ const DETAIL_VIDEO_LIMIT = 8;
 // Official TMDB YouTube videos only; nothing is substituted when there are none.
 const toVideosSource = (videos) => (videos.length ? 'TMDB' : 'NONE');
 
-const getContentPageDetail = async (req, res) => {
-  const { contentType } = req.params;
-  const contentId = Number(req.params.contentId);
+// similarContents come straight from TMDB, so their contentId is a TMDB ID. Each item also
+// carries tmdbId and a detailPath on the TMDB-ID route, which never guesses the ID kind.
+const toSimilarContent = (item) => ({
+  ...item,
+  tmdbId: item.contentId,
+  detailPath: `/api/contents/tmdb/${item.contentType}/${item.contentId}/detail`,
+});
 
-  if (!allowedContentTypes.includes(contentType)) {
-    return errorResponse(res, 400, 'INVALID_FILTER', 'contentType must be MOVIE or DRAMA.');
-  }
-
-  if (!Number.isInteger(contentId) || contentId < 1) {
-    return errorResponse(res, 400, 'INVALID_REQUEST', 'contentId must be an integer greater than or equal to 1.');
-  }
-
+// Shared by both detail routes; only how the path ID is interpreted differs (resolveIdentity).
+const respondContentPageDetail = async ({ res, contentType, resolveIdentity }) => {
   try {
-    const contentIdentity = await resolveContentIdentity({
-      contentId,
-      contentType,
-    });
+    const contentIdentity = await resolveIdentity();
 
     const detailResult = await getContentPageDetailFromTmdb({
       contentId: contentIdentity.tmdbContentId,
@@ -846,6 +841,7 @@ const getContentPageDetail = async (req, res) => {
       ...detailResult,
       videos,
       videosSource: toVideosSource(videos),
+      similarContents: (detailResult.similarContents || []).map(toSimilarContent),
       content: {
         ...detailResult.content,
         contentId: ensuredContent.dbContentId,
@@ -862,6 +858,50 @@ const getContentPageDetail = async (req, res) => {
 
     return errorResponse(res, 502, 'UPSTREAM_API_ERROR', 'The request could not be completed.');
   }
+};
+
+// contentId is the internal ID first, then a TMDB ID (legacy). Prefer the TMDB-ID route below
+// whenever the caller holds a TMDB ID, because a TMDB ID can equal another title's internal ID.
+const getContentPageDetail = async (req, res) => {
+  const { contentType } = req.params;
+  const contentId = Number(req.params.contentId);
+
+  if (!allowedContentTypes.includes(contentType)) {
+    return errorResponse(res, 400, 'INVALID_FILTER', 'contentType must be MOVIE or DRAMA.');
+  }
+
+  if (!Number.isInteger(contentId) || contentId < 1) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', 'contentId must be an integer greater than or equal to 1.');
+  }
+
+  return respondContentPageDetail({
+    res,
+    contentType,
+    resolveIdentity: () => resolveContentIdentity({ contentId, contentType }),
+  });
+};
+
+// GET /api/contents/tmdb/:contentType/:tmdbId/detail: the path ID is always a TMDB ID.
+const getTmdbContentPageDetail = async (req, res) => {
+  const { contentType } = req.params;
+  const tmdbId = Number(req.params.tmdbId);
+
+  if (!allowedContentTypes.includes(contentType)) {
+    return errorResponse(res, 400, 'INVALID_FILTER', 'contentType must be MOVIE or DRAMA.');
+  }
+
+  if (!/^[1-9][0-9]*$/.test(String(req.params.tmdbId)) || !Number.isSafeInteger(tmdbId)) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', 'tmdbId must be an integer greater than or equal to 1.');
+  }
+
+  return respondContentPageDetail({
+    res,
+    contentType,
+    resolveIdentity: async () => ({
+      dbContentId: await findContentIdByTmdbId({ tmdbId, contentType }),
+      tmdbContentId: tmdbId,
+    }),
+  });
 };
 
 const getPersonalContentDetail = async (req,res) => {
@@ -987,6 +1027,7 @@ module.exports = {
   getContentDetails,
   getContentPageDetail,
   getContents,
+  getTmdbContentPageDetail,
   getHomeView,
   getVideos,
 };

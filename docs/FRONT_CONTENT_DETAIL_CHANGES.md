@@ -69,6 +69,14 @@ TMDB 상세 조회는 10초 안에 끝나지 않으면 기존과 같이 502 `UPS
 | 장난감이 살아있다 (KR 등급 없음) | `{ "code": "12", "source": "US", "raw": "PG" }` |
 | 레 투셰 (KR·US 모두 없음) | `null` |
 
+## 유사 콘텐츠 열기 (2026-10-21)
+
+- `similarContents[].contentId`는 **TMDB ID**다. 내부 ID가 아니므로 **이동에 쓰지 않는다.** 내부 ID 상세 경로에 넣으면, 같은 숫자의 내부 ID를 가진 다른 작품이 열릴 수 있다.
+- 각 항목에 `tmdbId`와 `detailPath`가 추가됐다. 항목을 누르면 `detailPath`(`GET /api/contents/tmdb/{contentType}/{tmdbId}/detail`)를 호출한다.
+- 그 응답의 `content.contentId`가 내부 ID다. 이후 기록·찜·열람 API에는 이 값을 쓴다.
+- `GET /api/contents/{contentType}/{contentId}`(단순 상세, 앱 미사용)의 `contentId`도 경로·응답 모두 TMDB ID다.
+- Android는 지금 `similarContents`를 쓰지 않는다(`ContentDetailPageModels.kt`에 선언 없음). 붙일 때 `detailPath`를 쓰면 된다.
+
 ## 영상 열기 방법
 
 1. `appUrlAndroid`(iOS는 `appUrlIos`) 실행을 시도한다.

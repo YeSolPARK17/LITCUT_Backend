@@ -222,7 +222,7 @@ const swaggerSpec = {
       get: {
         tags: ['컨텐츠'],
         summary: '컨텐츠 기본 상세 정보 조회',
-        description: 'TMDB에서 선택한 영화 또는 드라마의 기본 상세 정보를 반환합니다.',
+        description: 'TMDB에서 선택한 영화 또는 드라마의 기본 상세 정보를 반환합니다. **경로와 응답의 contentId는 TMDB ID**입니다(DB를 읽지 않음). 목록 API의 내부 contentId를 넣지 말고, 응답 contentId를 기록 API에 쓰지 않습니다. 앱 상세 화면은 /detail 경로를 씁니다.',
         parameters: [
           { name: 'contentType', in: 'path', required: true, description: '컨텐츠 유형', schema: { type: 'string', enum: ['MOVIE', 'DRAMA'], example: 'MOVIE' } },
           { name: 'contentId', in: 'path', required: true, description: 'TMDB 컨텐츠 ID', schema: { type: 'integer', example: 496243 } },
@@ -275,7 +275,7 @@ const swaggerSpec = {
                     casts: { type: 'array', description: '출연진 목록', items: { type: 'object' } },
                     videos: { type: 'array', description: '공식 YouTube 영상(최대 8개). `GET /api/videos`와 같은 규칙·형식입니다. 공식 영상이 없으면 []이며 다른 영상으로 대체하지 않습니다.', items: { $ref: '#/components/schemas/Video' } },
                     videosSource: { $ref: '#/components/schemas/VideoListSource' },
-                    similarContents: { type: 'array', description: '유사 컨텐츠 목록 (contentId는 TMDB ID)', items: { $ref: '#/components/schemas/SimilarContent' } },
+                    similarContents: { type: 'array', description: '유사 컨텐츠 목록. contentId는 TMDB ID이므로 이동은 각 항목의 detailPath로 합니다.', items: { $ref: '#/components/schemas/SimilarContent' } },
                     myRecord: { type: 'object', nullable: true, description: '내 시청 기록 (userId 없으면 null)' },
                     source: { type: 'string', example: 'TMDB' },
                   },
@@ -945,9 +945,11 @@ const swaggerSpec = {
       },
       SimilarContent: {
         type: 'object',
-        description: '유사 컨텐츠 요약 (contentId는 TMDB ID)',
+        description: '유사 컨텐츠 요약. contentId는 TMDB ID이므로 이동에 쓰지 말고 detailPath(TMDB ID 전용 상세 경로)로 엽니다.',
         properties: {
-          contentId: { type: 'integer', description: 'TMDB 컨텐츠 ID', example: 27205 },
+          contentId: { type: 'integer', description: 'TMDB 컨텐츠 ID(tmdbId와 같은 값). 내부 ID가 아니므로 이동·기록 API에 쓰지 말 것', example: 27205 },
+          tmdbId: { type: 'integer', description: 'TMDB 컨텐츠 ID', example: 27205 },
+          detailPath: { type: 'string', description: '이 작품을 여는 경로. GET /api/contents/tmdb/{contentType}/{tmdbId}/detail', example: '/api/contents/tmdb/MOVIE/27205/detail' },
           title: { type: 'string', example: '인셉션' },
           contentType: { type: 'string', enum: ['MOVIE', 'DRAMA'] },
           releaseDate: { type: 'string', nullable: true },

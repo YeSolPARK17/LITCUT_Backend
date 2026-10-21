@@ -192,6 +192,19 @@ module.exports = spec => {
   if (schemas.ContentDetail.properties.posterUrl) schemas.ContentDetail.properties.posterUrl.nullable = true;
   schemas.ContentDetail.properties.genres.items = { type: 'object', properties: { id: { type: 'integer', description: 'TMDB 장르 ID(온보딩 내부 genreIds와 다름)' }, name: { type: 'string' } } };
 
+  // ── TMDB-ID detail route (contentController.getTmdbContentPageDetail)
+  const internalDetail = spec.paths['/api/contents/{contentType}/{contentId}/detail'].get;
+  internalDetail.description += ' 경로의 contentId는 내부 ID를 먼저, 없으면 TMDB ID로 해석합니다. TMDB ID가 다른 작품의 내부 ID와 같을 수 있으므로 TMDB ID만 있을 때는 GET /api/contents/tmdb/{contentType}/{tmdbId}/detail을 씁니다.';
+  const tmdbDetail = JSON.parse(JSON.stringify(internalDetail));
+  tmdbDetail.summary = '컨텐츠 페이지 전체 데이터 조회 (TMDB ID)';
+  tmdbDetail.description = '경로의 tmdbId를 항상 TMDB ID로만 해석합니다(내부 content_id로 찾지 않음). 응답은 /api/contents/{contentType}/{contentId}/detail과 같고, 필요하면 작품을 DB에 저장한 뒤 content.contentId에 내부 ID를 넣습니다. 이후 기록·찜·열람 API에는 이 내부 ID를 씁니다. 유사 콘텐츠(similarContents)의 detailPath가 이 경로입니다. 같은 숫자라도 MOVIE와 DRAMA는 다른 작품입니다.';
+  tmdbDetail.parameters = [
+    { name: 'contentType', in: 'path', required: true, description: '컨텐츠 유형', schema: { type: 'string', enum: ['MOVIE', 'DRAMA'], example: 'DRAMA' } },
+    { name: 'tmdbId', in: 'path', required: true, description: 'TMDB 컨텐츠 ID', schema: { type: 'string', pattern: '^[1-9][0-9]*$', example: '94796' } },
+  ];
+  tmdbDetail.responses['400'] = { description: 'INVALID_FILTER(contentType) / INVALID_REQUEST(tmdbId 형식)', ...json(ref('ApiError'), examples(['INVALID_FILTER', 'INVALID_REQUEST'])) };
+  spec.paths['/api/contents/tmdb/{contentType}/{tmdbId}/detail'] = { get: tmdbDetail };
+
   // ── Emotions and records (controllers/recordController.js)
   spec.paths['/api/emotions'].get.description = '감정 칩 5종 목록입니다. DB의 5개 행이 모두 있으면 DB 값을, 아니면 구현의 기본 5개를 반환합니다. 총평과 회차 기록의 emotionIds에 쓰는 ID이며 온보딩 moodCodes와 별개입니다.';
   for (const [resource, id, schema] of [
