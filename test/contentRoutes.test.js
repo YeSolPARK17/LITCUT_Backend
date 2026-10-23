@@ -871,3 +871,17 @@ test('sort=rating is unchanged before the vote_count migration', async () => {
   assert.equal(response.status, 200);
   assert.ok(queryCalls.every((call) => !call.sql.includes('vote_count')));
 });
+
+test('MySQL 8 upper-case information_schema rows: rating sort, vote floor and card values work', async () => {
+  const upper = ratingSchemaRows(true).map(({ table_name, column_name }) => ({ TABLE_NAME: table_name, COLUMN_NAME: column_name }));
+  const { app, queryCalls } = loadApp({ dbRows: [ratingRow], contentSchemaRows: upper });
+  const response = await requestJson(app, '/api/contents?sort=rating&size=10');
+  const listQuery = queryCalls.find((call) => call.sql.includes('LIMIT ? OFFSET ?'));
+
+  assert.equal(response.status, 200);
+  assert.match(listQuery.sql, /ORDER BY c\.vote_average DESC/);
+  assert.match(listQuery.sql, /c\.vote_count >= \?/);
+  assert.match(listQuery.sql, /c\.popularity AS popularity/);
+  assert.match(listQuery.sql, /c\.vote_average AS vote_average/);
+  assert.equal(response.body.contents[0].voteAverage, 9.1);
+});

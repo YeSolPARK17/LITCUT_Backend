@@ -264,7 +264,9 @@ sleep 3
 pm2 logs litcut-backend --lines 30 --nostream
 ```
 
-✅ 확인: `Database connection verified.`가 보이고 오류가 없다.
+✅ 확인: `Database connection verified.` 다음 줄에 `Content schema columns: content=14, genre=2, content_genre=2, ...`가 보이고 오류가 없다. `content`가 14보다 작거나 `none`이면, 또는 `content_schema_detection_empty`/`content_schema_detection_failed` 경고가 있으면 `GET /api/contents`의 정렬·필터·평점 값이 빠진다(2026-10-23 수정 전 버그와 같은 증상).
+
+참고(2026-10-23 배포 후 수정): `GET /api/contents`의 스키마 감지가 MySQL 8의 대문자 information_schema 키(`TABLE_NAME`, `COLUMN_NAME`)를 읽지 못해, 모든 선택 컬럼을 없다고 판단하고 있었다(평점·인기 값 null, 평점·인기순이 최신순으로, 장르·플랫폼 필터 무시, vote_count 하한 미적용). `repositories/contentSchema.js`로 고쳤고, 이 커밋이 들어간 뒤 `git pull` → `pm2 restart`만 하면 된다(DB 작업 없음).
 
 ↩ 되돌리기(코드)
 

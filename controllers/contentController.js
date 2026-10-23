@@ -8,6 +8,7 @@ const homeService = require('../services/homeService');
 const exploreService = require('../services/exploreService');
 const pool = require('../config/db');
 const { upsertTmdbContents } = require('../repositories/contentUpsert');
+const { createContentSchema } = require('../repositories/contentSchema');
 const errorResponse = require('../utils/errorResponse');
 const { getCurrentUserId } = require('../utils/currentUser');
 
@@ -21,7 +22,6 @@ const SEARCH_MAX_SIZE = 50;
 const AUTOCOMPLETE_DEFAULT_SIZE = 10;
 const AUTOCOMPLETE_MAX_SIZE = 20;
 
-let contentSchemaCache = null;
 
 const toApiContent = (row) => ({
   contentId: row.content_id,
@@ -64,53 +64,9 @@ const toNonNegativeInteger = (value, fallback) => {
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
 };
 
-const getContentSchema = async () => {
-  if (contentSchemaCache) {
-    return contentSchemaCache;
-  }
-
-  const [columnRows] = await pool.query(
-    `
-      SELECT table_name, column_name
-      FROM information_schema.columns
-      WHERE table_schema = DATABASE()
-        AND table_name IN (
-          'content',
-          'genre',
-          'content_genre',
-          'ott_provider',
-          'content_ott',
-          'watch_provider',
-          'platform',
-          'content_watch_provider',
-          'content_platform'
-        )
-    `,
-  );
-
-  const columnsByTable = columnRows.reduce((acc, row) => {
-    const tableName = String(row.table_name).toLowerCase();
-    const columnName = String(row.column_name).toLowerCase();
-
-    if (!acc[tableName]) {
-      acc[tableName] = new Set();
-    }
-
-    acc[tableName].add(columnName);
-    return acc;
-  }, {});
-
-  const hasColumn = (table, column) => Boolean(columnsByTable[table]?.has(column));
-  const hasTable = (table) => Boolean(columnsByTable[table]);
-
-  contentSchemaCache = {
-    hasColumn,
-    hasTable,
-    contentColumns: columnsByTable.content || new Set(),
-  };
-
-  return contentSchemaCache;
-};
+// Optional tables/columns, detected once per process (repositories/contentSchema.js).
+const contentSchema = createContentSchema({ db: pool });
+const getContentSchema = () => contentSchema.get();
 
 const columnOrNull = (schema, column, alias = column) => (
   schema.hasColumn('content', column) ? `c.${column} AS ${alias}` : `NULL AS ${alias}`
@@ -1010,6 +966,7 @@ module.exports = {
   getPersonalContentDetail,
   createContent,
   getContentAutocomplete,
+  getContentSchemaSummary: () => contentSchema.summary(),
   getContentDetails,
   getContentPageDetail,
   getContents,

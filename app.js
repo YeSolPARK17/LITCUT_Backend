@@ -185,6 +185,8 @@ const startServer = async () => {
     validateEnv();
     await pool.query('SELECT 1');
     console.log('Database connection verified.');
+    // Column counts only (no values); an empty/failed detection is also logged as a warning.
+    console.log(`Content schema columns: ${await require('./controllers/contentController').getContentSchemaSummary()}`);
   } catch (error) {
     console.error(`Server startup failed: ${describeStartupError(error)}`);
     process.exitCode = 1;
