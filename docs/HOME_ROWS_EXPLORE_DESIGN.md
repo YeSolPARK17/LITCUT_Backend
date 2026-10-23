@@ -58,7 +58,8 @@
 }}
 ```
 
-`recordStatus`: HAS_RECORDS | RECORD_REQUIRED. 섹션 `status`: OK | RECORD_REQUIRED | ONBOARDING_REQUIRED | INSUFFICIENT | EMPTY | ERROR.
+`recordStatus`: HAS_RECORDS | RECORD_REQUIRED | UNKNOWN(기록 조회 실패, RECORD_* 섹션은 ERROR). 섹션 `status`: OK | RECORD_REQUIRED | ONBOARDING_REQUIRED | INSUFFICIENT | EMPTY | ERROR.
+카드 `ottStatus`: AVAILABLE | UNKNOWN | null(OTT 필터 미적용). 카드 `reason`: ONBOARDING_GENRE=작품 장르, RECORD_PEOPLE="{배우} 출연", RECORD_STORY="#키워드" 최대 3개, RECORD_GENRE="장르 · 장르", RECORD_EMOTION=null.
 RECORD_REQUIRED 섹션은 `items: []`와 `emptyMessage`("작품을 기록하면 {닉네임}님만을 위한 추천이 열려요")를 준다. 섹션 하나의 실패는 그 섹션만 ERROR다.
 
 | # | key | 구현 | 근거 |

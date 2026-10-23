@@ -2,7 +2,7 @@ const TMDB_BASE_URL = 'https://api.themoviedb.org/3';
 const TMDB_IMAGE_BASE_URL = 'https://image.tmdb.org/t/p/w500';
 const TMDB_PROFILE_BASE_URL = 'https://image.tmdb.org/t/p/w185';
 const cache = require('./memoryCache');
-const { toOttProviders, validateProviderResponse } = require('./ottProviders');
+const { canonicalProviderId, toOttProviders, validateProviderResponse } = require('./ottProviders');
 const { pickTmdbVideos } = require('./videoFormat');
 const { extractAgeRating } = require('./ageRating');
 const { logWarning } = require('../utils/logger');
@@ -494,6 +494,27 @@ const getHomeRowFromTmdb = async ({ row, now = Date.now() }) => {
   });
 };
 
+// KR subscription (flatrate) providers of one title as TMDB provider IDs, other plans of the same
+// OTT folded into the main one (1796 -> 8). [] means TMDB lists none. Throws on failure.
+const WATCH_PROVIDER_TIMEOUT_MS = 1000 * 3;
+
+const getWatchProviderIdsFromTmdb = async ({ contentType, tmdbId }) => {
+  const mediaPath = mediaPathByContentType[contentType];
+  if (!mediaPath) throw new Error('contentType must be MOVIE or DRAMA.');
+  const data = validateProviderResponse(await requestTmdb(`/${mediaPath}/${tmdbId}/watch/providers`, {}, { timeoutMs: WATCH_PROVIDER_TIMEOUT_MS }));
+  return [...new Set((data.results.KR?.flatrate || []).map((provider) => canonicalProviderId(provider.provider_id)))];
+};
+
+// One discover page for the explore tab. The caller builds the filters.
+const discoverFromTmdb = async ({ contentType, params }) => {
+  const mediaPath = mediaPathByContentType[contentType];
+  if (!mediaPath) throw new Error('contentType must be MOVIE or DRAMA.');
+  const data = await requestTmdb(`/discover/${mediaPath}`, { page: 1, include_adult: false, sort_by: 'popularity.desc', ...params }, { timeoutMs: DETAIL_TIMEOUT_MS });
+  return (Array.isArray(data?.results) ? data.results : [])
+    .filter((item) => Number.isSafeInteger(item?.id) && item.id > 0 && (item.title || item.name) && !item.adult)
+    .map((item) => toContent({ ...item, media_type: mediaPath }));
+};
+
 // Recommendations for one title, for the home interested-content tier. Throws on failure;
 // the caller caches per title. Each item keeps originalLanguage for Korean-first merging.
 const getRecommendationsFromTmdb = async ({ contentType, tmdbId }) => {
@@ -510,7 +531,10 @@ const getRecommendationsFromTmdb = async ({ contentType, tmdbId }) => {
 };
 
 module.exports = {
+  NON_DRAMA_TV_GENRES,
+  discoverFromTmdb,
   getHomeRowFromTmdb,
+  getWatchProviderIdsFromTmdb,
   getKoreanPopularFromTmdb,
   getRecommendationsFromTmdb,
   getContentDetailsFromTmdb,

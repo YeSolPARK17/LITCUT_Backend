@@ -5,6 +5,7 @@ const {
   getVideosFromTmdb,
 } = require('../services/tmdbClient');
 const homeService = require('../services/homeService');
+const exploreService = require('../services/exploreService');
 const pool = require('../config/db');
 const errorResponse = require('../utils/errorResponse');
 const { getCurrentUserId } = require('../utils/currentUser');
@@ -784,6 +785,21 @@ const getHomeView = async (req, res) => {
   }
 };
 
+// Explore tab ("나를 위한 추천"): five sections per user.
+const getExploreView = async (req, res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
+
+  try {
+    return res.status(200).json({
+      success: true,
+      data: await exploreService.getExploreView({ userId }),
+    });
+  } catch (error) {
+    return errorResponse(res, 500, 'EXPLORE_LOOKUP_ERROR', 'The request could not be completed.');
+  }
+};
+
 const getContentDetails = async (req, res) => {
   const { contentType } = req.params;
   const contentId = Number(req.params.contentId);
@@ -1031,6 +1047,7 @@ module.exports = {
   getContentPageDetail,
   getContents,
   getTmdbContentPageDetail,
+  getExploreView,
   getHomeView,
   getVideos,
 };

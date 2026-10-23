@@ -1,0 +1,14 @@
+{
+  "_comment": "Explore section RECORD_EMOTION. Keys are emotion.emotion_id. noun is the word used in titles (the emotion names are sentences like 설레요). genres are TMDB genre IDs per content type, OR-ed in discover. keywordIds are TMDB keyword IDs, added only after checking them with TMDB /search/keyword (empty until then). Draft mapping, see docs/HOME_ROWS_EXPLORE_DESIGN.md section 6.",
+  "emotions": {
+    "1": { "name": "설레요", "noun": "설렘", "genres": { "MOVIE": [10749, 35], "DRAMA": [18, 35] }, "keywordIds": { "MOVIE": [], "DRAMA": [] } },
+    "2": {
+      "name": "인상적이에요", "noun": "깊은 여운",
+      "genres": { "MOVIE": [18, 36, 10752], "DRAMA": [18, 10768] }, "keywordIds": { "MOVIE": [], "DRAMA": [] },
+      "minVoteAverage": 7.5, "minVoteCount": { "MOVIE": 50, "DRAMA": 20 }
+    },
+    "3": { "name": "흥미로워요", "noun": "흥미진진함", "genres": { "MOVIE": [9648, 53, 878, 80], "DRAMA": [9648, 80, 10765] }, "keywordIds": { "MOVIE": [], "DRAMA": [] } },
+    "4": { "name": "화나요", "noun": "통쾌함", "genres": { "MOVIE": [80, 53, 28], "DRAMA": [80, 10759] }, "keywordIds": { "MOVIE": [], "DRAMA": [] } },
+    "5": { "name": "슬퍼요", "noun": "먹먹함", "genres": { "MOVIE": [18, 10751, 10749], "DRAMA": [18, 10751] }, "keywordIds": { "MOVIE": [], "DRAMA": [] } }
+  }
+}

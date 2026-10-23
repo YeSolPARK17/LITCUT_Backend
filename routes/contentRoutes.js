@@ -47,6 +47,7 @@ router.get('/scene-records/:sceneRecordId/image', imageUploadAuth, imageControll
 const personal = [demo ? createDemoOnly(env) : authenticate,authorizeUser];
 
 router.get('/home', ...personal, contentController.getHomeView);
+router.get('/recommendations/explore', ...personal, contentController.getExploreView);
 router.get('/favorites', ...personal, favoriteController.listFavorites);
 router.get('/recent-contents', ...personal, recentContentController.list);
 router.put('/contents/:contentId/view-history', ...personal, recentContentController.record);

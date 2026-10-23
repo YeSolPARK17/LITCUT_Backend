@@ -121,7 +121,11 @@ const validateProviderResponse = (data) => {
   return data;
 };
 
+// The main provider of another plan of the same OTT (Netflix with Ads 1796 -> Netflix 8), else itself.
+const canonicalProviderId = (providerId, links = providerLinks) => links.get(providerId)?.mergeIntoProviderId ?? providerId;
+
 module.exports = {
+  canonicalProviderId,
   loadProviderLinks,
   resolveLinkUrl,
   toOttProviders,

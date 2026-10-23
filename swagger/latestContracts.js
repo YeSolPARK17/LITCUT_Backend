@@ -227,6 +227,78 @@ module.exports = spec => {
   };
   homeData.rows = { type: 'array', items: ref('HomeRow'), description: 'layout=rows일 때만 포함. POPULAR, NOW_PLAYING, ON_AIR, ONBOARDING_GENRE, INTERESTED_SIMILAR 순서 고정' };
 
+  // ── Explore tab (controllers/contentController.js getExploreView, services/exploreService.js)
+  schemas.ExploreItem = {
+    allOf: [ref('HomeRowItem'), {
+      type: 'object',
+      required: ['ottStatus', 'ottNames'],
+      properties: {
+        reason: { type: 'string', nullable: true, description: 'ONBOARDING_GENRE=작품 장르, RECORD_PEOPLE="류승룡 출연", RECORD_STORY="#키워드" 최대 3개, RECORD_GENRE="스릴러 · 액션", RECORD_EMOTION=null' },
+        ottStatus: { type: 'string', nullable: true, enum: ['AVAILABLE', 'UNKNOWN', null], description: 'AVAILABLE=사용자 OTT에서 시청 가능, UNKNOWN=확인 실패(3개 미만일 때만 보충, 배지 표시). OTT 필터 미적용이면 null' },
+        ottNames: { type: 'array', items: { type: 'string' }, description: '사용자 OTT 중 볼 수 있는 곳. 확인 경로에 따라 AVAILABLE이어도 []일 수 있음' },
+      },
+    }],
+  };
+  schemas.ExploreSection = {
+    type: 'object',
+    required: ['key', 'title', 'titleId', 'status', 'anchor', 'items', 'emptyMessage'],
+    properties: {
+      key: { type: 'string', enum: ['ONBOARDING_GENRE', 'RECORD_PEOPLE', 'RECORD_STORY', 'RECORD_GENRE', 'RECORD_EMOTION'] },
+      title: { type: 'string', nullable: true, description: '서버 설정 문구. OK가 아니면 null' },
+      titleId: { type: 'string', nullable: true },
+      status: {
+        type: 'string', enum: ['OK', 'RECORD_REQUIRED', 'ONBOARDING_REQUIRED', 'INSUFFICIENT', 'EMPTY', 'ERROR'],
+        description: 'RECORD_REQUIRED는 emptyMessage를 엠티뷰로 표시합니다. 나머지 OK가 아닌 상태는 섹션을 숨깁니다.',
+      },
+      anchor: { type: 'object', nullable: true, description: '기록 기반 섹션의 근거 작품', properties: { contentId: { type: 'integer' }, title: { type: 'string' } } },
+      items: { type: 'array', maxItems: 10, items: ref('ExploreItem') },
+      emptyMessage: { type: 'string', nullable: true, example: '작품을 기록하면 예솔님만을 위한 추천이 열려요' },
+    },
+  };
+  spec.paths['/api/recommendations/explore'] = {
+    get: {
+      tags: ['홈'],
+      summary: '추천 탭(나를 위한 추천) 조회',
+      description: [
+        'JWT 사용자의 추천 탭 5개 섹션을 순서대로 반환합니다: ONBOARDING_GENRE(온보딩 장르), RECORD_PEOPLE(기록 작품 출연진), RECORD_STORY(줄거리·키워드 유사), RECORD_GENRE(장르 유사), RECORD_EMOTION(기록 감정).',
+        '모든 섹션은 기록·상태·좋아요가 있는 작품, 온보딩 관심 작품, 앞 섹션에 나온 작품을 제외하고, 온보딩에서 고른 OTT에서 볼 수 있는 작품만 담습니다. 홈(layout=rows)에 방금 나온 작품은 빼도 3개 이상 남을 때만 뺍니다.',
+        '기록이 없으면 RECORD_* 섹션은 items=[], status=RECORD_REQUIRED, emptyMessage를 내립니다. 섹션 하나가 실패해도 나머지는 200으로 응답합니다.',
+        'RECORD_PEOPLE·RECORD_STORY·RECORD_GENRE는 TF-IDF 연결 전까지 EMPTY입니다.',
+      ].join('\n\n'),
+      security: [{ bearerAuth: [] }],
+      'x-access-policy': 'AUTH_REQUIRED',
+      responses: {
+        200: { description: '추천 탭 조회 성공', ...json({
+          type: 'object',
+          required: ['success', 'data'],
+          properties: {
+            success: { type: 'boolean', enum: [true] },
+            data: {
+              type: 'object',
+              required: ['header', 'recordStatus', 'sections'],
+              properties: {
+                header: {
+                  type: 'object',
+                  required: ['ottFilterApplied', 'ottNames', 'title', 'titleId'],
+                  properties: {
+                    ottFilterApplied: { type: 'boolean', description: 'false면 OTT를 고르지 않아 필터 없이 추천' },
+                    ottNames: { type: 'array', items: { type: 'string' }, example: ['넷플릭스', '티빙'] },
+                    title: { type: 'string', example: '넷플릭스, 티빙에서 바로 볼 수 있는 작품만 골랐어요' },
+                    titleId: { type: 'string' },
+                  },
+                },
+                recordStatus: { type: 'string', enum: ['HAS_RECORDS', 'RECORD_REQUIRED', 'UNKNOWN'], description: 'UNKNOWN은 기록 조회 실패(RECORD_* 섹션 ERROR)' },
+                sections: { type: 'array', items: ref('ExploreSection') },
+              },
+            },
+          },
+        }) },
+        401: { description: 'Access Token이 없거나 유효하지 않음·해지됨·만료됨' },
+        500: { description: '예기치 않은 내부 오류(EXPLORE_LOOKUP_ERROR)', ...json(ref('ApiError'), examples(['EXPLORE_LOOKUP_ERROR'])) },
+      },
+    },
+  };
+
   // ── Content detail (getContentPageDetail, services/tmdbClient.js, services/ottProviders.js)
   const detail = spec.paths['/api/contents/{contentType}/{contentId}/detail'].get;
   detail.description += ' OTT 로고는 응답 ottProviders의 name·logoUrl을 사용하며 KR 구독형 flatrate만 표시합니다. AVAILABLE은 목록 있음, EMPTY는 정보 없음, ERROR는 선택적 OTT 조회 실패입니다. EMPTY·ERROR여도 작품 상세를 표시하고 없는 플랫폼을 생성하지 않습니다. 클릭은 linkUrl(= watchUrl, 작품 검색 → OTT 홈 → TMDB/JustWatch 순)을 사용하며 null이면 비활성화합니다. 시청 제공 정보의 출처를 JustWatch로 표기해야 합니다.';
