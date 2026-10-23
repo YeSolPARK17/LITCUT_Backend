@@ -56,7 +56,12 @@ const requestTmdb = async (path, params = {}, { timeoutMs } = {}) => {
 
   if (!response.ok) {
     const details = await response.text();
-    throw Object.assign(new Error(`TMDB request failed: ${response.status} ${details}`), { status: response.status });
+    // Retry-After in seconds (429), for callers that wait and retry.
+    const retryAfterSeconds = Number(response.headers?.get?.('retry-after'));
+    throw Object.assign(new Error(`TMDB request failed: ${response.status} ${details}`), {
+      status: response.status,
+      retryAfterMs: Number.isFinite(retryAfterSeconds) && retryAfterSeconds >= 0 ? retryAfterSeconds * 1000 : null,
+    });
   }
 
   return response.json();

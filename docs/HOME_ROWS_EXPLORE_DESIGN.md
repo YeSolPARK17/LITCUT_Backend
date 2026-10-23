@@ -111,7 +111,8 @@ stub 동작: 항상 `[]`. 기록이 있는 사용자도 2~4번은 EMPTY로 나�
 
 - 출처: TMDB watch/providers `results.KR.flatrate`만. provider ID → 내부 ott_id는 `tmdb_ott_provider_mapping`(없으면 `ott_provider.ott_name` 정규화 비교), 1796은 8로 합친다.
 - 저장: 확인한 결과를 `content_ott`에 upsert한다(상세 API·discover·요청 시점 확인 결과 모두). "확인했는데 OTT 없음"을 구분하는 `content_ott_sync`는 마이그레이션 제안 SQL만 만들고, 테이블이 없으면 메모리 캐시(12시간)로 대신한다.
-- 요청 시점: 후보 중 OTT 정보가 없는 작품은 TMDB watch/providers를 최대 30건, 동시 4건, 작품당 3초 제한으로 조회한다.
+- 요청 시점: 후보 중 OTT 정보가 없는 작품은 TMDB watch/providers를 요청당 최대 10건(동시 4건, 작품당 3초)만 조회한다. 나머지는 그 응답에서 UNKNOWN이고, 응답 후 백그라운드 큐(동시 2건, 최대 500건)가 조회해 content_ott에 저장한다.
+- 같은 작품은 요청·백그라운드를 통틀어 한 번에 한 건만 조회한다. TMDB 429는 요청 안에서는 기다리지 않고 UNKNOWN 후 백그라운드로 넘기며, 백그라운드는 Retry-After(없으면 2초, 최대 10초)만큼 기다렸다가 최대 2회 재시도한다. 실패는 5분 캐시한다.
 - 판정: AVAILABLE(사용자 OTT에 있음) / NOT_ON_USER_OTT(다른 OTT에만 있거나 없음, 항상 제외) / UNKNOWN(조회 실패).
 - 부족 정책: AVAILABLE만으로 채운다 → 3개 미만이면 UNKNOWN으로 보충하고 카드에 `ottStatus: "UNKNOWN"` → 그래도 3개 미만이면 INSUFFICIENT.
 

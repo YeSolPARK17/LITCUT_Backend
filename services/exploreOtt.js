@@ -28,9 +28,18 @@ const FALLBACK_TMDB_OTT = Object.freeze([
 
 const CACHE_TTL_MS = 1000 * 60 * 60 * 12;
 const FAILURE_CACHE_TTL_MS = 1000 * 60 * 5;
-// TMDB lookups per explore request, shared by all sections, and how many run at once.
-const LOOKUP_BUDGET = 40;
+// TMDB lookups inside one explore request, shared by all sections, and how many run at once.
+// Contents over the budget are UNKNOWN in that response and looked up in the background.
+const LOOKUP_BUDGET = 10;
 const LOOKUP_CONCURRENCY = 4;
+const BACKGROUND_CONCURRENCY = 2;
+const MAX_BACKGROUND_QUEUE = 500;
+// Background lookups wait on TMDB 429 (Retry-After, else the default) and retry.
+const RATE_LIMIT_RETRIES = 2;
+const DEFAULT_RETRY_AFTER_MS = 1000 * 2;
+const MAX_RETRY_AFTER_MS = 1000 * 10;
+
+const defaultSleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms).unref?.(); });
 
 const normalizeName = (name) => String(name || '').trim().toLowerCase();
 
@@ -39,6 +48,8 @@ const createExploreOtt = ({
   fetchProviderIds = (args) => tmdbClient.getWatchProviderIdsFromTmdb(args),
   cache = memoryCache,
   concurrency = LOOKUP_CONCURRENCY,
+  backgroundConcurrency = BACKGROUND_CONCURRENCY,
+  sleep = defaultSleep,
 } = {}) => {
   // { byTmdbProvider: Map(tmdbProviderId -> ottId), byOtt: Map(ottId -> { name, tmdbProviderIds }) }
   const loadMapping = async () => {
@@ -80,26 +91,89 @@ const createExploreOtt = ({
 
   const createBudget = (size = LOOKUP_BUDGET) => ({ remaining: size });
 
-  // TMDB lookup for one content; returns ottIds or null when it failed. Never throws.
-  const lookup = async (card, mapping) => {
-    const key = `explore-ott:v1:${card.content_id}`;
-    const cached = cache.get(key);
-    if (cached) return cached.failed ? null : cached.ottIds;
-    try {
-      const providerIds = await fetchProviderIds({ contentType: card.content_type, tmdbId: card.tmdb_id });
-      const ottIds = [...new Set(providerIds.map((id) => mapping.byTmdbProvider.get(id)).filter(Boolean))];
-      cache.set(key, { ottIds }, CACHE_TTL_MS);
-      if (ottIds.length) {
-        await repository.insertContentOtt(ottIds.map((ottId) => ({ contentId: card.content_id, ottId })))
-          .catch((error) => logWarning('explore_ott_write_failed', { code: errorCode(error), reason: error?.name || null }));
+  const cacheKey = (contentId) => `explore-ott:v1:${contentId}`;
+  // One TMDB lookup per content at a time, shared by requests and the background queue.
+  const inFlight = new Map();
+
+  const fetchOnce = async (card, mapping, { waitOnRateLimit }) => {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const providerIds = await fetchProviderIds({ contentType: card.content_type, tmdbId: card.tmdb_id });
+        return [...new Set(providerIds.map((id) => mapping.byTmdbProvider.get(id)).filter(Boolean))];
+      } catch (error) {
+        if (error?.status !== 429 || !waitOnRateLimit || attempt >= RATE_LIMIT_RETRIES) throw error;
+        await sleep(Math.min(error.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS, MAX_RETRY_AFTER_MS));
       }
-      return ottIds;
-    } catch (error) {
-      logWarning('explore_ott_lookup_failed', { status: error?.status ?? null, code: errorCode(error), reason: error?.name || null });
-      cache.set(key, { failed: true }, FAILURE_CACHE_TTL_MS);
-      return null;
     }
   };
+
+  // TMDB lookup for one content; returns ottIds, or null when it failed. Never throws.
+  // A 429 inside a request is not cached as a failure, so the background lookup can retry it.
+  const lookup = (card, mapping, { waitOnRateLimit = false } = {}) => {
+    const id = String(card.content_id);
+    if (inFlight.has(id)) return inFlight.get(id);
+    const pending = fetchOnce(card, mapping, { waitOnRateLimit })
+      .then(async (ottIds) => {
+        cache.set(cacheKey(id), { ottIds }, CACHE_TTL_MS);
+        if (ottIds.length) {
+          await repository.insertContentOtt(ottIds.map((ottId) => ({ contentId: card.content_id, ottId })))
+            .catch((error) => logWarning('explore_ott_write_failed', { code: errorCode(error), reason: error?.name || null }));
+        }
+        return ottIds;
+      })
+      .catch((error) => {
+        logWarning('explore_ott_lookup_failed', { status: error?.status ?? null, code: errorCode(error), reason: error?.name || null });
+        if (error?.status === 429 && !waitOnRateLimit) return { rateLimited: true };
+        cache.set(cacheKey(id), { failed: true }, FAILURE_CACHE_TTL_MS);
+        return null;
+      })
+      .finally(() => inFlight.delete(id));
+    inFlight.set(id, pending);
+    return pending.then((value) => (value?.rateLimited ? null : value));
+  };
+
+  // Background queue: lookups that did not fit a request's budget. Bounded; duplicates skipped.
+  const backgroundQueue = [];
+  const queued = new Set();
+  let running = 0;
+  let idleWaiters = [];
+
+  const runBackground = async () => {
+    running += 1;
+    try {
+      while (backgroundQueue.length) {
+        const { card, mapping } = backgroundQueue.shift();
+        await lookup(card, mapping, { waitOnRateLimit: true });
+        queued.delete(String(card.content_id));
+      }
+    } finally {
+      running -= 1;
+      if (!running) {
+        idleWaiters.forEach((resolve) => resolve());
+        idleWaiters = [];
+      }
+    }
+  };
+
+  const enqueueBackground = (card, mapping) => {
+    const id = String(card.content_id);
+    if (!card.tmdb_id || queued.has(id) || inFlight.has(id) || cache.get(cacheKey(id))
+      || backgroundQueue.length >= MAX_BACKGROUND_QUEUE) return;
+    queued.add(id);
+    backgroundQueue.push({ card, mapping });
+    // Started after the current request finishes its own work.
+    setImmediate(() => {
+      if (backgroundQueue.length && running < backgroundConcurrency) runBackground();
+    });
+  };
+
+  // Resolves when the background queue is empty (tests and graceful shutdown).
+  const drainBackground = () => new Promise((resolve) => {
+    setImmediate(() => {
+      if (!running && !backgroundQueue.length) resolve();
+      else idleWaiters.push(resolve);
+    });
+  });
 
   // Map(contentId -> { status, ottNames }) for card rows (need content_id, content_type, tmdb_id).
   // knownAvailable: IDs already confirmed on the user's OTTs (e.g. from a provider-filtered discover).
@@ -124,14 +198,18 @@ const createExploreOtt = ({
     const pending = [];
     for (const card of cards) {
       const id = String(card.content_id);
+      const cached = cache.get(cacheKey(id));
       if (stored.has(id)) decide(id, stored.get(id));
       else if (knownAvailable.has(id)) result.set(id, { status: OTT_STATUS.AVAILABLE, ottNames: [] });
+      else if (cached?.ottIds) decide(id, cached.ottIds);
+      else if (cached?.failed) result.set(id, { status: OTT_STATUS.UNKNOWN, ottNames: [] });
       else pending.push(card);
     }
 
     const queue = pending.filter((card) => {
       if (!card.tmdb_id || budget.remaining <= 0) {
         result.set(String(card.content_id), { status: OTT_STATUS.UNKNOWN, ottNames: [] });
+        enqueueBackground(card, userOtt.mapping);
         return false;
       }
       budget.remaining -= 1;
@@ -141,15 +219,19 @@ const createExploreOtt = ({
       while (queue.length) {
         const card = queue.shift();
         const ottIds = await lookup(card, userOtt.mapping);
-        if (ottIds === null) result.set(String(card.content_id), { status: OTT_STATUS.UNKNOWN, ottNames: [] });
-        else decide(String(card.content_id), ottIds);
+        if (ottIds !== null) decide(String(card.content_id), ottIds);
+        else {
+          result.set(String(card.content_id), { status: OTT_STATUS.UNKNOWN, ottNames: [] });
+          // Rate-limited lookups were not cached as failures; retry them in the background.
+          enqueueBackground(card, userOtt.mapping);
+        }
       }
     });
     await Promise.all(workers);
     return result;
   };
 
-  return { classify, createBudget, resolveUserOtts };
+  return { classify, createBudget, drainBackground, resolveUserOtts };
 };
 
 module.exports = { OTT_STATUS, createExploreOtt, ...createExploreOtt() };

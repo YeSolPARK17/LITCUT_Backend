@@ -252,3 +252,19 @@ test('GET /home keeps the old response unless layout=rows is asked for', async (
   assert.deepEqual(withRows.rows.map((r) => r.key), ['POPULAR', 'NOW_PLAYING', 'ON_AIR', 'ONBOARDING_GENRE', 'INTERESTED_SIMILAR']);
   assert.deepEqual(Object.keys(withRows).filter((key) => key !== 'rows'), Object.keys(legacy));
 });
+
+test('TMDB 429 errors carry Retry-After in milliseconds; watch providers fold Netflix with Ads into Netflix', async (t) => {
+  await withTmdbDetail(t, {
+    onFetch: (url) => {
+      if (url.pathname === '/3/tv/1/watch/providers') {
+        return { ok: false, status: 429, headers: { get: (name) => (name === 'retry-after' ? '4' : null) }, text: async () => '' };
+      }
+      return ok({ results: { KR: { flatrate: [
+        { provider_id: 1796, provider_name: 'Netflix Standard with Ads' }, { provider_id: 356, provider_name: 'wavve' },
+      ] } } });
+    },
+  }, async (client) => {
+    await assert.rejects(client.getWatchProviderIdsFromTmdb({ contentType: 'DRAMA', tmdbId: 1 }), (error) => error.status === 429 && error.retryAfterMs === 4000);
+    assert.deepEqual(await client.getWatchProviderIdsFromTmdb({ contentType: 'MOVIE', tmdbId: 2 }), [8, 356]);
+  });
+});

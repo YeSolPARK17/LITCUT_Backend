@@ -275,3 +275,89 @@ test('emotion records fall back to episode records when overall_review_emotion i
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[1].params, ['7', 20]);
 });
+
+// OTT lookups: request budget, background queue, one lookup per content, 429 waits.
+const ottWorld = ({ fetchProviderIds, sleep = async () => {} }) => {
+  const inserted = [];
+  const repository = {
+    async getOttProviders() { return [{ ott_id: 1, ott_name: 'Netflix' }]; },
+    async getTmdbOttMapping() { return null; },
+    async getContentOttRows() { return []; },
+    async insertContentOtt(pairs) { inserted.push(...pairs); },
+  };
+  const ott = createExploreOtt({ repository, cache: makeCache(), fetchProviderIds, sleep });
+  return { ott, inserted };
+};
+
+test('only 10 TMDB lookups run inside a request; the rest are looked up in the background and stored', async () => {
+  const fetched = [];
+  const { ott, inserted } = ottWorld({ fetchProviderIds: async ({ tmdbId }) => { fetched.push(tmdbId); return [8]; } });
+  const userOtt = await ott.resolveUserOtts(['1']);
+  const cards = Array.from({ length: 15 }, (_, i) => card(100 + i));
+  const statuses = await ott.classify(cards, userOtt, { budget: ott.createBudget() });
+
+  const counts = [...statuses.values()].reduce((acc, s) => ({ ...acc, [s.status]: (acc[s.status] || 0) + 1 }), {});
+  assert.deepEqual(counts, { AVAILABLE: 10, UNKNOWN: 5 });
+  assert.equal(fetched.length, 10, 'response waits for 10 lookups only');
+
+  await ott.drainBackground();
+  assert.equal(fetched.length, 15);
+  assert.equal(inserted.length, 15, 'background results are written to content_ott');
+  const again = await ott.classify(cards, userOtt, { budget: ott.createBudget() });
+  assert.ok([...again.values()].every((s) => s.status === 'AVAILABLE'), 'next request reads the cached results');
+  assert.equal(fetched.length, 15, 'no new lookups');
+});
+
+test('the same content is looked up once even when requests overlap', async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let fetches = 0;
+  const { ott } = ottWorld({ fetchProviderIds: async () => { fetches += 1; await gate; return [8]; } });
+  const userOtt = await ott.resolveUserOtts(['1']);
+  const first = ott.classify([card(200)], userOtt, { budget: ott.createBudget() });
+  const second = ott.classify([card(200)], userOtt, { budget: ott.createBudget() });
+  await new Promise((resolve) => setImmediate(resolve));
+  release();
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(fetches, 1);
+  assert.equal(a.get('200').status, 'AVAILABLE');
+  assert.equal(b.get('200').status, 'AVAILABLE');
+});
+
+test('TMDB 429: UNKNOWN in the request, then the background waits Retry-After and retries', async () => {
+  const waits = [];
+  let calls = 0;
+  const { ott, inserted } = ottWorld({
+    sleep: async (ms) => { waits.push(ms); },
+    fetchProviderIds: async () => {
+      calls += 1;
+      if (calls <= 2) throw Object.assign(new Error('rate limited'), { status: 429, retryAfterMs: calls === 1 ? null : 3000 });
+      return [8];
+    },
+  });
+  const userOtt = await ott.resolveUserOtts(['1']);
+  const statuses = await ott.classify([card(300)], userOtt, { budget: ott.createBudget() });
+  assert.equal(statuses.get('300').status, 'UNKNOWN', 'the request does not wait');
+  await ott.drainBackground();
+  assert.deepEqual(waits, [3000], 'background waits Retry-After');
+  assert.equal(calls, 3);
+  assert.deepEqual(inserted, [{ contentId: 300, ottId: '1' }]);
+});
+
+test('background gives up after the retry limit and caches the failure briefly', async () => {
+  let calls = 0;
+  const waits = [];
+  const { ott, inserted } = ottWorld({
+    sleep: async (ms) => { waits.push(ms); },
+    fetchProviderIds: async () => { calls += 1; throw Object.assign(new Error('rate limited'), { status: 429, retryAfterMs: 60000 }); },
+  });
+  const userOtt = await ott.resolveUserOtts(['1']);
+  await ott.classify([card(400)], userOtt, { budget: ott.createBudget() });
+  await ott.drainBackground();
+  assert.equal(calls, 4, '1 in the request + 1 background try + 2 retries');
+  assert.deepEqual(waits, [10000, 10000], 'Retry-After is capped');
+  assert.deepEqual(inserted, []);
+  const again = await ott.classify([card(400)], userOtt, { budget: ott.createBudget() });
+  assert.equal(again.get('400').status, 'UNKNOWN');
+  assert.equal(calls, 4, 'failure is cached, no immediate retry');
+});
