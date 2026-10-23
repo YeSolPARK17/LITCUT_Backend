@@ -61,7 +61,9 @@ const createOnboardingRepository = (dbPool = pool) => {
     };
   };
 
-  const getOptions = async ({ contentQuery = '', contentType = null, page = 0, size = 20 } = {}) => {
+  // contentIds: a ranked list (already filtered by contentType) to page through instead of the DB
+  // popularity order; used for the curated list when there is no search query.
+  const getOptions = async ({ contentQuery = '', contentType = null, page = 0, size = 20, contentIds = null } = {}) => {
     const contentWhere = ['deleted_at IS NULL'];
     const contentParams = [];
     if (contentQuery) {
@@ -74,15 +76,30 @@ const createOnboardingRepository = (dbPool = pool) => {
     }
     const whereSql = contentWhere.join(' AND ');
     const offset = page * size;
+    const pageIds = contentIds ? contentIds.slice(offset, offset + size) : null;
+    const contentQueries = contentIds
+      ? [
+        pageIds.length
+          ? execute(dbPool,
+            `SELECT content_id, title, content_type, release_year, poster_url
+             FROM content WHERE deleted_at IS NULL AND content_id IN (${pageIds.map(() => '?').join(', ')})
+             ORDER BY FIELD(content_id, ${pageIds.map(() => '?').join(', ')})`,
+            [...pageIds, ...pageIds])
+          : Promise.resolve([[]]),
+        Promise.resolve([[{ totalElements: contentIds.length }]]),
+      ]
+      : [
+        execute(dbPool,
+          `SELECT content_id, title, content_type, release_year, poster_url
+           FROM content WHERE ${whereSql} ORDER BY popularity DESC, content_id DESC LIMIT ? OFFSET ?`,
+          [...contentParams, size, offset]),
+        execute(dbPool, `SELECT COUNT(*) AS totalElements FROM content WHERE ${whereSql}`, contentParams),
+      ];
     const [genres, moods, ottProviders, contents, contentCounts] = await Promise.all([
       execute(dbPool, 'SELECT genre_id, genre_name FROM genre ORDER BY genre_name, genre_id'),
       execute(dbPool, 'SELECT mood_code, display_name FROM onboarding_mood WHERE is_active = TRUE ORDER BY sort_order'),
       execute(dbPool, 'SELECT ott_id, ott_name FROM ott_provider ORDER BY ott_name, ott_id'),
-      execute(dbPool,
-        `SELECT content_id, title, content_type, release_year, poster_url
-         FROM content WHERE ${whereSql} ORDER BY popularity DESC, content_id DESC LIMIT ? OFFSET ?`,
-        [...contentParams, size, offset]),
-      execute(dbPool, `SELECT COUNT(*) AS totalElements FROM content WHERE ${whereSql}`, contentParams),
+      ...contentQueries,
     ]);
     const totalElements = Number(contentCounts[0][0]?.totalElements || 0);
     return {

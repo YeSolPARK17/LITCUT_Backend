@@ -343,6 +343,13 @@ module.exports = spec => {
     },
   };
 
+  // ── Onboarding liked-title list (services/onboardingService.js, services/onboardingPopularContents.js)
+  const onboardingOptions = spec.paths['/api/onboarding/options'].get;
+  const dbOnlySentence = '작품 검색은 DB만 조회하고 TMDB 저장을 일으키지 않습니다.';
+  if (!onboardingOptions.description.includes(dbOnlySentence)) throw new Error('onboarding options description changed; update latestContracts');
+  onboardingOptions.description = onboardingOptions.description.replace(dbOnlySentence,
+    'contentQuery가 있으면 DB 제목 검색만 하고 TMDB 저장을 일으키지 않습니다. contentQuery가 없으면 작품 목록은 TMDB 한국 인기작 상위권에서 장르를 섞어 영화·드라마를 번갈아 고른 공통 목록(24시간 캐시, DB에 저장된 내부 contentId)이고, contentType이 있으면 그 타입만 냅니다. TMDB를 쓸 수 없으면 DB 인기순입니다. 응답 필드는 같습니다.');
+
   // ── Content detail (getContentPageDetail, services/tmdbClient.js, services/ottProviders.js)
   const detail = spec.paths['/api/contents/{contentType}/{contentId}/detail'].get;
   detail.description += ' OTT 로고는 응답 ottProviders의 name·logoUrl을 사용하며 KR 구독형 flatrate만 표시합니다. AVAILABLE은 목록 있음, EMPTY는 정보 없음, ERROR는 선택적 OTT 조회 실패입니다. EMPTY·ERROR여도 작품 상세를 표시하고 없는 플랫폼을 생성하지 않습니다. 클릭은 linkUrl(= watchUrl, 작품 검색 → OTT 홈 → TMDB/JustWatch 순)을 사용하며 null이면 비활성화합니다. 시청 제공 정보의 출처를 JustWatch로 표기해야 합니다.';

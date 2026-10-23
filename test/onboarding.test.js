@@ -80,7 +80,7 @@ test('options use DB-backed genre and OTT IDs with Android display labels and fi
         },
       };
     },
-  } });
+  }, popularContents: null });
   const options = await service.options('7');
   assert.deepEqual(options.preferredContentTypes.map(item => item.code), ['MOVIE', 'DRAMA', 'BOTH']);
   assert.deepEqual(options.genres, [

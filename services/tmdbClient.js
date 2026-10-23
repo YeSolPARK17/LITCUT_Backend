@@ -417,7 +417,10 @@ const getKoreanPopularFromTmdb = async ({ contentType }) => {
   return settled
     .flatMap((result) => (result.status === 'fulfilled' && Array.isArray(result.value?.results) ? result.value.results : []))
     .filter((item) => Number.isSafeInteger(item?.id) && item.id > 0 && (item.title || item.name) && !seen.has(item.id) && seen.add(item.id))
-    .map((item) => toContent({ ...item, media_type: mediaPath }));
+    .map((item) => ({
+      ...toContent({ ...item, media_type: mediaPath }),
+      genreIds: Array.isArray(item.genre_ids) ? item.genre_ids.filter(Number.isSafeInteger) : [],
+    }));
 };
 
 // Home rows shared by every user (POPULAR, NOW_PLAYING, ON_AIR). Korean-language titles come
