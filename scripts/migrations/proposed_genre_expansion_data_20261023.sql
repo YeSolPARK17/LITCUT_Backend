@@ -20,9 +20,8 @@ FROM (
 WHERE NOT EXISTS (SELECT 1 FROM `genre` AS g WHERE g.genre_name = s.genre_name);
 
 -- 2. TMDB genre -> internal genre.
---    DRAMA 10768 (War & Politics): requested as 전쟁. On Korean TV it is mostly sageuk (기황후, 주몽,
---    연인, 태조 왕건, 구르미 그린 달빛), see docs/GENRE_EXPANSION_PLAN.md 3절. To map it to 역사·시대극
---    instead, change '전쟁' to '역사·시대극' on the marked line before running.
+--    DRAMA 10768 (War & Politics) -> 역사·시대극: on Korean TV it is mostly sageuk (기황후, 주몽, 연인,
+--    태조 왕건, 구르미 그린 달빛); decided 2026-10-23 (docs/GENRE_EXPANSION_PLAN.md 3절). MOVIE 10752 War -> 전쟁.
 INSERT INTO `tmdb_genre_mapping` (`content_type`, `tmdb_genre_id`, `genre_id`, `source_name`)
 SELECT s.content_type, s.tmdb_genre_id, g.genre_id, s.source_name
 FROM (
@@ -32,7 +31,7 @@ FROM (
   UNION ALL SELECT 'DRAMA', 10751, 'Family', '가족'
   UNION ALL SELECT 'MOVIE', 36, 'History', '역사·시대극'
   UNION ALL SELECT 'MOVIE', 10752, 'War', '전쟁'
-  UNION ALL SELECT 'DRAMA', 10768, 'War & Politics', '전쟁'          -- ← decision: 전쟁 or 역사·시대극
+  UNION ALL SELECT 'DRAMA', 10768, 'War & Politics', '역사·시대극'
   UNION ALL SELECT 'MOVIE', 99, 'Documentary', '다큐'
   UNION ALL SELECT 'DRAMA', 99, 'Documentary', '다큐'
   UNION ALL SELECT 'MOVIE', 10402, 'Music', '음악'
@@ -75,7 +74,7 @@ WHERE NOT EXISTS (
 -- Checks before COMMIT:
 -- a) 15 genres; the six new ones with is_onboarding_visible = 0, the nine old ones = 1.
 SELECT genre_id, genre_name, is_onboarding_visible FROM `genre` ORDER BY genre_id;
--- b) the ten new source mappings (DRAMA 10768 to the chosen genre).
+-- b) the ten new source mappings (DRAMA 10768 -> 역사·시대극).
 SELECT m.content_type, m.tmdb_genre_id, g.genre_name, m.skip_if_tmdb_genre_ids
 FROM `tmdb_genre_mapping` AS m JOIN `genre` AS g ON g.genre_id = m.genre_id
 WHERE m.tmdb_genre_id IN (18, 10751, 36, 10752, 10768, 99, 10402, 12)
