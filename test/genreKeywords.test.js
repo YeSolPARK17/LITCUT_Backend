@@ -157,3 +157,38 @@ test('explore section 1: without an OTT filter the romance keyword discover stil
   assert.ok(view.sections[0].items.some((i) => i.contentType === 'DRAMA'));
   assert.deepEqual(w.discoverCalls.map((c) => [c.contentType, c.params.with_watch_providers]), [['DRAMA', undefined], ['DRAMA', undefined]]);
 });
+
+test('explore section 1: a conditional mapping (Adventure -> 액션) gets its own discover without Family/Animation', async () => {
+  const w = world();
+  const service = createExploreService({
+    repository: w.repository,
+    explore: {
+      async getGenres(ids) { return ids.map((id) => ({ genre_id: id, genre_name: '액션' })); },
+      async getTmdbGenreMapping() {
+        return [
+          { content_type: 'MOVIE', tmdb_genre_id: 28, genre_id: 1, skip_if_tmdb_genre_ids: null },
+          { content_type: 'MOVIE', tmdb_genre_id: 12, genre_id: 1, skip_if_tmdb_genre_ids: '10751,16' },
+          { content_type: 'DRAMA', tmdb_genre_id: 10759, genre_id: 1, skip_if_tmdb_genre_ids: null },
+        ];
+      },
+      async getEmotionRecords() { return []; },
+    },
+    onboardingAdapter: { async getOnboardingPreferences() { return onboarding({ genreIds: [1], ottIds: ['1'] }); } },
+    ott: {
+      async resolveUserOtts() { return { applied: true, ottIds: ['1'], names: ['넷플릭스'], tmdbProviderIds: [8], mapping: null }; },
+      createBudget: () => ({ remaining: 10 }),
+      async classify(cards) { return new Map(cards.map((c) => [String(c.content_id), { status: 'AVAILABLE', ottNames: [] }])); },
+    },
+    discover: w.discover,
+    getSimilarByGroup: async () => [],
+    getHomeShownIds: () => [],
+    cache: makeCache(),
+    facts: createContentFacts({ cache: makeCache() }),
+  });
+  await service.getExploreView({ userId: '7' });
+  assert.deepEqual(w.discoverCalls.map((c) => [c.contentType, c.params.with_genres, c.params.without_genres]), [
+    ['MOVIE', '28', '16'],
+    ['MOVIE', '12', '16,10751'],
+    ['DRAMA', '10759', '16,10762,10763,10764,10767'],
+  ]);
+});

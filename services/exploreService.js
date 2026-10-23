@@ -96,6 +96,9 @@ const withoutGenresFor = (contentType, genreIds, excludeAnimation) => {
   return excludeAnimation && !asked.includes(String(TMDB_ANIMATION_GENRE)) ? String(TMDB_ANIMATION_GENRE) : undefined;
 };
 
+const parseIdList = (value) => String(value ?? '').split(',').map((id) => Number(id.trim())).filter((id) => Number.isSafeInteger(id) && id > 0);
+const mergeIdLists = (list, ids) => [...new Set([...parseIdList(list), ...ids])].join(',');
+
 const headerOttNames = (names) => (names.length > MAX_HEADER_OTTS
   ? `${names.slice(0, MAX_HEADER_OTTS).join(', ')} 외 ${names.length - MAX_HEADER_OTTS}곳`
   : names.join(', '));
@@ -176,9 +179,11 @@ const createExploreService = ({
     const genreIds = ctx.onboarding.genreIds.slice(0, MAX_GENRES_TRIED);
     const names = new Map((await explore.getGenres(genreIds)).map((row) => [String(row.genre_id), row.genre_name]));
     const mappingRows = await explore.getTmdbGenreMapping(genreIds);
-    const tmdbGenresOf = (genreId, contentType) => (mappingRows
-      ? mappingRows.filter((row) => String(row.genre_id) === String(genreId) && row.content_type === contentType).map((row) => Number(row.tmdb_genre_id))
-      : FALLBACK_TMDB_GENRES[names.get(String(genreId))]?.[contentType] || []);
+    // [{ tmdbGenreId, skip: [TMDB genre IDs that make the row unused] }]
+    const tmdbRulesOf = (genreId, contentType) => (mappingRows
+      ? mappingRows.filter((row) => String(row.genre_id) === String(genreId) && row.content_type === contentType)
+        .map((row) => ({ tmdbGenreId: Number(row.tmdb_genre_id), skip: parseIdList(row.skip_if_tmdb_genre_ids) }))
+      : (FALLBACK_TMDB_GENRES[names.get(String(genreId))]?.[contentType] || []).map((tmdbGenreId) => ({ tmdbGenreId, skip: [] })));
     const types = contentTypesFor(ctx.onboarding.preferredContentType);
 
     for (const genreId of genreIds) {
@@ -190,12 +195,19 @@ const createExploreService = ({
       const byKeyword = new Set();
       const lists = [];
       for (const contentType of types) {
-        const tmdbGenres = tmdbGenresOf(genreId, contentType);
-        const keywordFilters = contentType === 'DRAMA' && !tmdbGenres.length ? dramaKeywordDiscovers(genre) : [];
-        const filters = keywordFilters.length ? keywordFilters
-          : (providers && tmdbGenres.length
-            ? [{ with_genres: tmdbGenres.join('|'), without_genres: withoutGenresFor(contentType, tmdbGenres, ctx.cardFilter.excludeAnimation) }]
-            : []);
+        const rules = tmdbRulesOf(genreId, contentType);
+        const keywordFilters = contentType === 'DRAMA' && !rules.length ? dramaKeywordDiscovers(genre) : [];
+        // Unconditional TMDB genres in one request; a conditional one (Adventure -> 액션 without
+        // Family/Animation) in its own request that leaves those genres out.
+        const plain = rules.filter((rule) => !rule.skip.length).map((rule) => rule.tmdbGenreId);
+        const genreFilters = [
+          ...(plain.length ? [{ with_genres: plain.join('|'), without_genres: withoutGenresFor(contentType, plain, ctx.cardFilter.excludeAnimation) }] : []),
+          ...rules.filter((rule) => rule.skip.length).map((rule) => ({
+            with_genres: String(rule.tmdbGenreId),
+            without_genres: mergeIdLists(withoutGenresFor(contentType, [rule.tmdbGenreId], ctx.cardFilter.excludeAnimation), rule.skip),
+          })),
+        ];
+        const filters = keywordFilters.length ? keywordFilters : (providers ? genreFilters : []);
         const discovered = [];
         for (const params of filters) {
           try {

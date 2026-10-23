@@ -501,7 +501,7 @@ const createContent = async (req, res) => {
   const {
     tmdbId, title, contentType,
     releaseYear, releaseDate, overview, posterUrl,
-    genres, popularity, voteAverage,
+    popularity, voteAverage,
   } = req.body;
 
   if (!tmdbId || !title || !contentType) {
@@ -535,28 +535,9 @@ const createContent = async (req, res) => {
 
     const contentId = result.insertId;
 
-    if (Array.isArray(genres) && genres.length > 0) {
-      const genreNames = genres.filter((g) => typeof g === 'string' && g.trim()).map((g) => g.trim());
-
-      if (genreNames.length > 0) {
-        await connection.query(
-          'INSERT IGNORE INTO genre (genre_name) VALUES ?',
-          [genreNames.map((g) => [g])],
-        );
-
-        const [genreRows] = await connection.query(
-          'SELECT genre_id FROM genre WHERE genre_name IN (?)',
-          [genreNames],
-        );
-
-        if (genreRows.length > 0) {
-          await connection.query(
-            'INSERT IGNORE INTO content_genre (content_id, genre_id) VALUES ?',
-            [genreRows.map((g) => [contentId, g.genre_id])],
-          );
-        }
-      }
-    }
+    // Genres are not written here: scripts/backfill_tmdb_content_relations.cjs is the only writer of
+    // content_genre (mappings, keyword rules, order), and genre rows come only from migrations.
+    // A `genres` field in the body is ignored.
 
     await connection.commit();
 

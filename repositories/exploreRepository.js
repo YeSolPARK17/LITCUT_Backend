@@ -51,15 +51,23 @@ const createExploreRepository = (db = pool) => {
     return rows;
   };
 
-  // Internal genre -> TMDB genre IDs. null when the mapping table is not created yet.
+  // Internal genre -> TMDB genre IDs, with skip_if_tmdb_genre_ids when that column exists.
+  // null when the mapping table is not created yet.
   const getTmdbGenreMapping = async (genreIds) => {
     if (!genreIds.length) return [];
+    const select = (columns) => db.query(
+      `SELECT ${columns} FROM tmdb_genre_mapping WHERE genre_id IN (${inList(genreIds)})`,
+      genreIds,
+    );
     try {
-      const [rows] = await db.query(
-        `SELECT content_type, tmdb_genre_id, genre_id FROM tmdb_genre_mapping WHERE genre_id IN (${inList(genreIds)})`,
-        genreIds,
-      );
-      return rows;
+      try {
+        const [rows] = await select('content_type, tmdb_genre_id, genre_id, skip_if_tmdb_genre_ids');
+        return rows;
+      } catch (error) {
+        if (error.code !== 'ER_BAD_FIELD_ERROR') throw error;
+        const [rows] = await select('content_type, tmdb_genre_id, genre_id');
+        return rows;
+      }
     } catch (error) {
       if (error.code === NO_SUCH_TABLE) return null;
       throw error;
