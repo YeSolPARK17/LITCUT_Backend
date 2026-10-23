@@ -67,7 +67,10 @@ const createExploreOtt = ({
     for (const row of rows) {
       const ottId = String(row.ott_id);
       byTmdbProvider.set(Number(row.tmdb_provider_id), ottId);
-      const entry = byOtt.get(ottId) || { name: row.display_name_ko || nameById.get(ottId) || null, tmdbProviderIds: [] };
+      // Korean name: the mapping's display_name_ko, else the known Korean name of that TMDB provider.
+      const koreanName = row.display_name_ko
+        || FALLBACK_TMDB_OTT.find((known) => known.tmdbProviderId === Number(row.tmdb_provider_id))?.displayNameKo;
+      const entry = byOtt.get(ottId) || { name: koreanName || nameById.get(ottId) || null, tmdbProviderIds: [] };
       entry.tmdbProviderIds.push(Number(row.tmdb_provider_id));
       byOtt.set(ottId, entry);
     }
@@ -76,10 +79,12 @@ const createExploreOtt = ({
   };
 
   // The user's onboarding OTTs in onboarding order, with display names and TMDB provider IDs.
+  // OTTs without a TMDB provider (e.g. Laftel, not in TMDB's KR list) cannot be checked, so they
+  // are left out of the filter; with none left the tab is served unfiltered.
   const resolveUserOtts = async (ottIds) => {
     if (!ottIds.length) return { applied: false, ottIds: [], names: [], tmdbProviderIds: [], mapping: null };
     const mapping = await loadMapping();
-    const known = ottIds.map(String).filter((id) => mapping.byOtt.has(id));
+    const known = ottIds.map(String).filter((id) => mapping.byOtt.get(id)?.tmdbProviderIds.length);
     return {
       applied: known.length > 0,
       ottIds: known,

@@ -385,13 +385,16 @@ const createHomeRepository = (db = pool) => {
   // Internal genre IDs of TMDB Animation (16): from tmdb_genre_mapping, or by name before that
   // table exists.
   const getAnimationGenreIds = async () => {
-    try {
-      const [rows] = await db.query('SELECT DISTINCT genre_id FROM tmdb_genre_mapping WHERE tmdb_genre_id = 16');
-      return rows.map((row) => String(row.genre_id));
-    } catch (error) {
-      if (error.code !== 'ER_NO_SUCH_TABLE') throw error;
+    const byName = async () => {
       const [rows] = await db.query("SELECT genre_id FROM genre WHERE genre_name = '애니메이션'");
       return rows.map((row) => String(row.genre_id));
+    };
+    try {
+      const [rows] = await db.query('SELECT DISTINCT genre_id FROM tmdb_genre_mapping WHERE tmdb_genre_id = 16');
+      return rows.length ? rows.map((row) => String(row.genre_id)) : byName();
+    } catch (error) {
+      if (error.code !== 'ER_NO_SUCH_TABLE') throw error;
+      return byName();
     }
   };
 

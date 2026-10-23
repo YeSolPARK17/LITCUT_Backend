@@ -203,3 +203,15 @@ stub 동작: 항상 `[]`. 기록이 있는 사용자도 2~4번은 EMPTY로 나�
 - 애니메이션: 온보딩에서 애니메이션 장르를 고르지 않았으면 홈 4·5줄과 추천 탭 전 섹션에서 뺀다. 판정은 DB content_genre(TMDB 16에 매핑된 내부 장르, 매핑 테이블이 없으면 이름 '애니메이션')와 TMDB 목록의 genre_ids 16. 영화 discover에는 without_genres=16을 붙인다(TV discover는 원래 16을 뺀다). 홈 1~3줄은 모든 사용자 공통이라 제목만 거른다.
 - TMDB 목록에서 본 판정 정보(표시 제목, 애니 여부)는 내부 content_id 기준으로 7일 메모리 캐시한다(`services/contentFacts.js`). TMDB 목록을 거치지 않은 작품은 저장된 제목과 content_genre로만 판정하므로, 장르 정보가 없는 작품의 애니 여부는 알 수 없다.
 - 줄·섹션은 필터로 빠질 몫을 고려해 후보를 2배(홈 4·5줄) 또는 20개(추천 탭)까지 받은 뒤 거른다.
+
+## 13. 운영 매핑 대조와 재확인 (2026-10-23)
+
+운영 DB 읽기 전용 결과(사용자 제공): tmdb_genre_mapping·tmdb_ott_provider_mapping·overall_review_emotion 있음, content_ott 222행, ott_provider 1~9(7 Laftel).
+
+- TMDB 1796(넷플릭스 광고형): 매핑 행이 없어도 `getWatchProviderIdsFromTmdb`가 `config/ottProviderLinks.json`의 mergeIntoProviderId로 8로 바꾼 뒤 매핑(8→1)을 보므로 넷플릭스로 처리된다. 매핑 행 추가는 필요 없다. 온보딩 OTT 목록은 ott_provider에서 읽으므로(onboardingRepository) 매핑 행을 추가해도 온보딩에는 영향이 없다.
+- 라프텔(7)은 TMDB KR 목록에 없어 매핑이 없다. 확인할 수 없는 OTT는 필터에서 빼고, 남는 OTT가 없으면 필터 없이 추천한다(헤더도 미적용 문구).
+- display_name_ko가 비어 있으면 TMDB provider ID로 코드의 한국어 이름(넷플릭스 등)을 쓴다.
+- 애니메이션: MOVIE·DRAMA 16→5(애니메이션)으로 매핑되어 있어 content_genre 5인 작품이 빠진다. 매핑에 16 행이 없으면 genre_name '애니메이션'으로 찾는다.
+- 드라마 로맨스: DRAMA에 로맨스(2) 매핑이 없다(TMDB TV에 Romance 장르 없음). 감정 섹션 "설렘"은 config/emotionMapping.json의 TMDB 장르·키워드를 직접 쓰므로 영향이 없다. 장르 기반 줄(홈 4줄, 추천 탭 1번)에서 로맨스를 고른 사용자는 드라마 없이 영화만 나온다(후속: 로맨스 키워드로 드라마 보충).
+
+보완 후 로컬 재확인(사용자 9·4·10, 실제 TMDB): 개인 줄·섹션 애니 0편(TMDB 상세 장르 대조), 한글 없는 제목은 모두 영어 원작 원제. 중국어·일본어·태국어 원작은 영어 제목으로 대체되고 영어 제목도 없으면 빠짐(예: 断片→Blackout, 広重ぶるう 제외). 첫 요청 홈 0.74s·추천 탭 1.3~1.8s, 두 번째부터 0.01~0.03s로 이전과 비슷.

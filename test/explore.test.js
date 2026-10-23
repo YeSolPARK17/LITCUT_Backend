@@ -381,3 +381,29 @@ test('content_ott missing: lookups still work and nothing is stored', async () =
   assert.deepEqual(await repository.getContentOttRows(['1']), []);
   await assert.rejects(repository.insertContentOtt([{ contentId: 1, ottId: 1 }]), /no table/, 'the caller logs and continues');
 });
+
+test('production mapping: 1796 counts as Netflix without a mapping row; OTTs without TMDB providers are not filtered on', async () => {
+  // Rows as in production tmdb_ott_provider_mapping (no 1796, no Laftel).
+  const repository = {
+    async getOttProviders() {
+      return [[1, 'Netflix'], [2, 'TVING'], [3, 'Coupang Play'], [4, 'Disney+'], [5, 'WATCHA'], [6, 'Wavve'], [7, 'Laftel'], [8, 'Apple TV+'], [9, 'Amazon Prime Video']]
+        .map(([ott_id, ott_name]) => ({ ott_id, ott_name }));
+    },
+    async getTmdbOttMapping() {
+      return [[8, 1], [97, 5], [119, 9], [337, 4], [350, 8], [356, 6], [1881, 3], [1883, 2]]
+        .map(([tmdb_provider_id, ott_id]) => ({ tmdb_provider_id, ott_id, display_name_ko: null }));
+    },
+    async getContentOttRows() { return []; },
+    async insertContentOtt() {},
+  };
+  // fetchProviderIds stands for tmdbClient.getWatchProviderIdsFromTmdb, which folds 1796 into 8.
+  const ott = createExploreOtt({ repository, cache: makeCache(), fetchProviderIds: async () => [canonicalProviderId(1796)] });
+
+  const netflix = await ott.resolveUserOtts(['1']);
+  const statuses = await ott.classify([card(500)], netflix, { budget: ott.createBudget() });
+  assert.deepEqual(statuses.get('500'), { status: 'AVAILABLE', ottNames: ['넷플릭스'] }, 'Korean name when display_name_ko is empty');
+
+  assert.equal((await ott.resolveUserOtts(['7'])).applied, false, 'Laftel only: unfiltered');
+  const mixed = await ott.resolveUserOtts(['7', '1']);
+  assert.deepEqual([mixed.applied, mixed.ottIds, mixed.tmdbProviderIds], [true, ['1'], [8]]);
+});
