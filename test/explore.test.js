@@ -5,6 +5,7 @@ const { createExploreOtt } = require('../services/exploreOtt');
 const { createSimilarByGroup, getSimilarByGroup } = require('../services/similarByGroup');
 const { createExploreRepository } = require('../repositories/exploreRepository');
 const { canonicalProviderId } = require('../services/ottProviders');
+const { createContentFacts } = require('../services/contentFacts');
 
 // Explore tab (GET /api/recommendations/explore). DB, TMDB, onboarding and the TF-IDF contract are
 // synthetic; no network or real DB.
@@ -38,6 +39,12 @@ const makeWorld = ({ contents = [], recorded = [], contentOtt = {}, onboarding =
     async upsertTmdbContents() {},
     async findContentIdsByTmdbIds({ contentType, tmdbIds }) {
       return contents.filter((c) => c.content_type === contentType && tmdbIds.includes(c.tmdb_id));
+    },
+    // Internal genre 5 is animation.
+    async getAnimationGenreIds() { return ['5']; },
+    async getContentIdsInGenres({ contentIds, genreIds }) {
+      return contents.filter((c) => contentIds.includes(String(c.content_id))
+        && (c.genre_ids || []).some((g) => genreIds.includes(String(g)))).map((c) => String(c.content_id));
     },
   };
   const explore = {
@@ -76,6 +83,7 @@ const service = (world, overrides = {}) => createExploreService({
   getHomeShownIds: () => [],
   discover: async () => [],
   getSimilarByGroup: async () => [],
+  facts: createContentFacts({ cache: makeCache() }),
   ...overrides,
 });
 
@@ -211,8 +219,8 @@ test('emotion section: newest mapped emotion, discover with the emotion genres o
     discover: async ({ contentType, params }) => {
       discoverCalls.push({ contentType, params });
       return contentType === 'DRAMA'
-        ? [61, 62, 63].map((id) => ({ contentId: 5000 + id, contentType }))
-        : [{ contentId: 5064, contentType }];
+        ? [61, 62, 63].map((id) => ({ contentId: 5000 + id, contentType, title: `C${id}`, genreIds: [80] }))
+        : [{ contentId: 5064, contentType, title: 'C64', genreIds: [80] }];
     },
   }).getExploreView({ userId: '7' });
 
@@ -364,4 +372,12 @@ test('background gives up after the retry limit and caches the failure briefly',
   const again = await ott.classify([card(400)], userOtt, { budget: ott.createBudget() });
   assert.equal(again.get('400').status, 'UNKNOWN');
   assert.equal(calls, 4, 'failure is cached, no immediate retry');
+});
+
+test('content_ott missing: lookups still work and nothing is stored', async () => {
+  const repository = createExploreRepository({
+    async query() { throw Object.assign(new Error('no table'), { code: 'ER_NO_SUCH_TABLE' }); },
+  });
+  assert.deepEqual(await repository.getContentOttRows(['1']), []);
+  await assert.rejects(repository.insertContentOtt([{ contentId: 1, ottId: 1 }]), /no table/, 'the caller logs and continues');
 });

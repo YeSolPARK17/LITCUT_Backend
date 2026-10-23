@@ -382,8 +382,37 @@ const createHomeRepository = (db = pool) => {
     return rows.map((row) => String(row.content_id));
   };
 
+  // Internal genre IDs of TMDB Animation (16): from tmdb_genre_mapping, or by name before that
+  // table exists.
+  const getAnimationGenreIds = async () => {
+    try {
+      const [rows] = await db.query('SELECT DISTINCT genre_id FROM tmdb_genre_mapping WHERE tmdb_genre_id = 16');
+      return rows.map((row) => String(row.genre_id));
+    } catch (error) {
+      if (error.code !== 'ER_NO_SUCH_TABLE') throw error;
+      const [rows] = await db.query("SELECT genre_id FROM genre WHERE genre_name = '애니메이션'");
+      return rows.map((row) => String(row.genre_id));
+    }
+  };
+
+  const getContentIdsInGenres = async ({ contentIds, genreIds }) => {
+    if (!contentIds.length || !genreIds.length) return [];
+    const [rows] = await db.query(
+      `
+        SELECT DISTINCT content_id
+        FROM content_genre
+        WHERE content_id IN (${contentIds.map(() => '?').join(', ')})
+          AND genre_id IN (${genreIds.map(() => '?').join(', ')})
+      `,
+      [...contentIds, ...genreIds],
+    );
+    return rows.map((row) => String(row.content_id));
+  };
+
   return {
     findContentIdsByTmdbIds,
+    getAnimationGenreIds,
+    getContentIdsInGenres,
     getCardsByIds,
     getContentRefsByIds,
     getContentsByIds,

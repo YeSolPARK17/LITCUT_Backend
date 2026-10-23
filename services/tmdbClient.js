@@ -7,6 +7,7 @@ const { pickTmdbVideos } = require('./videoFormat');
 const { extractAgeRating } = require('./ageRating');
 const { logWarning } = require('../utils/logger');
 const { errorCode } = require('../utils/redact');
+const { hasHangul } = require('../utils/contentTitle');
 
 const CACHE_TTL_MS = 1000 * 60 * 60 * 12;
 // A result with a failed optional part is kept briefly so a TMDB outage is not hit on every request.
@@ -468,6 +469,30 @@ const interleave = (lists) => {
   return merged;
 };
 
+// List items for the recommendation rows: card fields plus genreIds (animation filter) and
+// englishTitle (display title when there is no Korean title). The en-US list is requested only
+// when an item has neither a Korean title nor an English original; a failure leaves it null.
+const toRecommendationContents = async ({ path, params, items, mediaPath }) => {
+  const needsEnglish = items.some((item) => !hasHangul(item.title || item.name) && item.original_language !== 'en');
+  let englishById = new Map();
+  if (needsEnglish) {
+    try {
+      const english = await requestTmdb(path, { ...params, language: 'en-US' }, { timeoutMs: DETAIL_TIMEOUT_MS });
+      englishById = new Map((Array.isArray(english?.results) ? english.results : []).map((item) => [item.id, item.title || item.name]));
+    } catch (error) {
+      logWarning('tmdb_english_titles_failed', { status: error?.status ?? null, code: errorCode(error), reason: error?.name || null });
+    }
+  }
+  return items.map((item) => ({
+    ...toContent({ ...item, media_type: mediaPath }),
+    originalLanguage: item.original_language || null,
+    genreIds: Array.isArray(item.genre_ids) ? item.genre_ids.filter(Number.isSafeInteger) : [],
+    englishTitle: item.original_language === 'en'
+      ? (item.original_title || item.original_name || null)
+      : (englishById.get(item.id) || null),
+  }));
+};
+
 const getHomeRowFromTmdb = async ({ row, now = Date.now() }) => {
   const streams = HOME_ROW_STREAMS[row];
   if (!streams) throw new Error(`Unknown home row: ${row}`);
@@ -477,15 +502,16 @@ const getHomeRowFromTmdb = async ({ row, now = Date.now() }) => {
   const settled = await Promise.allSettled(requests.map(([path, params]) => requestTmdb(path, { page: 1, ...params }, { timeoutMs: DETAIL_TIMEOUT_MS })));
   if (settled.every((result) => result.status === 'rejected')) throw settled[0].reason;
 
-  const lists = settled.map((result, index) => {
-    const mediaPath = requests[index][0].includes('movie') ? 'movie' : 'tv';
+  const lists = await Promise.all(settled.map((result, index) => {
+    const [path, params] = requests[index];
+    const mediaPath = path.includes('movie') ? 'movie' : 'tv';
     const results = result.status === 'fulfilled' && Array.isArray(result.value?.results) ? result.value.results : [];
-    return results
+    const items = results
       .filter((item) => Number.isSafeInteger(item?.id) && item.id > 0 && (item.title || item.name) && !item.adult)
       // /tv/popular and /tv/on_the_air cannot exclude genres in the request.
-      .filter((item) => mediaPath === 'movie' || !hasNonDramaGenre(item))
-      .map((item) => toContent({ ...item, media_type: mediaPath }));
-  });
+      .filter((item) => mediaPath === 'movie' || !hasNonDramaGenre(item));
+    return toRecommendationContents({ path, params: { page: 1, ...params }, items, mediaPath });
+  }));
 
   const seen = new Set();
   let offset = 0;
@@ -514,10 +540,12 @@ const getWatchProviderIdsFromTmdb = async ({ contentType, tmdbId }) => {
 const discoverFromTmdb = async ({ contentType, params }) => {
   const mediaPath = mediaPathByContentType[contentType];
   if (!mediaPath) throw new Error('contentType must be MOVIE or DRAMA.');
-  const data = await requestTmdb(`/discover/${mediaPath}`, { page: 1, include_adult: false, sort_by: 'popularity.desc', ...params }, { timeoutMs: DETAIL_TIMEOUT_MS });
-  return (Array.isArray(data?.results) ? data.results : [])
-    .filter((item) => Number.isSafeInteger(item?.id) && item.id > 0 && (item.title || item.name) && !item.adult)
-    .map((item) => toContent({ ...item, media_type: mediaPath }));
+  const path = `/discover/${mediaPath}`;
+  const query = { page: 1, include_adult: false, sort_by: 'popularity.desc', ...params };
+  const data = await requestTmdb(path, query, { timeoutMs: DETAIL_TIMEOUT_MS });
+  const items = (Array.isArray(data?.results) ? data.results : [])
+    .filter((item) => Number.isSafeInteger(item?.id) && item.id > 0 && (item.title || item.name) && !item.adult);
+  return toRecommendationContents({ path, params: query, items, mediaPath });
 };
 
 // Recommendations for one title, for the home interested-content tier. Throws on failure;
@@ -529,10 +557,11 @@ const getRecommendationsFromTmdb = async ({ contentType, tmdbId }) => {
     throw new Error('contentType must be MOVIE or DRAMA.');
   }
 
-  const data = await requestTmdb(`/${mediaPath}/${tmdbId}/recommendations`, { page: 1 }, { timeoutMs: DETAIL_TIMEOUT_MS });
-  return koreanFirst(requireArray(data?.results, 'recommendations'))
-    .filter((item) => Number.isSafeInteger(item?.id) && item.id > 0 && (item.title || item.name))
-    .map((item) => ({ ...toContent({ ...item, media_type: mediaPath }), originalLanguage: item.original_language || null }));
+  const path = `/${mediaPath}/${tmdbId}/recommendations`;
+  const data = await requestTmdb(path, { page: 1 }, { timeoutMs: DETAIL_TIMEOUT_MS });
+  const items = koreanFirst(requireArray(data?.results, 'recommendations'))
+    .filter((item) => Number.isSafeInteger(item?.id) && item.id > 0 && (item.title || item.name));
+  return toRecommendationContents({ path, params: { page: 1 }, items, mediaPath });
 };
 
 module.exports = {

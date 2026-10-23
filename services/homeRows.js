@@ -6,6 +6,8 @@ const homeRepository = require('../repositories/homeRepository');
 const homeCommonRows = require('./homeCommonRows');
 const interestedSimilarContents = require('./interestedSimilarContents');
 const recommendationCopy = require('./recommendationCopy');
+const contentFacts = require('./contentFacts');
+const { createRecommendationFilter } = require('./recommendationFilter');
 const { ONBOARDING_STATUS } = require('./homeOnboardingAdapter');
 const { toCardContent, toNumberOrNull } = require('./homeCards');
 const { logWarning } = require('../utils/logger');
@@ -49,8 +51,11 @@ const onboardingBlocker = (onboarding) => {
   return null;
 };
 
+// Personal rows ask for this many times the row size, since the card filter drops some.
+const OVERFETCH = 2;
+
 // Row 4: the preferred genre with the most candidates (ties keep the onboarding order).
-const buildGenreRow = async ({ repository, userId, onboarding, nickname, excludeIds, copy }) => {
+const buildGenreRow = async ({ repository, userId, onboarding, nickname, excludeIds, copy, cardFilter }) => {
   const key = 'ONBOARDING_GENRE';
   const blocked = onboardingBlocker(onboarding);
   if (blocked) return toRow({ key, status: blocked, copy });
@@ -58,9 +63,9 @@ const buildGenreRow = async ({ repository, userId, onboarding, nickname, exclude
   let best = null;
   for (const genreId of onboarding.genreIds) {
     const lists = await Promise.all(contentTypesFor(onboarding.preferredContentType).map((contentType) => repository.getOnboardingCandidates({
-      userId, contentType, genreIds: [genreId], ottIds: [], excludeIds, limit: copy.candidateLimit,
+      userId, contentType, genreIds: [genreId], ottIds: [], excludeIds, limit: copy.candidateLimit * OVERFETCH,
     })));
-    const rows = lists.flat().sort(byPopularity).slice(0, copy.candidateLimit);
+    const rows = (await cardFilter.apply(lists.flat().sort(byPopularity))).slice(0, copy.candidateLimit);
     if (rows.length && (!best || rows.length > best.rows.length)) best = { genre: rows[0].matched_genres, rows };
     if (best && best.rows.length >= copy.candidateLimit) break;
   }
@@ -71,7 +76,7 @@ const buildGenreRow = async ({ repository, userId, onboarding, nickname, exclude
 
 // Row 5: TMDB recommendations of one liked title, so the row title can name it. The first liked
 // title (onboarding order) with enough candidates is the anchor.
-const buildInterestedRow = async ({ repository, interestedSimilar, userId, onboarding, excludeIds, copy }) => {
+const buildInterestedRow = async ({ repository, interestedSimilar, userId, onboarding, excludeIds, copy, cardFilter }) => {
   const key = 'INTERESTED_SIMILAR';
   const blocked = onboardingBlocker(onboarding);
   if (blocked) return toRow({ key, status: blocked, copy });
@@ -88,13 +93,13 @@ const buildInterestedRow = async ({ repository, interestedSimilar, userId, onboa
       contentType: source.content_type, interestedContentIds: [source.content_id],
     });
     if (!candidates.length) continue;
-    const rows = await repository.getContentsByIds({
+    const rows = (await cardFilter.apply(await repository.getContentsByIds({
       userId,
       contentType: source.content_type,
       ids: candidates.map((candidate) => candidate.contentId),
       excludeIds,
-      limit: copy.candidateLimit,
-    });
+      limit: copy.candidateLimit * OVERFETCH,
+    }))).slice(0, copy.candidateLimit);
     if (!best || rows.length > best.rows.length) best = { source, rows };
     if (rows.length >= MIN_PERSONAL_ITEMS) break;
   }
@@ -123,12 +128,15 @@ const buildHomeRows = async ({
   interestedSimilar = interestedSimilarContents,
   copy = recommendationCopy,
   cache = memoryCache,
+  facts = contentFacts,
 }) => {
   const nickname = user?.nickname?.trim() || DEFAULT_NICKNAME;
+  const cardFilter = await createRecommendationFilter({ repository, facts }).forUser(onboarding);
 
   const common = await Promise.all(homeCommonRows.COMMON_ROWS.map(async (key) => {
     try {
-      const rows = await commonRows.getRow(key);
+      // Common rows keep animation (rows 1-3 are the same for everyone); titles are still checked.
+      const rows = await cardFilter.apply(await commonRows.getRow(key), { animation: false });
       return toRow({ key, status: rows.length ? ROW_STATUS.OK : ROW_STATUS.EMPTY, rows, copy, ...copy.title('home', key) });
     } catch (error) {
       logRowFailure(key, error);
@@ -155,7 +163,7 @@ const buildHomeRows = async ({
   for (const [key, build] of [['ONBOARDING_GENRE', buildGenreRow], ['INTERESTED_SIMILAR', buildInterestedRow]]) {
     let row;
     try {
-      row = await build({ repository, interestedSimilar, userId, onboarding, nickname, excludeIds: [...excluded], copy });
+      row = await build({ repository, interestedSimilar, userId, onboarding, nickname, excludeIds: [...excluded], copy, cardFilter });
     } catch (error) {
       logRowFailure(key, error);
       row = toRow({ key, status: ROW_STATUS.ERROR, copy });

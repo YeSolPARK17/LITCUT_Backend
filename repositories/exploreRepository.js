@@ -24,13 +24,19 @@ const createExploreRepository = (db = pool) => {
     }
   };
 
+  // [] when content_ott does not exist: every content is then looked up on TMDB (and not stored).
   const getContentOttRows = async (contentIds) => {
     if (!contentIds.length) return [];
-    const [rows] = await db.query(
-      `SELECT content_id, ott_id FROM content_ott WHERE content_id IN (${inList(contentIds)})`,
-      contentIds,
-    );
-    return rows;
+    try {
+      const [rows] = await db.query(
+        `SELECT content_id, ott_id FROM content_ott WHERE content_id IN (${inList(contentIds)})`,
+        contentIds,
+      );
+      return rows;
+    } catch (error) {
+      if (error.code === NO_SUCH_TABLE) return [];
+      throw error;
+    }
   };
 
   // Adds providers confirmed by TMDB. Existing rows (and their watch_url) are kept.

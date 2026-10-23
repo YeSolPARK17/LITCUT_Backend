@@ -14,6 +14,9 @@ const { OTT_STATUS } = require('./exploreOtt');
 const similarByGroup = require('./similarByGroup');
 const recommendationCopy = require('./recommendationCopy');
 const homeRows = require('./homeRows');
+const { createRecommendationFilter } = require('./recommendationFilter');
+const contentFacts = require('./contentFacts');
+const { TMDB_ANIMATION_GENRE } = require('./contentFacts');
 const { toCardContent, toNumberOrNull } = require('./homeCards');
 const emotionMapping = require('../config/emotionMapping.json');
 const { logWarning } = require('../utils/logger');
@@ -85,9 +88,12 @@ const interleave = (lists) => {
 };
 
 // TV discover leaves out variety/kids/news, except a genre the filter asks for (e.g. Animation).
-const withoutGenresFor = (contentType, genreIds) => (contentType === 'DRAMA'
-  ? tmdbClient.NON_DRAMA_TV_GENRES.split(',').filter((id) => !genreIds.map(String).includes(id)).join(',')
-  : undefined);
+// Movies leave out Animation when the user did not pick it.
+const withoutGenresFor = (contentType, genreIds, excludeAnimation) => {
+  const asked = genreIds.map(String);
+  if (contentType === 'DRAMA') return tmdbClient.NON_DRAMA_TV_GENRES.split(',').filter((id) => !asked.includes(id)).join(',');
+  return excludeAnimation && !asked.includes(String(TMDB_ANIMATION_GENRE)) ? String(TMDB_ANIMATION_GENRE) : undefined;
+};
 
 const headerOttNames = (names) => (names.length > MAX_HEADER_OTTS
   ? `${names.slice(0, MAX_HEADER_OTTS).join(', ')} 외 ${names.length - MAX_HEADER_OTTS}곳`
@@ -107,7 +113,9 @@ const createExploreService = ({
   copy = recommendationCopy,
   cache = memoryCache,
   getHomeShownIds = (userId) => homeRows.getRecentlyShownContentIds(userId),
+  facts = contentFacts,
 } = {}) => {
+  const filter = createRecommendationFilter({ repository, facts });
   // TMDB discover -> upsert -> card rows (internal IDs), the ID list cached per filter.
   const discoverCards = async (contentType, params) => {
     const key = `explore-discover:v1:${contentType}:${JSON.stringify(params)}`;
@@ -117,7 +125,11 @@ const createExploreService = ({
       await repository.upsertTmdbContents(contents);
       const found = await repository.findContentIdsByTmdbIds({ contentType, tmdbIds: contents.map((content) => content.contentId) });
       const idByTmdbId = new Map(found.map((row) => [String(row.tmdb_id), String(row.content_id)]));
-      ids = contents.map((content) => idByTmdbId.get(String(content.contentId))).filter(Boolean);
+      ids = contents.map((content) => {
+        const id = idByTmdbId.get(String(content.contentId));
+        if (id) facts.remember(id, content);
+        return id;
+      }).filter(Boolean);
       cache.set(key, ids, DISCOVER_CACHE_TTL_MS);
     }
     return repository.getCardsByIds(ids);
@@ -131,8 +143,8 @@ const createExploreService = ({
 
   // Common filter for every section. rows are card rows in rank order.
   const finalize = async (ctx, rows, { reasonOf = () => null, knownAvailable } = {}) => {
-    const pool = uniqueRows(rows)
-      .filter((row) => !ctx.excluded.has(String(row.content_id)) && !ctx.used.has(String(row.content_id)))
+    const pool = (await ctx.cardFilter.apply(uniqueRows(rows)
+      .filter((row) => !ctx.excluded.has(String(row.content_id)) && !ctx.used.has(String(row.content_id)))))
       .slice(0, POOL_SIZE);
 
     let items;
@@ -195,7 +207,7 @@ const createExploreService = ({
           if (!tmdbGenres.length) continue;
           try {
             discovered.push(await discoverCards(contentType, {
-              with_genres: tmdbGenres.join('|'), without_genres: withoutGenresFor(contentType, tmdbGenres), ...providers,
+              with_genres: tmdbGenres.join('|'), without_genres: withoutGenresFor(contentType, tmdbGenres, ctx.cardFilter.excludeAnimation), ...providers,
             }));
           } catch (error) {
             logSectionFailure('onboarding_genre_discover', error);
@@ -294,7 +306,7 @@ const createExploreService = ({
         try {
           lists.push(await discoverCards(contentType, {
             with_genres: genres.join('|'),
-            without_genres: withoutGenresFor(contentType, genres),
+            without_genres: withoutGenresFor(contentType, genres, ctx.cardFilter.excludeAnimation),
             ...(keywordIds.length && { with_keywords: keywordIds.join('|') }),
             ...(emotion.minVoteAverage && { 'vote_average.gte': emotion.minVoteAverage }),
             ...(emotion.minVoteCount?.[contentType] && { 'vote_count.gte': emotion.minVoteCount[contentType] }),
@@ -345,6 +357,7 @@ const createExploreService = ({
     const userOtt = await settle('user_otts', () => ott.resolveUserOtts(onboarding.ottIds), () => ({ applied: false, ottIds: [], names: [], tmdbProviderIds: [], mapping: null }));
 
     const ctx = {
+      cardFilter: await filter.forUser(onboarding),
       userId,
       nickname,
       onboarding,

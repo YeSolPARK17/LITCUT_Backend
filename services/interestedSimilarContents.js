@@ -5,6 +5,7 @@
 const memoryCache = require('./memoryCache');
 const tmdbClient = require('./tmdbClient');
 const homeRepository = require('../repositories/homeRepository');
+const contentFacts = require('./contentFacts');
 const { logWarning } = require('../utils/logger');
 const { errorCode } = require('../utils/redact');
 
@@ -19,6 +20,7 @@ const createInterestedSimilarContents = ({
   repository = homeRepository,
   cache = memoryCache,
   maxSources = MAX_SOURCES,
+  facts = contentFacts,
 } = {}) => {
   const inFlight = new Map();
 
@@ -28,7 +30,11 @@ const createInterestedSimilarContents = ({
     const rows = await repository.findContentIdsByTmdbIds({ contentType, tmdbIds: items.map((item) => item.contentId) });
     const idByTmdbId = new Map(rows.map((row) => [String(row.tmdb_id), String(row.content_id)]));
     return items
-      .map((item) => ({ contentId: idByTmdbId.get(String(item.contentId)), korean: item.originalLanguage === 'ko' }))
+      .map((item) => {
+        const contentId = idByTmdbId.get(String(item.contentId));
+        if (contentId) facts.remember(contentId, item);
+        return { contentId, korean: item.originalLanguage === 'ko' };
+      })
       .filter((item) => item.contentId);
   };
 

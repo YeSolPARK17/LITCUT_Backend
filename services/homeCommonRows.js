@@ -5,6 +5,7 @@ const memoryCache = require('./memoryCache');
 const tmdbClient = require('./tmdbClient');
 const homeRepository = require('../repositories/homeRepository');
 const recommendationCopy = require('./recommendationCopy');
+const contentFacts = require('./contentFacts');
 const { logWarning } = require('../utils/logger');
 const { errorCode } = require('../utils/redact');
 
@@ -18,6 +19,7 @@ const createHomeCommonRows = ({
   repository = homeRepository,
   cache = memoryCache,
   limit = recommendationCopy.candidateLimit,
+  facts = contentFacts,
 } = {}) => {
   const inFlight = new Map();
 
@@ -32,7 +34,11 @@ const createHomeCommonRows = ({
       }
     }
     // Keep the TMDB order.
-    const ids = contents.map((content) => idByKey.get(`${content.contentType}:${content.contentId}`)).filter(Boolean);
+    const ids = contents.map((content) => {
+      const id = idByKey.get(`${content.contentType}:${content.contentId}`);
+      if (id) facts.remember(id, content);
+      return id;
+    }).filter(Boolean);
     return repository.getCardsByIds(ids);
   };
 

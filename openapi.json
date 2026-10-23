@@ -7599,6 +7599,7 @@
           }
         ],
         "x-access-policy": "AUTH_REQUIRED",
+        "parameters": [],
         "responses": {
           "200": {
             "description": "추천 탭 조회 성공",
@@ -7675,12 +7676,104 @@
                       }
                     }
                   }
+                },
+                "examples": {
+                  "withRecords": {
+                    "summary": "기록 있음(2~4번은 TF-IDF 연결 전 EMPTY)",
+                    "value": {
+                      "success": true,
+                      "data": {
+                        "header": {
+                          "ottFilterApplied": true,
+                          "ottNames": [
+                            "왓챠"
+                          ],
+                          "title": "왓챠에서 바로 볼 수 있는 작품만 골랐어요",
+                          "titleId": "explore.header.1"
+                        },
+                        "recordStatus": "HAS_RECORDS",
+                        "sections": [
+                          {
+                            "key": "RECORD_EMOTION",
+                            "title": "〈더 보이즈〉에서 느낀 설렘을 다시",
+                            "titleId": "explore.recordEmotion.1",
+                            "status": "OK",
+                            "anchor": {
+                              "contentId": 4,
+                              "title": "더 보이즈"
+                            },
+                            "items": [
+                              {
+                                "contentId": 267,
+                                "title": "그 시절, 우리가 좋아했던 소녀",
+                                "posterUrl": null,
+                                "contentType": "MOVIE",
+                                "releaseYear": 2025,
+                                "genre": null,
+                                "genres": null,
+                                "detailPath": "/api/contents/MOVIE/267/detail",
+                                "tmdbId": 1290182,
+                                "releaseDate": "2025-02-21",
+                                "overview": null,
+                                "popularity": 5.952,
+                                "voteAverage": 8.4,
+                                "reason": null,
+                                "ottStatus": "AVAILABLE",
+                                "ottNames": [
+                                  "왓챠"
+                                ]
+                              }
+                            ],
+                            "emptyMessage": null
+                          },
+                          {
+                            "key": "RECORD_PEOPLE",
+                            "title": null,
+                            "titleId": null,
+                            "status": "EMPTY",
+                            "anchor": null,
+                            "items": [],
+                            "emptyMessage": null
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "noRecords": {
+                    "summary": "기록 없음",
+                    "value": {
+                      "success": true,
+                      "data": {
+                        "header": {
+                          "ottFilterApplied": false,
+                          "ottNames": [],
+                          "title": "예솔님을 위해 골랐어요",
+                          "titleId": "explore.headerNoOtt.1"
+                        },
+                        "recordStatus": "RECORD_REQUIRED",
+                        "sections": [
+                          {
+                            "key": "RECORD_PEOPLE",
+                            "title": null,
+                            "titleId": null,
+                            "status": "RECORD_REQUIRED",
+                            "anchor": null,
+                            "items": [],
+                            "emptyMessage": "작품을 기록하면 예솔님만을 위한 추천이 열려요"
+                          }
+                        ]
+                      }
+                    }
+                  }
                 }
               }
             }
           },
           "401": {
             "description": "Access Token이 없거나 유효하지 않음·해지됨·만료됨"
+          },
+          "403": {
+            "description": "요청한 사용자 ID가 JWT 인증 사용자와 다름"
           },
           "500": {
             "description": "예기치 않은 내부 오류(EXPLORE_LOOKUP_ERROR)",
