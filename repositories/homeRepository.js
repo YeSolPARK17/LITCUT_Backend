@@ -333,6 +333,24 @@ const createHomeRepository = (db = pool) => {
     return rows;
   };
 
+  // Cards for a ranked ID list of any content type, in that order, without per-user exclusions
+  // (home rows shared by every user).
+  const getCardsByIds = async (ids = []) => {
+    if (!ids.length) return [];
+    const placeholders = ids.map(() => '?').join(', ');
+    const [rows] = await db.query(
+      `
+        SELECT ${HOME_CANDIDATE_SELECT.trim()}
+        FROM content c
+        WHERE c.deleted_at IS NULL
+          AND c.content_id IN (${placeholders})
+        ORDER BY FIELD(c.content_id, ${placeholders})
+      `,
+      [...ids, ...ids],
+    );
+    return rows;
+  };
+
   // TMDB identity and title of the onboarding interested contents (internal IDs).
   const getContentRefsByIds = async (ids = []) => {
     if (!ids.length) return [];
@@ -366,6 +384,7 @@ const createHomeRepository = (db = pool) => {
 
   return {
     findContentIdsByTmdbIds,
+    getCardsByIds,
     getContentRefsByIds,
     getContentsByIds,
     getNewContents,

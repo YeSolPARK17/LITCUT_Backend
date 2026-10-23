@@ -776,7 +776,8 @@ const getHomeView = async (req, res) => {
   try {
     return res.status(200).json({
       success: true,
-      data: await homeService.getHomeView({ userId }),
+      // layout=rows adds the five home rows; any other value keeps the existing response.
+      data: await homeService.getHomeView({ userId, layout: req.query.layout === 'rows' ? 'rows' : null }),
     });
   } catch (error) {
     return errorResponse(res, 500, 'HOME_LOOKUP_ERROR', 'The request could not be completed.');

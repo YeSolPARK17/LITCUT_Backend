@@ -413,6 +413,87 @@ const getKoreanPopularFromTmdb = async ({ contentType }) => {
     .map((item) => toContent({ ...item, media_type: mediaPath }));
 };
 
+// Home rows shared by every user (POPULAR, NOW_PLAYING, ON_AIR). Korean-language titles come
+// first and the other streams only top up. Movie and TV lists alternate inside each group.
+// Streams that fail are skipped; it throws only when every stream failed. Callers cache the result.
+const HOME_ROW_DAY_MS = 1000 * 60 * 60 * 24;
+const ON_AIR_WINDOW_DAYS = 7;
+
+// Calendar date in Korea (UTC+9, no DST) for air_date filters.
+const toKstDate = (time) => new Date(time + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+const hasNonDramaGenre = (item) => Array.isArray(item?.genre_ids)
+  && item.genre_ids.some((id) => NON_DRAMA_TV_GENRES.split(',').includes(String(id)));
+
+const HOME_ROW_STREAMS = {
+  POPULAR: () => [
+    [
+      ['/discover/movie', { with_original_language: 'ko', sort_by: 'popularity.desc', include_adult: false }],
+      ['/discover/tv', { with_original_language: 'ko', sort_by: 'popularity.desc', include_adult: false, without_genres: NON_DRAMA_TV_GENRES }],
+    ],
+    [
+      ['/movie/popular', {}],
+      ['/tv/popular', {}],
+    ],
+  ],
+  NOW_PLAYING: () => [
+    [['/movie/now_playing', { region: 'KR' }]],
+  ],
+  ON_AIR: (now) => [
+    [[
+      '/discover/tv',
+      {
+        with_original_language: 'ko',
+        'air_date.gte': toKstDate(now - ON_AIR_WINDOW_DAYS * HOME_ROW_DAY_MS),
+        'air_date.lte': toKstDate(now),
+        sort_by: 'popularity.desc',
+        include_adult: false,
+        without_genres: NON_DRAMA_TV_GENRES,
+      },
+    ]],
+    [['/tv/on_the_air', {}]],
+  ],
+};
+
+const interleave = (lists) => {
+  const merged = [];
+  for (let index = 0; lists.some((list) => index < list.length); index += 1) {
+    for (const list of lists) if (index < list.length) merged.push(list[index]);
+  }
+  return merged;
+};
+
+const getHomeRowFromTmdb = async ({ row, now = Date.now() }) => {
+  const streams = HOME_ROW_STREAMS[row];
+  if (!streams) throw new Error(`Unknown home row: ${row}`);
+
+  const groups = streams(now);
+  const requests = groups.flat();
+  const settled = await Promise.allSettled(requests.map(([path, params]) => requestTmdb(path, { page: 1, ...params }, { timeoutMs: DETAIL_TIMEOUT_MS })));
+  if (settled.every((result) => result.status === 'rejected')) throw settled[0].reason;
+
+  const lists = settled.map((result, index) => {
+    const mediaPath = requests[index][0].includes('movie') ? 'movie' : 'tv';
+    const results = result.status === 'fulfilled' && Array.isArray(result.value?.results) ? result.value.results : [];
+    return results
+      .filter((item) => Number.isSafeInteger(item?.id) && item.id > 0 && (item.title || item.name) && !item.adult)
+      // /tv/popular and /tv/on_the_air cannot exclude genres in the request.
+      .filter((item) => mediaPath === 'movie' || !hasNonDramaGenre(item))
+      .map((item) => toContent({ ...item, media_type: mediaPath }));
+  });
+
+  const seen = new Set();
+  let offset = 0;
+  return groups.flatMap((group) => {
+    const merged = interleave(lists.slice(offset, offset + group.length));
+    offset += group.length;
+    return merged;
+  }).filter((content) => {
+    const key = `${content.contentType}:${content.contentId}`;
+    return !seen.has(key) && seen.add(key);
+  });
+};
+
 // Recommendations for one title, for the home interested-content tier. Throws on failure;
 // the caller caches per title. Each item keeps originalLanguage for Korean-first merging.
 const getRecommendationsFromTmdb = async ({ contentType, tmdbId }) => {
@@ -429,6 +510,7 @@ const getRecommendationsFromTmdb = async ({ contentType, tmdbId }) => {
 };
 
 module.exports = {
+  getHomeRowFromTmdb,
   getKoreanPopularFromTmdb,
   getRecommendationsFromTmdb,
   getContentDetailsFromTmdb,

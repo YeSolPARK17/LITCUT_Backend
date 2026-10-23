@@ -179,6 +179,53 @@ module.exports = spec => {
     data.recommendationSections = { recommendedMovies: section(data.recommendedMovies), recommendedDramas: section(data.recommendedDramas) };
   }
   home.responses['500'] = { description: '예기치 않은 내부 오류(HOME_LOOKUP_ERROR). 추천·최근 기록·온보딩 조회 실패는 500이 아니라 격리되어 200으로 응답합니다.', ...json(ref('ApiError'), examples(['HOME_LOOKUP_ERROR'])) };
+  // Home rows (services/homeRows.js, services/homeCommonRows.js, config/recommendationCopy.json)
+  home.parameters = [...(home.parameters || []), {
+    name: 'layout', in: 'query', required: false, schema: { type: 'string', enum: ['rows'] },
+    description: 'rows면 기존 필드에 rows(홈 5줄)를 추가합니다. 없거나 다른 값이면 기존 응답 그대로입니다.',
+  }];
+  schemas.HomeRowItem = {
+    type: 'object',
+    description: '카드. recommendedMovies 항목과 같은 필드에서 recommendationSource만 없습니다.',
+    required: ['contentId', 'title', 'contentType', 'detailPath', 'reason'],
+    properties: {
+      contentId: { type: 'integer', description: '내부 content_id' },
+      title: { type: 'string' },
+      posterUrl: { type: 'string', nullable: true },
+      contentType: { type: 'string', enum: ['MOVIE', 'DRAMA'] },
+      releaseYear: { type: 'integer', nullable: true },
+      genre: { type: 'string', nullable: true },
+      genres: { type: 'string', nullable: true },
+      detailPath: { type: 'string', example: '/api/contents/DRAMA/31/detail' },
+      tmdbId: { type: 'integer', nullable: true },
+      releaseDate: { type: 'string', nullable: true },
+      overview: { type: 'string', nullable: true },
+      popularity: { type: 'number', nullable: true },
+      voteAverage: { type: 'number', nullable: true },
+      reason: { type: 'string', nullable: true, description: '카드별 추천 이유. 홈 줄은 현재 모두 null' },
+    },
+  };
+  schemas.HomeRow = {
+    type: 'object',
+    required: ['key', 'title', 'titleId', 'status', 'anchor', 'items'],
+    description: '홈 한 줄. status가 OK가 아니면 앱은 줄을 숨깁니다.',
+    properties: {
+      key: { type: 'string', enum: ['POPULAR', 'NOW_PLAYING', 'ON_AIR', 'ONBOARDING_GENRE', 'INTERESTED_SIMILAR'], description: 'POPULAR·ON_AIR는 한국 작품을 먼저 채우고 모자라면 나머지로 채웁니다. 1~3줄은 모든 사용자 공통' },
+      title: { type: 'string', nullable: true, description: '서버 설정 문구. 개인 줄이 OK가 아니면 null' },
+      titleId: { type: 'string', nullable: true, description: '사용한 문구 ID(문구 회전 대비)' },
+      status: { type: 'string', enum: ['OK', 'ONBOARDING_REQUIRED', 'EMPTY', 'ERROR'] },
+      anchor: {
+        type: 'object', nullable: true, description: 'INTERESTED_SIMILAR의 근거 작품',
+        properties: { contentId: { type: 'integer' }, title: { type: 'string' } },
+      },
+      items: { type: 'array', maxItems: 10, items: ref('HomeRowItem') },
+    },
+    example: {
+      key: 'INTERESTED_SIMILAR', title: '〈사랑의 불시착〉을 좋아한다면 이 작품도', titleId: 'home.interestedSimilar.1', status: 'OK',
+      anchor: { contentId: 30, title: '사랑의 불시착' }, items: [],
+    },
+  };
+  homeData.rows = { type: 'array', items: ref('HomeRow'), description: 'layout=rows일 때만 포함. POPULAR, NOW_PLAYING, ON_AIR, ONBOARDING_GENRE, INTERESTED_SIMILAR 순서 고정' };
 
   // ── Content detail (getContentPageDetail, services/tmdbClient.js, services/ottProviders.js)
   const detail = spec.paths['/api/contents/{contentType}/{contentId}/detail'].get;
