@@ -78,3 +78,74 @@ test('confirmation mismatch rejects before any connection is created', async () 
   await assert.rejects(main({ argv: swapped, env: deployEnv, createPool: () => { created += 1; } }), /Deployment target requires/);
   assert.equal(created, 0);
 });
+
+// Full run on synthetic data: new genre links counted against content_genre, writes in apply mode.
+const os = require('node:os');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const runBackfill = async ({ apply }) => {
+  const writes = [];
+  const identity = { database_name: 'login_db', hostname: 'ip-10-0-0-1', port: 3306 };
+  const pool = {
+    async execute(statement, params = []) {
+      if (statement.includes('@@hostname')) return [[identity]];
+      if (statement.includes('FROM content\n') || statement.includes('FROM content WHERE') || /FROM content\s+WHERE deleted_at/.test(statement)) {
+        return [[{ content_id: '1', tmdb_id: '100', content_type: 'MOVIE' }, { content_id: '2', tmdb_id: '200', content_type: 'MOVIE' }]];
+      }
+      if (statement.includes('FROM tmdb_genre_mapping')) {
+        return [[{ content_type: 'MOVIE', tmdb_genre_id: 28, genre_id: 1 }, { content_type: 'MOVIE', tmdb_genre_id: 12, genre_id: 1 }, { content_type: 'MOVIE', tmdb_genre_id: 80, genre_id: 6 }]];
+      }
+      if (statement.includes('FROM tmdb_ott_provider_mapping')) return [[{ region_code: 'KR', tmdb_provider_id: 8, ott_id: 1 }]];
+      if (statement.includes('information_schema.columns')) return [[{ column_count: 1 }]];
+      if (statement.includes('FROM content_genre WHERE content_id')) return [params[0] === '1' ? [{ genre_id: 1 }] : []];
+      throw new Error(`unexpected SQL: ${statement}`);
+    },
+    async getConnection() {
+      return {
+        async beginTransaction() {}, async commit() {}, async rollback() {}, release() {},
+        async execute(statement, params) { writes.push([statement.split(' ').slice(0, 3).join(' '), params]); return [{ affectedRows: 1 }]; },
+      };
+    },
+    async end() {},
+  };
+  const oldFetch = global.fetch;
+  global.fetch = async (url) => {
+    const { pathname } = new URL(url);
+    const body = pathname.endsWith('/watch/providers')
+      ? { results: { KR: { flatrate: [{ provider_id: 8 }], link: null } } }
+      : { genres: pathname.includes('/100') ? [{ id: 28 }, { id: 12 }] : [{ id: 80 }, { id: 99 }], vote_count: pathname.includes('/100') ? 1200 : 7 };
+    return { ok: true, json: async () => body };
+  };
+  const reportPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'backfill-')), 'report.json');
+  try {
+    await main({ argv: [...deployArgs, '--report', reportPath, ...(apply ? ['--apply'] : [])], env: deployEnv, createPool: () => pool });
+  } finally {
+    global.fetch = oldFetch;
+  }
+  return { report: JSON.parse(fs.readFileSync(reportPath, 'utf8')), writes };
+};
+
+test('dry-run counts only genre links missing from content_genre and writes nothing', async () => {
+  const { report, writes } = await runBackfill({ apply: false });
+  assert.equal(report.mode, 'DRY_RUN');
+  assert.equal(report.requests, 4, 'detail + watch/providers per content');
+  assert.equal(report.proposedGenreLinks, 2, 'content 1 -> 액션(1) once, content 2 -> 스릴러(6)');
+  assert.equal(report.newGenreLinks, 1, 'content 1 already has 액션');
+  assert.equal(report.contentsWithNewGenres, 1);
+  assert.deepEqual(report.newGenreLinksByGenreId, { 6: 1 });
+  assert.equal(report.proposedVoteCounts, 2);
+  assert.deepEqual(report.unmappedGenreIds.map((x) => x.ids), [[99]]);
+  assert.deepEqual(writes, []);
+});
+
+test('apply inserts genre/OTT links with INSERT IGNORE and updates only vote_count', async () => {
+  const { report, writes } = await runBackfill({ apply: true });
+  assert.equal(report.mode, 'APPLY');
+  assert.deepEqual(writes.map(([statement]) => statement), [
+    'INSERT IGNORE INTO', 'INSERT IGNORE INTO', 'UPDATE content SET',
+    'INSERT IGNORE INTO', 'INSERT IGNORE INTO', 'UPDATE content SET',
+  ]);
+  assert.deepEqual(writes.filter(([s]) => s.startsWith('UPDATE')).map(([, p]) => p), [[1200, '1'], [7, '2']]);
+  assert.equal(report.updatedVoteCounts, 2);
+});

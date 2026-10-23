@@ -7,13 +7,14 @@
 -- Safe to rerun: NOT EXISTS skips rows that are already there. The genre row must match both the
 -- name and the expected id, so a different catalogue inserts nothing instead of a wrong mapping.
 --
--- Order:
+-- Run it in an interactive mysql session (`source <this file>`), check the SELECT, then type COMMIT;
+-- Piping the file into mysql (`mysql < file`) ends the session and rolls the insert back.
+-- Step-by-step production order: docs/DEPLOY_20261023_GENRE_VOTECOUNT.md.
 --   1. Read-only checks: proposed_verify_movie_genre_mappings_20261023.sql (sections A and B).
---   2. Affected contents, before this insert: run the backfill in dry-run mode on the target and count
---      movies whose unmapped TMDB genres include 12, 80 or 9648 (section C of the verify file).
---   3. Run this file in a transaction and check the result (0..3 inserted, then the verify query).
---   4. Fill content_genre for existing contents with the same backfill, --apply (section D).
---      New contents are linked by the same mapping when that backfill runs again.
+--   2. This file, then COMMIT.
+--   3. Backfill dry-run: the report's newGenreLinks / contentsWithNewGenres / newGenreLinksByGenreId
+--      are the links not in content_genre yet, i.e. the affected contents.
+--   4. Backfill --apply fills content_genre (section D). New contents are linked when it runs again.
 
 START TRANSACTION;
 

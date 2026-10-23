@@ -9,6 +9,11 @@
  * Requires the reviewed TMDB mapping tables and TMDB_API_KEY.
  * When content.vote_count exists (proposed_add_content_vote_count.sql), the same TMDB detail also
  * fills it (UPDATE only that column; used by GET /contents?sort=rating).
+ * Run from the repository root; the command line run reads .env (existing environment wins).
+ * TMDB: one detail request per active content, plus one watch/providers request when the KR
+ * provider mapping has rows; at most 4 requests per second.
+ * The report counts the genre links that are not in content_genre yet (newGenreLinks,
+ * contentsWithNewGenres, newGenreLinksByGenreId), in dry-run and apply alike.
  */
 'use strict';
 
@@ -129,6 +134,9 @@ const main = async ({ argv = process.argv.slice(2), env = process.env, createPoo
     proposedOttLinks: 0,
     providerBackfillEnabled: false,
     insertedGenreLinks: 0,
+    newGenreLinks: 0,
+    contentsWithNewGenres: 0,
+    newGenreLinksByGenreId: {},
     insertedOttLinks: 0,
     unmappedGenreIds: [],
     unmappedProviderIds: [],
@@ -189,6 +197,14 @@ const main = async ({ argv = process.argv.slice(2), env = process.env, createPoo
         const mappedProviderIds = providerIds.map((id) => providerMap.get(String(id))).filter(Boolean);
         const missingProviderIds = providerIds.filter((id) => !providerMap.has(String(id)));
         const genrePairs = [...new Set(mappedGenreIds)].map((genreId) => [key.contentId, genreId]);
+        if (genrePairs.length) {
+          const [linked] = await pool.execute('SELECT genre_id FROM content_genre WHERE content_id = ?', [key.contentId]);
+          const existing = new Set(linked.map((link) => String(link.genre_id)));
+          const fresh = genrePairs.filter(([, genreId]) => !existing.has(genreId));
+          report.newGenreLinks += fresh.length;
+          if (fresh.length) report.contentsWithNewGenres += 1;
+          for (const [, genreId] of fresh) report.newGenreLinksByGenreId[genreId] = (report.newGenreLinksByGenreId[genreId] || 0) + 1;
+        }
         const ottPairs = [...new Set(mappedProviderIds)].map((ottId) => [key.contentId, ottId, kr.link || null]);
         const voteCount = report.voteCountColumn && Number.isSafeInteger(detail.vote_count) && detail.vote_count >= 0
           ? detail.vote_count : null;
@@ -249,6 +265,7 @@ const main = async ({ argv = process.argv.slice(2), env = process.env, createPoo
 // Runs for `node scripts/...` and for `node -e "require('./scripts/...')"` (require.main is
 // undefined there); does not run when tests require the module.
 if (require.main === module || require.main === undefined) {
+  require('../config/env').loadEnv();
   main().catch((error) => {
     process.stderr.write(`Backfill stopped: ${String(error.message || 'UNKNOWN')}\n`);
     process.exitCode = 1;

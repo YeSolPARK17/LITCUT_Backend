@@ -16,14 +16,13 @@ FROM `tmdb_genre_mapping`
 WHERE content_type = 'MOVIE' AND tmdb_genre_id IN (12, 80, 9648)
 GROUP BY tmdb_genre_id;
 
--- C. Size of the change. content stores no TMDB genre IDs, so the exact number of affected movies
--- comes from the backfill dry-run (TMDB detail per content, no writes), run BEFORE the insert:
+-- C. Size of the change. content stores no TMDB genre IDs, so the exact number comes from the backfill
+-- dry-run (TMDB detail per content, no writes), run AFTER the insert: its report counts the links not in
+-- content_genre yet (newGenreLinks, contentsWithNewGenres, newGenreLinksByGenreId).
 --   node scripts/backfill_tmdb_content_relations.cjs --target deployment \
 --     --confirm-host <DB_HOST> --confirm-server <@@hostname> --confirm-db login_db \
---     --report artifacts/genre-backfill-before.json
--- then count movies whose unmapped genres include 12/80/9648:
---   node -e "const r=require('./artifacts/genre-backfill-before.json');const ids=[12,80,9648];console.log('affected movies',r.unmappedGenreIds.filter(x=>x.contentType==='MOVIE'&&x.ids.some(i=>ids.includes(i))).length)"
--- Upper bound and current state from the DB alone:
+--     --report artifacts/genre-backfill-dryrun.json
+-- Current state from the DB alone:
 SELECT COUNT(*) AS active_movies FROM `content` WHERE content_type = 'MOVIE' AND deleted_at IS NULL;
 
 SELECT g.genre_name, COUNT(DISTINCT cg.content_id) AS movies_now
