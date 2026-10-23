@@ -1,0 +1,27 @@
+{
+  "_comment": "Titles for home rows and explore sections. Each key lists title candidates; only the first one is used for now (rotation is a later feature). Placeholders: {nickname} {genre} {work} {person} {emotion} {ottNames}. {name|과와} prints only the particle for that value (pairs: 과와, 을를, 이가, 은는). byEmotion (RECORD_EMOTION only) overrides the titles for one emotion_id. displayLimit is how many of the computed candidates (at most candidateLimit) are returned.",
+  "candidateLimit": 10,
+  "displayLimit": 10,
+  "home": {
+    "POPULAR": { "titles": [{ "id": "home.popular.1", "template": "많이 찾는 콘텐츠를 모아봤어요" }] },
+    "NOW_PLAYING": { "titles": [{ "id": "home.nowPlaying.1", "template": "지금 극장에서 만나볼 수 있는 영화" }] },
+    "ON_AIR": { "titles": [{ "id": "home.onAir.1", "template": "지금 방영 중인 시리즈" }] },
+    "ONBOARDING_GENRE": { "titles": [{ "id": "home.onboardingGenre.1", "template": "{nickname}님이 좋아하는 {genre} 작품" }] },
+    "INTERESTED_SIMILAR": { "titles": [{ "id": "home.interestedSimilar.1", "template": "〈{work}〉{work|을를} 좋아한다면 이 작품도" }] }
+  },
+  "explore": {
+    "header": { "titles": [{ "id": "explore.header.1", "template": "{ottNames}에서 바로 볼 수 있는 작품만 골랐어요" }] },
+    "headerNoOtt": { "titles": [{ "id": "explore.headerNoOtt.1", "template": "{nickname}님을 위해 골랐어요" }] },
+    "recordRequired": { "titles": [{ "id": "explore.recordRequired.1", "template": "작품을 기록하면 {nickname}님만을 위한 추천이 열려요" }] },
+    "ONBOARDING_GENRE": { "titles": [{ "id": "explore.onboardingGenre.1", "template": "{nickname}님 취향의 {genre}" }] },
+    "RECORD_PEOPLE": { "titles": [{ "id": "explore.recordPeople.1", "template": "〈{work}〉 속 {person}의 다른 작품" }] },
+    "RECORD_STORY": { "titles": [{ "id": "explore.recordStory.1", "template": "〈{work}〉{work|과와} 이야기가 닮은 작품" }] },
+    "RECORD_GENRE": { "titles": [{ "id": "explore.recordGenre.1", "template": "〈{work}〉처럼 {genre}{genre|이가} 끌린다면" }] },
+    "RECORD_EMOTION": {
+      "titles": [{ "id": "explore.recordEmotion.1", "template": "〈{work}〉에서 느낀 {emotion}{emotion|을를} 다시" }],
+      "byEmotion": {
+        "4": { "titles": [{ "id": "explore.recordEmotion.4.1", "template": "〈{work}〉처럼 속이 뻥 뚫리는 작품" }] }
+      }
+    }
+  }
+}

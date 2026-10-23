@@ -1,0 +1,82 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { hasFinalConsonant, particleFor, withParticle } = require('../utils/koreanParticle');
+const copy = require('../services/recommendationCopy');
+const { createRecommendationCopy } = require('../services/recommendationCopy');
+const { createHomeRepository } = require('../repositories/homeRepository');
+
+const minimalConfig = (overrides = {}) => ({
+  candidateLimit: 10,
+  displayLimit: 10,
+  home: { POPULAR: { titles: [{ id: 'p.1', template: '인기' }] } },
+  ...overrides,
+});
+
+test('particles follow the final consonant, digits read in Korean, Latin as no final', () => {
+  assert.equal(withParticle('사랑의 불시착', '과와'), '사랑의 불시착과');
+  assert.equal(withParticle('도깨비', '과와'), '도깨비와');
+  assert.equal(withParticle('응답하라 1988', '과와'), '응답하라 1988과');
+  assert.equal(withParticle('스물다섯 스물하나 2', '과와'), '스물다섯 스물하나 2와');
+  assert.equal(withParticle('Parasite', '과와'), 'Parasite와');
+  assert.equal(particleFor('무빙', '을를'), '을');
+  assert.equal(particleFor('도깨비', '을를'), '를');
+  assert.equal(particleFor('스릴러', '이가'), '가');
+  assert.equal(particleFor('액션', '이가'), '이');
+  assert.equal(particleFor('설렘', '을를'), '을');
+  assert.equal(particleFor('통쾌함', '은는'), '은');
+  assert.equal(hasFinalConsonant('기생충!'), true, 'trailing punctuation is skipped');
+  assert.equal(hasFinalConsonant(''), false);
+  assert.throws(() => particleFor('x', '로으로'), /Unknown particle pair/);
+});
+
+test('shipped copy renders every home row and explore section title', () => {
+  const vars = { nickname: '예솔', genre: '스릴러', work: '무빙', person: '류승룡', emotion: '설렘', ottNames: '넷플릭스, 티빙' };
+  assert.equal(copy.title('home', 'POPULAR').title, '많이 찾는 콘텐츠를 모아봤어요');
+  assert.equal(copy.title('home', 'ONBOARDING_GENRE', vars).title, '예솔님이 좋아하는 스릴러 작품');
+  assert.equal(copy.title('home', 'INTERESTED_SIMILAR', { work: '사랑의 불시착' }).title, '〈사랑의 불시착〉을 좋아한다면 이 작품도');
+  assert.equal(copy.title('home', 'INTERESTED_SIMILAR', { work: '도깨비' }).title, '〈도깨비〉를 좋아한다면 이 작품도');
+  assert.equal(copy.title('explore', 'header', vars).title, '넷플릭스, 티빙에서 바로 볼 수 있는 작품만 골랐어요');
+  assert.equal(copy.title('explore', 'recordRequired', vars).title, '작품을 기록하면 예솔님만을 위한 추천이 열려요');
+  assert.equal(copy.title('explore', 'RECORD_PEOPLE', vars).title, '〈무빙〉 속 류승룡의 다른 작품');
+  assert.equal(copy.title('explore', 'RECORD_STORY', vars).title, '〈무빙〉과 이야기가 닮은 작품');
+  assert.equal(copy.title('explore', 'RECORD_GENRE', vars).title, '〈무빙〉처럼 스릴러가 끌린다면');
+  assert.deepEqual(copy.title('explore', 'RECORD_EMOTION', vars, { emotionId: 1 }), {
+    title: '〈무빙〉에서 느낀 설렘을 다시', titleId: 'explore.recordEmotion.1',
+  });
+  assert.deepEqual(copy.title('explore', 'RECORD_EMOTION', { ...vars, emotion: '통쾌함' }, { emotionId: 4 }), {
+    title: '〈무빙〉처럼 속이 뻥 뚫리는 작품', titleId: 'explore.recordEmotion.4.1',
+  });
+  assert.equal(copy.candidateLimit, 10);
+  assert.equal(copy.selectItems([...Array(15).keys()]).length, copy.displayLimit);
+});
+
+test('missing values and unknown keys throw instead of rendering a broken title', () => {
+  assert.throws(() => copy.title('home', 'ONBOARDING_GENRE', { nickname: '예솔' }), /missing value for \{genre\}/);
+  assert.throws(() => copy.title('home', 'NOPE'), /no titles/);
+});
+
+test('broken config is rejected at load time', () => {
+  assert.throws(() => createRecommendationCopy(minimalConfig({ home: { A: { titles: [] } } })), /needs titles/);
+  assert.throws(() => createRecommendationCopy(minimalConfig({ home: { A: { titles: [{ id: 'a', template: '{who}' }] } } })), /unknown placeholder/);
+  assert.throws(() => createRecommendationCopy(minimalConfig({ home: { A: { titles: [{ id: 'a', template: '{work|로으로}' }] } } })), /unknown placeholder/);
+  assert.throws(() => createRecommendationCopy(minimalConfig({
+    home: { A: { titles: [{ id: 'dup', template: 'a' }] }, B: { titles: [{ id: 'dup', template: 'b' }] } },
+  })), /duplicate title id/);
+  assert.throws(() => createRecommendationCopy(minimalConfig({ displayLimit: 11 })), /must not exceed/);
+  assert.equal(createRecommendationCopy(minimalConfig()).title('home', 'POPULAR').titleId, 'p.1');
+});
+
+test('getRecordedContentIds unions status, overall review, episode and scene records', async () => {
+  const calls = [];
+  const repository = createHomeRepository({
+    async query(sql, params) {
+      calls.push({ sql, params });
+      return [[{ content_id: 3 }, { content_id: '9' }]];
+    },
+  });
+  assert.deepEqual(await repository.getRecordedContentIds('7'), ['3', '9']);
+  for (const table of ['user_content_status', 'overall_review', 'episode_record', 'scene_record']) {
+    assert.match(calls[0].sql, new RegExp(`FROM ${table} WHERE user_id = \\? AND deleted_at IS NULL`));
+  }
+  assert.deepEqual(calls[0].params, ['7', '7', '7', '7']);
+});

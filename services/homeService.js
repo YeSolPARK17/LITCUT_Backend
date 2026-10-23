@@ -5,6 +5,7 @@ const koreanPopularContents = require('./koreanPopularContents');
 const interestedSimilarContents = require('./interestedSimilarContents');
 const { logWarning } = require('../utils/logger');
 const { errorCode } = require('../utils/redact');
+const { withParticle } = require('../utils/koreanParticle');
 
 const HOME_RECOMMENDATION_LIMIT = 10;
 const DESCRIPTION_LIMIT = 80;
@@ -99,17 +100,6 @@ const recordTier = {
   reason: () => null,
 };
 
-// "좋아하신 기생충과 비슷해요": 과 after a final consonant, otherwise 와. A trailing digit is read
-// in Korean (1988 -> 팔 -> 과); other non-Hangul endings (e.g. Latin letters) use 와.
-const DIGITS_WITH_FINAL = new Set(['0', '1', '3', '6', '7', '8']); // 영 일 삼 육 칠 팔
-const withParticle = (title) => {
-  const text = title.trim();
-  const last = text.slice(-1);
-  const code = last.charCodeAt(0) - 0xac00;
-  const hasFinal = (code >= 0 && code <= 11171) ? code % 28 !== 0 : DIGITS_WITH_FINAL.has(last);
-  return `${text}${hasFinal ? '과' : '와'}`;
-};
-
 // Titles recommended by TMDB for the onboarding interested contents (liked titles), Korean first.
 const interestedTier = {
   source: RECOMMENDATION_SOURCE.INTERESTED_SIMILAR,
@@ -124,7 +114,8 @@ const interestedTier = {
     });
     return rows.map((row) => ({ ...row, interested_source_title: sourceTitle.get(String(row.content_id)) || null }));
   },
-  reason: (row) => (row.interested_source_title ? `좋아하신 ${withParticle(row.interested_source_title)} 비슷해요` : null),
+  // "좋아하신 기생충과 비슷해요"
+  reason: (row) => (row.interested_source_title ? `좋아하신 ${withParticle(row.interested_source_title, '과와')} 비슷해요` : null),
 };
 
 const onboardingTier = {

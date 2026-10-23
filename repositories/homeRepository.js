@@ -348,6 +348,22 @@ const createHomeRepository = (db = pool) => {
     return rows;
   };
 
+  // Every content the user has touched: a watch status or favorite, or any overall review, episode
+  // record or scene record (a record can exist without a status row). New recommendation paths
+  // exclude all of these; the older home tiers only exclude user_content_status.
+  const getRecordedContentIds = async (userId) => {
+    const [rows] = await db.query(
+      `
+        SELECT content_id FROM user_content_status WHERE user_id = ? AND deleted_at IS NULL
+        UNION SELECT content_id FROM overall_review WHERE user_id = ? AND deleted_at IS NULL
+        UNION SELECT content_id FROM episode_record WHERE user_id = ? AND deleted_at IS NULL
+        UNION SELECT content_id FROM scene_record WHERE user_id = ? AND deleted_at IS NULL
+      `,
+      [userId, userId, userId, userId],
+    );
+    return rows.map((row) => String(row.content_id));
+  };
+
   return {
     findContentIdsByTmdbIds,
     getContentRefsByIds,
@@ -357,6 +373,7 @@ const createHomeRepository = (db = pool) => {
     getPopularCandidates,
     getPopularContents,
     getRecentRecord,
+    getRecordedContentIds,
     getRecommendedContents,
     getUserById,
     upsertTmdbContents,
