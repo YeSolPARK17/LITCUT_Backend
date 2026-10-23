@@ -200,7 +200,8 @@ const createExploreOtt = ({
       const id = String(card.content_id);
       const cached = cache.get(cacheKey(id));
       if (stored.has(id)) decide(id, stored.get(id));
-      else if (knownAvailable.has(id)) result.set(id, { status: OTT_STATUS.AVAILABLE, ottNames: [] });
+      // Confirmed by a discover filtered on all the user's OTTs: which one is known only when there is one.
+      else if (knownAvailable.has(id)) result.set(id, { status: OTT_STATUS.AVAILABLE, ottNames: userOtt.names.length === 1 ? [...userOtt.names] : [] });
       else if (cached?.ottIds) decide(id, cached.ottIds);
       else if (cached?.failed) result.set(id, { status: OTT_STATUS.UNKNOWN, ottNames: [] });
       else pending.push(card);

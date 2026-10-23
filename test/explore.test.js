@@ -229,6 +229,7 @@ test('emotion section: newest mapped emotion, discover with the emotion genres o
   assert.equal(drama.watch_region, 'KR');
   assert.equal(drama.without_genres, '16,10762,10763,10764,10767');
   assert.equal(world.lookups.length, 0, 'provider-filtered discover results need no lookup');
+  assert.deepEqual(emotion.items[0].ottNames, ['넷플릭스'], 'one user OTT: its name is known');
 });
 
 test('home items are skipped only when enough remain; a failing section does not fail the others', async () => {

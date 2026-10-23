@@ -179,3 +179,18 @@ stub 동작: 항상 `[]`. 기록이 있는 사용자도 2~4번은 EMPTY로 나�
 4. Android(별도 저장소).
 
 운영 DB·AWS 접속, migration 실행, merge는 하지 않는다. push는 확인 후.
+
+## 11. 로컬 실행 확인 (2026-10-23)
+
+로컬 MySQL(127.0.0.1)과 실제 TMDB 키로, 실제 `createContentRouter`·서비스를 띄워 확인했다. 인증만 loopback 전용 로컬 헤더로 대체했다(저장소 밖 임시 스크립트). 운영 DB·AWS는 쓰지 않았다.
+사용자: 9(온보딩 장르 2·OTT Apple TV/아마존 프라임·관심작 1·기록 2), 4(온보딩 있음·기록 없음), 10(OTT 왓챠·기록 있음).
+
+| 확인 | 결과 |
+|---|---|
+| 홈 1~5줄 | 사용자 9 기준 모두 OK·10개씩. 기존 필드 유지 |
+| 1·3줄 한국 작품 우선 | TMDB original_language 확인: POPULAR 10/10 ko, ON_AIR 10/10 ko |
+| 추천 탭 상태 | 9·10: ONBOARDING_GENRE OK, RECORD_PEOPLE/STORY/GENRE EMPTY(stub), RECORD_EMOTION OK. 4: RECORD_* 4개 RECORD_REQUIRED + emptyMessage |
+| OTT 필터 | 섹션 카드 모두 AVAILABLE(OTT 필터 discover로 확정). 개별 조회 경로: 후보 15편 중 10건만 요청 중 조회(955ms), 5건 UNKNOWN → 백그라운드 완료 후 모두 판정. OTT 있는 드라마 7편은 TMDB 결과 12행이 content_ott에 저장되고 다음 판정은 DB에서 읽음 |
+| 응답 시간(서버 시작 직후) | 홈 0.57s → 0.02s, 추천 탭 1.57s → 0.02s(사용자 9), 1.59s → 0.02s(사용자 10) |
+
+관찰: 홈 4줄 "SF"에 일본 애니(건담 등)가 섞인다(DB content_genre 기준). 관심작이 해외 드라마면 5줄이 번역 제목 없는 해외작으로 채워진다. 이용 OTT가 해외작 위주(Apple TV·아마존 프라임)면 감정 섹션도 한국 작품이 없어 해외작으로 채워진다.
