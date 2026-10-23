@@ -1,23 +1,21 @@
 const pool = require('../config/db');
 const { upsertTmdbContents: upsertContents } = require('./contentUpsert');
+const { createContentSchema } = require('./contentSchema');
+const { genreListSql } = require('./genreListSql');
 
-const HOME_CONTENT_SELECT = `
+// genres: the shared ordered list (repositories/genreListSql.js).
+const homeContentSelect = (genresSql) => `
   c.content_id,
   c.title,
   c.poster_url,
   c.content_type,
   c.release_year,
-  (
-    SELECT GROUP_CONCAT(g.genre_name ORDER BY g.genre_name SEPARATOR ', ')
-    FROM content_genre cg
-    INNER JOIN genre g ON g.genre_id = cg.genre_id
-    WHERE cg.content_id = c.content_id
-  ) AS genres
+  ${genresSql} AS genres
 `;
 
 // Card fields shared with the Android ContentSummary model. release_date is formatted in SQL
 // so the driver never turns a DATE into a timezone-shifted JS Date.
-const HOME_CANDIDATE_SELECT = `${HOME_CONTENT_SELECT.trimEnd()},
+const homeCandidateSelect = (genresSql) => `${homeContentSelect(genresSql).trimEnd()},
   c.tmdb_id,
   DATE_FORMAT(c.release_date, '%Y-%m-%d') AS release_date,
   c.overview,
@@ -26,6 +24,10 @@ const HOME_CANDIDATE_SELECT = `${HOME_CONTENT_SELECT.trimEnd()},
 `;
 
 const createHomeRepository = (db = pool) => {
+  const schema = createContentSchema({ db });
+  const genresSql = async () => genreListSql(await schema.get());
+  const contentSelect = async () => homeContentSelect(await genresSql());
+  const candidateSelect = async () => homeCandidateSelect(await genresSql()).trim();
   const queryUserByTableName = async ({ tableName, userId }) => {
     const [rows] = await db.query(
       `
@@ -119,7 +121,7 @@ const createHomeRepository = (db = pool) => {
   const getRecommendedContents = async ({ userId, contentType, limit }) => {
     const [rows] = await db.query(
       `
-        SELECT ${HOME_CONTENT_SELECT}
+        SELECT ${await contentSelect()}
         FROM recommendation r
         INNER JOIN content c ON c.content_id = r.content_id
         WHERE r.user_id = ?
@@ -138,7 +140,7 @@ const createHomeRepository = (db = pool) => {
   const getPopularContents = async ({ contentType, limit }) => {
     const [rows] = await db.query(
       `
-        SELECT ${HOME_CONTENT_SELECT}
+        SELECT ${await contentSelect()}
         FROM content c
         LEFT JOIN user_content_status ucs
           ON ucs.content_id = c.content_id
@@ -163,7 +165,7 @@ const createHomeRepository = (db = pool) => {
   const getNewContents = async (limit) => {
     const [rows] = await db.query(
       `
-        SELECT ${HOME_CONTENT_SELECT}
+        SELECT ${await contentSelect()}
         FROM content c
         WHERE c.deleted_at IS NULL
         ORDER BY c.created_at DESC, c.content_id DESC
@@ -222,7 +224,7 @@ const createHomeRepository = (db = pool) => {
     const [rows] = await db.query(
       `
         SELECT
-          ${HOME_CANDIDATE_SELECT.trim()},
+          ${await candidateSelect()},
           ${genreCount} AS genre_match_count,
           ${genreIds.length ? 'gm.matched_genres' : 'NULL'} AS matched_genres,
           ${ottMatch} AS ott_match,
@@ -244,7 +246,7 @@ const createHomeRepository = (db = pool) => {
     const exclusion = buildExclusion({ userId, excludeIds });
     const [rows] = await db.query(
       `
-        SELECT ${HOME_CANDIDATE_SELECT.trim()}
+        SELECT ${await candidateSelect()}
         FROM content c
         WHERE c.deleted_at IS NULL
           AND c.content_type = ?${exclusion.sql}
@@ -283,7 +285,7 @@ const createHomeRepository = (db = pool) => {
     const placeholders = ids.map(() => '?').join(', ');
     const [rows] = await db.query(
       `
-        SELECT ${HOME_CANDIDATE_SELECT.trim()}
+        SELECT ${await candidateSelect()}
         FROM content c
         WHERE c.deleted_at IS NULL
           AND c.content_type = ?
@@ -303,7 +305,7 @@ const createHomeRepository = (db = pool) => {
     const placeholders = ids.map(() => '?').join(', ');
     const [rows] = await db.query(
       `
-        SELECT ${HOME_CANDIDATE_SELECT.trim()}
+        SELECT ${await candidateSelect()}
         FROM content c
         WHERE c.deleted_at IS NULL
           AND c.content_id IN (${placeholders})

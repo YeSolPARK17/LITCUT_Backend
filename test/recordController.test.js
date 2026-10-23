@@ -21,6 +21,7 @@ const loadController = ({
       return [executeResult];
     },
     query: async (sql, params = []) => {
+      if (String(sql?.sql ?? sql).includes('information_schema')) return [[]]; // schema detection: not part of these SQL checks
       calls.push({ method: 'query', sql, params });
 
       if (queryHandler) {
@@ -239,6 +240,7 @@ test('getRecordContents returns contents grouped by user records', async () => {
           sceneRecordCount: '1',
           episodeRecordCount: '1',
           latestRecordAt: '2026-05-13T07:00:00.000Z',
+          genres: '스릴러, 코미디',
         },
       ]];
     },
@@ -253,6 +255,10 @@ test('getRecordContents returns contents grouped by user records', async () => {
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.userId, '7');
   assert.equal(res.body.contents[0].contentId, 1);
+  // Same format as GET /api/contents.
+  assert.equal(res.body.contents[0].genre, '스릴러');
+  assert.equal(res.body.contents[0].genres, '스릴러, 코미디');
+  assert.match(calls.find((call) => call.sql.includes('LIMIT ? OFFSET ?')).sql, /GROUP_CONCAT\(g\.genre_name ORDER BY .+\) AS genres/s);
   assert.equal(res.body.contents[0].overview, '');
   assert.equal(res.body.contents[0].totalRecordCount, 3);
   assert.equal(res.body.contents[0].overallReviewCount, 1);
@@ -363,6 +369,7 @@ test('updateEpisodeRecord can replace emotions only', async () => {
       return [{ affectedRows: 1 }];
     },
     query: async (sql, params = []) => {
+      if (String(sql?.sql ?? sql).includes('information_schema')) return [[]]; // schema detection: not part of these SQL checks
       calls.push({ method: 'query', sql, params });
       return [{}];
     },

@@ -1,4 +1,6 @@
 // Card DTOs shared by the home sections, home rows and the explore tab (Android ContentSummary).
+const { firstGenre } = require('../repositories/genreListSql');
+
 const DESCRIPTION_LIMIT = 80;
 
 const truncateText = (value) => {
@@ -22,7 +24,8 @@ const toHomeContent = (row) => ({
   posterUrl: row.poster_url,
   contentType: row.content_type,
   releaseYear: row.release_year,
-  genre: row.genres || row.genre || null,
+  // genre: the representative genre (first of the ordered list); genres: the ordered list.
+  genre: firstGenre(row.genres || row.genre),
   genres: row.genres || row.genre || null,
   detailPath: `/api/contents/${row.content_type}/${row.content_id}/detail`,
 });

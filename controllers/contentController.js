@@ -9,6 +9,7 @@ const exploreService = require('../services/exploreService');
 const pool = require('../config/db');
 const { upsertTmdbContents } = require('../repositories/contentUpsert');
 const { createContentSchema } = require('../repositories/contentSchema');
+const { firstGenre, genreListSql } = require('../repositories/genreListSql');
 const errorResponse = require('../utils/errorResponse');
 const { getCurrentUserId } = require('../utils/currentUser');
 
@@ -30,7 +31,8 @@ const toApiContent = (row) => ({
   contentType: row.content_type,
   releaseDate: row.release_date || null,
   releaseYear: row.release_year,
-  genre: row.genres || row.genre || null,
+  // genre: the representative genre (first of the ordered list); genres: the ordered list.
+  genre: firstGenre(row.genres || row.genre),
   genres: row.genres || row.genre || null,
   overview: row.overview || '',
   posterUrl: row.poster_url,
@@ -82,16 +84,7 @@ const genreColumnOrNull = (schema) => {
   }
 
   if (schema.hasTable('content_genre') && schema.hasTable('genre')) {
-    const genreNameColumn = schema.hasColumn('genre', 'genre_name') ? 'genre_name' : 'name';
-
-    return `
-      (
-        SELECT GROUP_CONCAT(g.${genreNameColumn} ORDER BY g.${genreNameColumn} SEPARATOR ', ')
-        FROM content_genre cg
-        INNER JOIN genre g ON g.genre_id = cg.genre_id
-        WHERE cg.content_id = c.content_id
-      ) AS genres
-    `;
+    return `${genreListSql(schema)} AS genres`;
   }
 
   return 'NULL AS genres';

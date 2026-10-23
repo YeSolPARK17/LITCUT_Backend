@@ -355,7 +355,7 @@ test('콘텐츠 검색은 장르, 플랫폼, 인기순, 무한스크롤 메타�
   const listQuery = queryCalls.find((call) => !call.sql.includes('COUNT(*)') && !call.sql.includes('information_schema.columns'));
 
   assert.equal(response.status, 200);
-  assert.equal(response.body.contents[0].genre, 'Drama, Mystery');
+  assert.equal(response.body.contents[0].genre, 'Drama', 'genre is the representative genre (first of genres)');
   assert.equal(response.body.contents[0].genres, 'Drama, Mystery');
   assert.equal(response.body.contents[0].popularity, 99.5);
   assert.equal(response.body.contents[0].voteAverage, 8.8);
@@ -768,7 +768,7 @@ test('home view returns user, recent record, recommendations, and new contents',
   assert.equal(response.body.data.recentRecord.description, 'recent review text');
   assert.equal(response.body.data.recentRecord.detailPath, '/api/contents/DRAMA/1/detail');
   assert.equal(response.body.data.recommendedMovies[0].contentId, 2);
-  assert.equal(response.body.data.recommendedMovies[0].genre, 'Action, Comedy');
+  assert.equal(response.body.data.recommendedMovies[0].genre, 'Action');
   assert.equal(response.body.data.recommendedMovies[0].genres, 'Action, Comedy');
   assert.equal(response.body.data.recommendedMovies[0].detailPath, '/api/contents/MOVIE/2/detail');
   assert.equal(response.body.data.recommendedMovies[0].recommendationSource, 'POPULAR_FALLBACK');
@@ -780,12 +780,12 @@ test('home view returns user, recent record, recommendations, and new contents',
   assert.equal(response.body.data.onboardingStatus, 'REQUIRED');
   assert.equal(queryCalls.some(({ sql }) => sql.includes('FROM recommendation')), false);
   assert.equal(response.body.data.recommendedDramas[0].contentId, 4);
-  assert.equal(response.body.data.recommendedDramas[0].genre, 'Drama, Mystery');
+  assert.equal(response.body.data.recommendedDramas[0].genre, 'Drama');
   assert.equal(response.body.data.recommendedDramas[0].detailPath, '/api/contents/DRAMA/4/detail');
   assert.equal(response.body.data.newContents[0].contentId, 3);
   assert.equal(response.body.data.newContents[0].genre, 'Thriller');
   assert.equal(response.body.data.newContents[0].detailPath, '/api/contents/MOVIE/3/detail');
-  assert.equal(queryCalls.length, 5);
+  assert.equal(queryCalls.length, 6, 'five home queries + one schema detection (once per process)');
 });
 
 test('home view rejects invalid userId', async () => {

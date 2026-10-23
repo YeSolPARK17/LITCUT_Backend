@@ -1,4 +1,4 @@
-// Which optional tables/columns exist, for GET /api/contents (controllers/contentController.js).
+// Which optional tables/columns exist (search, home/explore cards, archive, onboarding genres).
 // MySQL 8 returns information_schema column names in upper case (TABLE_NAME, COLUMN_NAME) unless
 // they are aliased, so the query aliases them and the reader accepts both. An empty or failed
 // detection is logged and not cached (retried after RETRY_MS); a good one is cached per process.
@@ -9,6 +9,7 @@ const { errorCode } = require('../utils/redact');
 const TABLES = Object.freeze([
   'content', 'genre', 'content_genre', 'ott_provider', 'content_ott',
   'watch_provider', 'platform', 'content_watch_provider', 'content_platform',
+  'tmdb_genre_mapping', 'tmdb_keyword_genre_mapping',
 ]);
 const RETRY_MS = 1000 * 60;
 

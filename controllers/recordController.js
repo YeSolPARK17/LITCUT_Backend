@@ -1,4 +1,9 @@
 const pool = require('../config/db');
+const { createContentSchema } = require('../repositories/contentSchema');
+const { firstGenre, genreListSql } = require('../repositories/genreListSql');
+
+// Optional genre columns for the archive list (repositories/contentSchema.js).
+const recordSchema = createContentSchema({ db: pool });
 const errorResponse = require('../utils/errorResponse');
 const databaseError = require('../utils/databaseError');
 const { getCurrentUserId } = require('../utils/currentUser');
@@ -417,6 +422,7 @@ const getRecordContents = async (req, res) => {
         c.release_year AS releaseYear,
         c.overview,
         c.poster_url AS posterUrl,
+        ${genreListSql(await recordSchema.get())} AS genres,
         ucs.watch_status AS watchStatus,
         COUNT(*) AS totalRecordCount,
         SUM(CASE WHEN r.record_type = 'OVERALL' THEN 1 ELSE 0 END) AS overallReviewCount,
@@ -470,6 +476,9 @@ const getRecordContents = async (req, res) => {
       userId,
       contents: rows.map((row) => ({
         ...row,
+        // Same as GET /api/contents: genre = representative genre, genres = ordered list.
+        genre: firstGenre(row.genres),
+        genres: row.genres || null,
         overview: row.overview || '',
         archiveStatus: Number(row.overallReviewCount) > 0 ? 'COMPLETED' : 'IN_PROGRESS',
         totalRecordCount: Number(row.totalRecordCount),

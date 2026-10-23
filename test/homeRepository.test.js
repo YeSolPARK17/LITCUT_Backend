@@ -7,6 +7,7 @@ test('recent-record query unions the three record types and sorts by numeric ID 
   let call;
   const repository = createHomeRepository({
     async query(sql, params) {
+      if (String(sql?.sql ?? sql).includes('information_schema')) return [[]]; // schema detection: not part of these SQL checks
       call = { sql, params };
       return [[{
         record_id: 9007199254740993n,
@@ -39,6 +40,7 @@ test('recommendation SQL excludes deleted recommendation, content and status row
   const calls = [];
   const repository = createHomeRepository({
     async query(sql, params) {
+      if (String(sql?.sql ?? sql).includes('information_schema')) return [[]]; // schema detection: not part of these SQL checks
       calls.push({ sql, params });
       return [[]];
     },
@@ -60,6 +62,7 @@ test('chat recommendation service can keep using the shared home repository cont
   const calls = [];
   const repository = createHomeRepository({
     async query(sql, params) {
+      if (String(sql?.sql ?? sql).includes('information_schema')) return [[]]; // schema detection: not part of these SQL checks
       calls.push({ sql, params });
       if (sql.includes('FROM recommendation r')) return [[]];
       if (sql.includes('LEFT JOIN user_content_status')) {

@@ -187,7 +187,7 @@ test('adapter tolerates only a missing onboarding module', () => {
 
 const recordingRepository = () => {
   const calls = [];
-  const repository = createHomeRepository({ async query(sql, params) { calls.push({ sql, params }); return [[]]; } });
+  const repository = createHomeRepository({ async query(sql, params) { if (String(sql?.sql ?? sql).includes('information_schema')) return [[]]; calls.push({ sql, params }); return [[]]; } });
   return { calls, repository };
 };
 
