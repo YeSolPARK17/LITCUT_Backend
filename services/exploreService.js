@@ -283,25 +283,31 @@ const createExploreService = ({
 
     const emotion = emotionMapping.emotions[String(anchor.emotion_id)];
     const providers = providerParams(ctx) || {};
-    const lists = [];
-    for (const contentType of CONTENT_TYPES) {
-      const genres = emotion.genres[contentType] || [];
-      if (!genres.length) continue;
-      const keywordIds = emotion.keywordIds?.[contentType] || [];
-      try {
-        lists.push(await discoverCards(contentType, {
-          with_genres: genres.join('|'),
-          without_genres: withoutGenresFor(contentType, genres),
-          ...(keywordIds.length && { with_keywords: keywordIds.join('|') }),
-          ...(emotion.minVoteAverage && { 'vote_average.gte': emotion.minVoteAverage }),
-          ...(emotion.minVoteCount?.[contentType] && { 'vote_count.gte': emotion.minVoteCount[contentType] }),
-          ...providers,
-        }));
-      } catch (error) {
-        logSectionFailure('emotion_discover', error);
+    // Korean-language titles first, then any language (without it, foreign soap operas lead).
+    const groups = [];
+    for (const language of [{ with_original_language: 'ko' }, {}]) {
+      const lists = [];
+      for (const contentType of CONTENT_TYPES) {
+        const genres = emotion.genres[contentType] || [];
+        if (!genres.length) continue;
+        const keywordIds = emotion.keywordIds?.[contentType] || [];
+        try {
+          lists.push(await discoverCards(contentType, {
+            with_genres: genres.join('|'),
+            without_genres: withoutGenresFor(contentType, genres),
+            ...(keywordIds.length && { with_keywords: keywordIds.join('|') }),
+            ...(emotion.minVoteAverage && { 'vote_average.gte': emotion.minVoteAverage }),
+            ...(emotion.minVoteCount?.[contentType] && { 'vote_count.gte': emotion.minVoteCount[contentType] }),
+            ...language,
+            ...providers,
+          }));
+        } catch (error) {
+          logSectionFailure('emotion_discover', error);
+        }
       }
+      groups.push(interleave(lists));
     }
-    const rows = interleave(lists);
+    const rows = groups.flat();
     const items = await finalize(ctx, rows, {
       knownAvailable: providers.with_watch_providers ? new Set(rows.map((row) => String(row.content_id))) : undefined,
     });

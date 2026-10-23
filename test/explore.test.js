@@ -221,6 +221,9 @@ test('emotion section: newest mapped emotion, discover with the emotion genres o
   assert.equal(emotion.titleId, 'explore.recordEmotion.4.1');
   assert.deepEqual(emotion.items.map((i) => [i.contentId, i.ottStatus]), [[64, 'AVAILABLE'], [61, 'AVAILABLE'], [62, 'AVAILABLE'], [63, 'AVAILABLE']]);
   const drama = discoverCalls.find((c) => c.contentType === 'DRAMA').params;
+  assert.equal(drama.with_original_language, 'ko', 'Korean titles are asked for first');
+  assert.equal(discoverCalls.filter((c) => c.contentType === 'DRAMA' && !c.params.with_original_language).length, 1, 'then any language');
+  assert.equal(drama.with_keywords, '9748|417|163119');
   assert.equal(drama.with_genres, '80|10759');
   assert.equal(drama.with_watch_providers, '8');
   assert.equal(drama.watch_region, 'KR');

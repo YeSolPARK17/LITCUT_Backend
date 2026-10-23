@@ -118,15 +118,17 @@ stub 동작: 항상 `[]`. 기록이 있는 사용자도 2~4번은 EMPTY로 나�
 
 ## 6. 감정 매핑 (config/emotionMapping.json 초안)
 
-문구용 명사형을 따로 둔다("설레요을 다시" 방지). 키워드 ID는 구현 시 TMDB `/search/keyword`로 확인한 값만 넣고, 확인 전에는 장르만 쓴다.
+문구용 명사형을 따로 둔다("설레요을 다시" 방지). 키워드 ID는 `scripts/check_emotion_keywords.js`(TMDB GET만)로 `/search/keyword` 정확 일치를 확인한 값만 넣었다(2026-10-23). discover는 장르 OR + 키워드 OR이며, 한국어 작품(`with_original_language=ko`)을 먼저 채우고 모자라면 전체 언어로 채운다.
 
-| ID | 감정 | 명사형 | MOVIE 장르 | DRAMA 장르 | 키워드(이름) |
+확인 결과(드라마, 넷플릭스 KR 필터, discover 인기순 상위): 키워드 없이 "설렘"(장르 18|35)은 브레이킹 배드·로 앤 오더 등 해외 범죄극이 상위였고, 로맨스 키워드를 넣어도 언어 제한이 없으면 뱀파이어 다이어리·베터 콜 사울 등 해외작이 상위였다. 한국어 우선 + 키워드면 여신강림·환혼·폭싹 속았수다·도깨비·사랑의 불시착 순으로 나왔다. 같은 조건에서 "통쾌함"은 모범택시·빈센조·더 글로리, "먹먹함"은 폭싹 속았수다·도깨비·동백꽃 필 무렵이었다. "love"(9673)는 범위가 너무 넓어 넣지 않았다.
+
+| ID | 감정 | 명사형 | MOVIE 장르 | DRAMA 장르 | 키워드(TMDB ID) |
 |---|---|---|---|---|---|
-| 1 | 설레요 | 설렘 | 10749, 35 | 18, 35 (+로맨스 키워드) | romance, first love, love triangle, romantic comedy |
-| 2 | 인상적이에요 | 깊은 여운 | 18, 36, 10752 | 18, 10768 | based on true story, biography, coming of age |
-| 3 | 흥미로워요 | 흥미진진함 | 9648, 53, 878, 80 | 9648, 80, 10765 | plot twist, investigation, conspiracy, time travel |
-| 4 | 화나요 | 통쾌함 | 80, 53, 28 | 80, 10759 | revenge, corruption, injustice |
-| 5 | 슬퍼요 | 먹먹함 | 18, 10751, 10749 | 18, 10751 | tearjerker, grief, terminal illness, family relationships |
+| 1 | 설레요 | 설렘 | 10749, 35 | 18, 35 | romance 9840, first love 157303, love triangle 128, romantic comedy 386551, office romance 182325 |
+| 2 | 인상적이에요 | 깊은 여운 | 18, 36, 10752 | 18, 10768 | based on true story 9672, biography 5565, coming of age 10683 |
+| 3 | 흥미로워요 | 흥미진진함 | 9648, 53, 878, 80 | 9648, 80, 10765 | plot twist 275311, investigation 5340, conspiracy 10410, time travel 4379 |
+| 4 | 화나요 | 통쾌함 | 80, 53, 28 | 80, 10759 | revenge 9748, corruption 417, injustice 163119 |
+| 5 | 슬퍼요 | 먹먹함 | 18, 10751, 10749 | 18, 10751 | tearjerker 156924, grief 9872, terminal illness 6564, family relationships 10235 |
 
 "인상적이에요"는 vote_average ≥ 7.5, vote_count ≥ 50(영화)/20(TV)을 함께 건다.
 
