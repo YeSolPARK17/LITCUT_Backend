@@ -836,3 +836,38 @@ test('home view returns null recentRecord and falls back to popular contents', a
   assert.equal(response.body.data.recommendedDramas[0].title, 'Popular drama fallback');
   assert.deepEqual(response.body.data.newContents, []);
 });
+
+const ratingSchemaRows = (withVoteCount) => [
+  'content_id', 'tmdb_id', 'title', 'content_type', 'release_year', 'overview', 'poster_url',
+  'popularity', 'vote_average', 'created_at', 'deleted_at', ...(withVoteCount ? ['vote_count'] : []),
+].map((column_name) => ({ table_name: 'content', column_name }));
+const ratingRow = { content_id: 7, tmdb_id: 70, title: 'Rated', content_type: 'MOVIE', release_year: 2020, overview: null, poster_url: null, popularity: 1, vote_average: 9.1 };
+
+test('sort=rating leaves out titles under 50 votes in both the list and the count, when vote_count exists', async () => {
+  const { app, queryCalls } = loadApp({ dbRows: [ratingRow], contentSchemaRows: ratingSchemaRows(true) });
+  const response = await requestJson(app, '/api/contents?sort=rating&contentType=MOVIE');
+  const listQuery = queryCalls.find((call) => call.sql.includes('ORDER BY c.vote_average DESC'));
+  const countQuery = queryCalls.find((call) => call.sql.includes('COUNT(*) AS totalElements'));
+
+  assert.equal(response.status, 200);
+  assert.match(listQuery.sql, /c\.vote_count >= \?/);
+  assert.deepEqual(listQuery.params.slice(0, 2), ['MOVIE', 50]);
+  assert.match(countQuery.sql, /c\.vote_count >= \?/);
+  assert.deepEqual(countQuery.params, ['MOVIE', 50]);
+});
+
+test('other sorts (search, popularity, latest) never get the vote floor', async () => {
+  for (const path of ['/api/contents?query=rated', '/api/contents?sort=popularity', '/api/contents?sort=latest', '/api/contents?sort=title']) {
+    const { app, queryCalls } = loadApp({ dbRows: [ratingRow], contentSchemaRows: ratingSchemaRows(true) });
+    const response = await requestJson(app, path);
+    assert.equal(response.status, 200, path);
+    assert.ok(queryCalls.every((call) => !call.sql.includes('vote_count >=')), path);
+  }
+});
+
+test('sort=rating is unchanged before the vote_count migration', async () => {
+  const { app, queryCalls } = loadApp({ dbRows: [ratingRow], contentSchemaRows: ratingSchemaRows(false) });
+  const response = await requestJson(app, '/api/contents?sort=rating');
+  assert.equal(response.status, 200);
+  assert.ok(queryCalls.every((call) => !call.sql.includes('vote_count')));
+});

@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const { upsertTmdbContents: upsertContents } = require('./contentUpsert');
 
 const HOME_CONTENT_SELECT = `
   c.content_id,
@@ -257,45 +258,7 @@ const createHomeRepository = (db = pool) => {
   };
 
   // Same upsert as the search API's saveTmdbContentsToDb (unique key tmdb_id + content_type).
-  const upsertTmdbContents = async (contents) => {
-    if (!contents.length) return;
-    await db.query(
-      `
-        INSERT INTO content (
-          tmdb_id,
-          title,
-          content_type,
-          release_year,
-          release_date,
-          overview,
-          poster_url,
-          popularity,
-          vote_average
-        )
-        VALUES ?
-        ON DUPLICATE KEY UPDATE
-          title = VALUES(title),
-          release_year = VALUES(release_year),
-          release_date = VALUES(release_date),
-          overview = VALUES(overview),
-          poster_url = VALUES(poster_url),
-          popularity = VALUES(popularity),
-          vote_average = VALUES(vote_average),
-          updated_at = CURRENT_TIMESTAMP
-      `,
-      [contents.map((content) => [
-        content.contentId,
-        content.title,
-        content.contentType,
-        content.releaseYear || null,
-        content.releaseDate || null,
-        content.overview || null,
-        content.posterUrl || null,
-        content.popularity ?? null,
-        content.voteAverage ?? null,
-      ])],
-    );
-  };
+  const upsertTmdbContents = (contents) => upsertContents(db, contents);
 
   const findContentIdsByTmdbIds = async ({ contentType, tmdbIds }) => {
     if (!tmdbIds.length) return [];

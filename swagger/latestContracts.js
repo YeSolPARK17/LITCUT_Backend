@@ -118,6 +118,9 @@ module.exports = spec => {
 
   // ── Content search (controllers/contentController.js getContents / findContentsFromDb)
   const search = spec.paths['/api/contents'].get;
+  // sort=rating vote floor (controllers/contentController.js RATING_MIN_VOTE_COUNT, needs content.vote_count)
+  const sortParam = search.parameters.find((parameter) => parameter.name === 'sort');
+  sortParam.description += '. rating은 TMDB 투표 수 50표 이상인 작품만 포함합니다(투표 수를 모르는 작품 제외, content.vote_count 컬럼 적용 후). 다른 정렬과 검색어 조회에는 영향이 없습니다.';
   search.description = 'DB 검색 및 장르·OTT 이름 필터. keyword가 query보다 우선합니다. DB 결과가 없으면 TMDB 검색 결과를 저장하고 같은 필터로 DB를 다시 조회합니다(source=TMDB_SAVED_TO_DB, upstream에 TMDB 총계). totalElements는 필터를 적용한 DB 콘텐츠 수입니다. genre·platform은 이름 조건이며 온보딩 genreIds/ottIds 필터가 아닙니다.';
   search.parameters.push(
     { name: 'keyword', in: 'query', description: 'query의 별칭. 둘 다 있으면 keyword 우선.', schema: { type: 'string' } },

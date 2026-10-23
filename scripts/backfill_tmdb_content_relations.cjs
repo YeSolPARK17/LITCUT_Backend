@@ -7,6 +7,8 @@
  *     --confirm-db login_db. Every value must match the environment and the
  *     connected server, or nothing is read or written.
  * Requires the reviewed TMDB mapping tables and TMDB_API_KEY.
+ * When content.vote_count exists (proposed_add_content_vote_count.sql), the same TMDB detail also
+ * fills it (UPDATE only that column; used by GET /contents?sort=rating).
  */
 'use strict';
 
@@ -130,6 +132,9 @@ const main = async ({ argv = process.argv.slice(2), env = process.env, createPoo
     insertedOttLinks: 0,
     unmappedGenreIds: [],
     unmappedProviderIds: [],
+    voteCountColumn: false,
+    proposedVoteCounts: 0,
+    updatedVoteCounts: 0,
   };
 
   try {
@@ -154,6 +159,11 @@ const main = async ({ argv = process.argv.slice(2), env = process.env, createPoo
       genreMap.set(key, values);
     }
     const providerMap = new Map(providerRows.map((row) => [String(row.tmdb_provider_id), String(row.ott_id)]));
+    const [voteColumnRows] = await pool.execute(
+      `SELECT COUNT(*) AS column_count FROM information_schema.columns
+       WHERE table_schema = DATABASE() AND table_name = 'content' AND column_name = 'vote_count'`,
+    );
+    report.voteCountColumn = Number(voteColumnRows[0]?.column_count) > 0;
     report.providerBackfillEnabled = providerMap.size > 0;
     report.contentCount = contents.length;
 
@@ -180,6 +190,9 @@ const main = async ({ argv = process.argv.slice(2), env = process.env, createPoo
         const missingProviderIds = providerIds.filter((id) => !providerMap.has(String(id)));
         const genrePairs = [...new Set(mappedGenreIds)].map((genreId) => [key.contentId, genreId]);
         const ottPairs = [...new Set(mappedProviderIds)].map((ottId) => [key.contentId, ottId, kr.link || null]);
+        const voteCount = report.voteCountColumn && Number.isSafeInteger(detail.vote_count) && detail.vote_count >= 0
+          ? detail.vote_count : null;
+        if (voteCount !== null) report.proposedVoteCounts += 1;
         report.proposedGenreLinks += genrePairs.length;
         report.proposedOttLinks += ottPairs.length;
         if (missingGenreIds.length) report.unmappedGenreIds.push({ ...key, ids: missingGenreIds });
@@ -200,6 +213,12 @@ const main = async ({ argv = process.argv.slice(2), env = process.env, createPoo
                 'INSERT IGNORE INTO content_ott (content_id, ott_id, watch_url) VALUES (?, ?, ?)', pair,
               );
               report.insertedOttLinks += result.affectedRows;
+            }
+            if (voteCount !== null) {
+              const [result] = await connection.execute(
+                'UPDATE content SET vote_count = ? WHERE content_id = ?', [voteCount, key.contentId],
+              );
+              report.updatedVoteCounts += result.affectedRows;
             }
             await connection.commit();
           } catch (error) {

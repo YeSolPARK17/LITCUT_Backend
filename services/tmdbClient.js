@@ -85,6 +85,7 @@ const toContent = (item) => {
     overview: textOrNull(item.overview),
     popularity: item.popularity ?? null,
     voteAverage: item.vote_average ?? null,
+    voteCount: Number.isSafeInteger(item.vote_count) ? item.vote_count : null,
   };
 };
 

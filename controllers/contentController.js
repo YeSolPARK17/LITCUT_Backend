@@ -7,11 +7,15 @@ const {
 const homeService = require('../services/homeService');
 const exploreService = require('../services/exploreService');
 const pool = require('../config/db');
+const { upsertTmdbContents } = require('../repositories/contentUpsert');
 const errorResponse = require('../utils/errorResponse');
 const { getCurrentUserId } = require('../utils/currentUser');
 
 const allowedContentTypes = ['MOVIE', 'DRAMA'];
 const allowedSorts = ['latest', 'title', 'releaseYear', 'popularity', 'rating'];
+// sort=rating only: titles with fewer TMDB votes (or an unknown count) are left out, so a 10.0 from
+// three votes does not lead the list. Needs content.vote_count; without the column nothing changes.
+const RATING_MIN_VOTE_COUNT = 50;
 const SEARCH_DEFAULT_SIZE = 20;
 const SEARCH_MAX_SIZE = 50;
 const AUTOCOMPLETE_DEFAULT_SIZE = 10;
@@ -275,6 +279,11 @@ const findContentsFromDb = async ({
   addGenreFilter({ schema, where, params, genre });
   addPlatformFilter({ schema, where, params, platform });
 
+  if (sort === 'rating' && schema.hasColumn('content', 'vote_count')) {
+    where.push('c.vote_count >= ?');
+    params.push(RATING_MIN_VOTE_COUNT);
+  }
+
   const offset = page * size;
   const sql = `
     SELECT
@@ -356,49 +365,7 @@ const findAutocompleteContentsFromDb = async ({ keyword, contentType, size }) =>
   return rows.map(toAutocompleteContent);
 };
 
-const saveTmdbContentsToDb = async (contents) => {
-  if (contents.length === 0) {
-    return;
-  }
-
-  const sql = `
-    INSERT INTO content (
-      tmdb_id,
-      title,
-      content_type,
-      release_year,
-      release_date,
-      overview,
-      poster_url,
-      popularity,
-      vote_average
-    )
-    VALUES ?
-    ON DUPLICATE KEY UPDATE
-      title = VALUES(title),
-      release_year = VALUES(release_year),
-      release_date = VALUES(release_date),
-      overview = VALUES(overview),
-      poster_url = VALUES(poster_url),
-      popularity = VALUES(popularity),
-      vote_average = VALUES(vote_average),
-      updated_at = CURRENT_TIMESTAMP
-  `;
-
-  const values = contents.map((content) => [
-    content.contentId,
-    content.title,
-    content.contentType,
-    content.releaseYear || null,
-    content.releaseDate || null,
-    content.overview || null,
-    content.posterUrl || null,
-    content.popularity ?? null,
-    content.voteAverage ?? null,
-  ]);
-
-  await pool.query(sql, [values]);
-};
+const saveTmdbContentsToDb = (contents) => upsertTmdbContents(pool, contents);
 
 const resolveContentIdentity = async ({ contentId, contentType }) => {
   const sql = `

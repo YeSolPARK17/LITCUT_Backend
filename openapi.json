@@ -420,7 +420,7 @@
             "name": "sort",
             "in": "query",
             "required": false,
-            "description": "정렬 기준 (latest: 최신순, title: 제목순, popularity: 인기순, rating: 평점순, releaseYear: 출시연도순)",
+            "description": "정렬 기준 (latest: 최신순, title: 제목순, popularity: 인기순, rating: 평점순, releaseYear: 출시연도순). rating은 TMDB 투표 수 50표 이상인 작품만 포함합니다(투표 수를 모르는 작품 제외, content.vote_count 컬럼 적용 후). 다른 정렬과 검색어 조회에는 영향이 없습니다.",
             "schema": {
               "type": "string",
               "default": "latest",
