@@ -7232,7 +7232,7 @@
             }
           },
           "400": {
-            "description": "INVALID_REQUEST: 누락·추가 필드, 빈 배열, 중복, 잘못된 타입·값, 개수 초과(작품 50·장르 20·분위기 12·OTT 20). UNKNOWN_REFERENCE_ID: 없거나 삭제된 작품·장르·OTT 또는 비활성 분위기. INVALID_JSON: JSON 구문 오류(전역 body parser).",
+            "description": "INVALID_REQUEST: 누락·추가 필드, 빈 배열, 중복, 잘못된 타입·값, 개수 초과(작품 50·장르 20·분위기 12·OTT 20). UNKNOWN_REFERENCE_ID: 없거나 삭제된 작품·장르·OTT 또는 비활성 분위기. INVALID_JSON: JSON 구문 오류(전역 body parser). 온보딩 비노출 장르 id도 UNKNOWN_REFERENCE_ID입니다. 이미 저장된 선호 장르는 바뀌지 않습니다.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7583,7 +7583,7 @@
           }
         },
         "operationId": "getOnboardingOptions",
-        "description": "Authorization: Bearer <accessToken> 필수. 사용자는 검증된 JWT로만 식별하며 userId를 보내지 않습니다. 장르·OTT·분위기·작품은 현재 DB 옵션이며 빈 목록일 수 있습니다. contentQuery가 있으면 DB 제목 검색만 하고 TMDB 저장을 일으키지 않습니다. contentQuery가 없으면 작품 목록은 TMDB 한국 인기작 상위권에서 장르를 섞어 영화·드라마를 번갈아 고른 공통 목록(24시간 캐시, DB에 저장된 내부 contentId)이고, contentType이 있으면 그 타입만 냅니다. TMDB를 쓸 수 없으면 DB 인기순입니다. 응답 필드는 같습니다. 알 수 없는 query 키는 400입니다. 장르·OTT는 이름순으로 정렬됩니다.\n\n**프론트 안내** 온보딩 설문 화면 진입 시 호출합니다. 장르·OTT는 이름순이므로 화면 순서가 필요하면 앱에서 정렬하고, 분위기는 받은 순서대로 표시합니다. 화면에는 `displayName`을 보여 주고 요청에는 `id`(문자열)를 그대로 보냅니다."
+        "description": "Authorization: Bearer <accessToken> 필수. 사용자는 검증된 JWT로만 식별하며 userId를 보내지 않습니다. 장르·OTT·분위기·작품은 현재 DB 옵션이며 빈 목록일 수 있습니다. contentQuery가 있으면 DB 제목 검색만 하고 TMDB 저장을 일으키지 않습니다. contentQuery가 없으면 작품 목록은 TMDB 한국 인기작 상위권에서 장르를 섞어 영화·드라마를 번갈아 고른 공통 목록(24시간 캐시, DB에 저장된 내부 contentId)이고, contentType이 있으면 그 타입만 냅니다. TMDB를 쓸 수 없으면 DB 인기순입니다. 응답 필드는 같습니다. 알 수 없는 query 키는 400입니다. 장르·OTT는 이름순으로 정렬됩니다. genres에는 온보딩 노출 장르만 들어갑니다(분류 전용 장르인 휴먼·드라마, 가족, 역사·시대극, 전쟁, 다큐, 음악은 제외). 마이페이지 장르 선택도 같은 목록입니다.\n\n**프론트 안내** 온보딩 설문 화면 진입 시 호출합니다. 장르·OTT는 이름순이므로 화면 순서가 필요하면 앱에서 정렬하고, 분위기는 받은 순서대로 표시합니다. 화면에는 `displayName`을 보여 주고 요청에는 `id`(문자열)를 그대로 보냅니다."
       }
     },
     "/api/recommendations/explore": {
@@ -8296,12 +8296,14 @@
           "genre": {
             "type": "string",
             "nullable": true,
-            "example": "Comedy, Thriller"
+            "example": "판타지",
+            "description": "대표 장르 1개(genres의 첫 항목). 내부 장르가 없으면 null"
           },
           "genres": {
             "type": "string",
             "nullable": true,
-            "example": "Comedy, Thriller"
+            "example": "판타지, 코미디",
+            "description": "내부 장르 목록(쉼표 구분). 애니메이션이 있으면 맨 앞, 그다음 TMDB 장르 순서, 휴먼·드라마는 다른 장르가 없을 때만 앞에 옴. 검색·홈·추천 탭·기록 탭이 같은 순서"
           },
           "overview": {
             "type": "string",
@@ -8356,12 +8358,14 @@
           "genre": {
             "type": "string",
             "nullable": true,
-            "example": "Action, Comedy"
+            "example": "판타지",
+            "description": "대표 장르 1개(genres의 첫 항목). 내부 장르가 없으면 null"
           },
           "genres": {
             "type": "string",
             "nullable": true,
-            "example": "Action, Comedy"
+            "example": "판타지, 코미디",
+            "description": "내부 장르 목록(쉼표 구분). 애니메이션이 있으면 맨 앞, 그다음 TMDB 장르 순서, 휴먼·드라마는 다른 장르가 없을 때만 앞에 옴. 검색·홈·추천 탭·기록 탭이 같은 순서"
           },
           "detailPath": {
             "type": "string",
@@ -9139,6 +9143,18 @@
             "type": "string",
             "format": "date-time",
             "description": "남은 본인의 유효한 기록에서 MIN(created_at)로 계산한 최초 기록 시각. 아카이빙 오름차순 정렬 기준이며 기록 삭제에 따라 달라질 수 있습니다."
+          },
+          "genre": {
+            "type": "string",
+            "nullable": true,
+            "example": "판타지",
+            "description": "대표 장르 1개(genres의 첫 항목). 내부 장르가 없으면 null"
+          },
+          "genres": {
+            "type": "string",
+            "nullable": true,
+            "example": "판타지, 코미디",
+            "description": "내부 장르 목록(쉼표 구분). 애니메이션이 있으면 맨 앞, 그다음 TMDB 장르 순서, 휴먼·드라마는 맨 뒤"
           }
         }
       },
@@ -10364,11 +10380,15 @@
           },
           "genre": {
             "type": "string",
-            "nullable": true
+            "nullable": true,
+            "example": "판타지",
+            "description": "대표 장르 1개(genres의 첫 항목). 내부 장르가 없으면 null"
           },
           "genres": {
             "type": "string",
-            "nullable": true
+            "nullable": true,
+            "example": "판타지, 코미디",
+            "description": "내부 장르 목록(쉼표 구분). 애니메이션이 있으면 맨 앞, 그다음 TMDB 장르 순서, 휴먼·드라마는 다른 장르가 없을 때만 앞에 옴. 검색·홈·추천 탭·기록 탭이 같은 순서"
           },
           "detailPath": {
             "type": "string",

@@ -13,6 +13,9 @@ module.exports = (spec) => {
     properties.archiveStatus = { type: 'string', enum: ['IN_PROGRESS', 'COMPLETED'], description: '유효한 감상 기록으로 계산하며 watchStatus로 결정하지 않습니다.' };
     properties.watchStatus = { type: 'string', nullable: true, enum: ['WANT_TO_WATCH', 'WATCHING', 'WATCHED', 'DROPPED', 'NOT_INTERESTED'], description: '기존 시청 상태. 유효한 상태 행이 없으면 null입니다.' };
     properties.firstRecordAt = { type: 'string', format: 'date-time', description: '남은 본인의 유효한 기록에서 MIN(created_at)로 계산한 최초 기록 시각. 아카이빙 오름차순 정렬 기준이며 기록 삭제에 따라 달라질 수 있습니다.' };
+    // Same genre fields and order as GET /api/contents (repositories/genreListSql.js).
+    properties.genre = { type: 'string', nullable: true, example: '판타지', description: '대표 장르 1개(genres의 첫 항목). 내부 장르가 없으면 null' };
+    properties.genres = { type: 'string', nullable: true, example: '판타지, 코미디', description: '내부 장르 목록(쉼표 구분). 애니메이션이 있으면 맨 앞, 그다음 TMDB 장르 순서, 휴먼·드라마는 맨 뒤' };
     properties.latestRecordAt = { type: 'string', format: 'date-time', description: '본인의 유효한 기록에서 MAX(COALESCE(updated_at, created_at))로 계산한 최근 기록 시각. 화면 표시용이며 아카이빙 정렬 기준이 아닙니다.' };
   }
   const detail = spec.paths['/api/contents/{contentType}/{contentId}/detail']?.get;

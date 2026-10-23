@@ -343,6 +343,22 @@ module.exports = spec => {
     },
   };
 
+  // ── Genre fields (repositories/genreListSql.js): genre = representative, genres = ordered list
+  const genreDescription = '대표 장르 1개(genres의 첫 항목). 내부 장르가 없으면 null';
+  const genresDescription = '내부 장르 목록(쉼표 구분). 애니메이션이 있으면 맨 앞, 그다음 TMDB 장르 순서, 휴먼·드라마는 다른 장르가 없을 때만 앞에 옴. 검색·홈·추천 탭·기록 탭이 같은 순서';
+  for (const name of ['ContentSummary', 'HomeContentSummary', 'HomeRowItem']) {
+    const properties = schemas[name]?.properties;
+    if (!properties?.genre) throw new Error(`${name}.genre missing; update latestContracts`);
+    properties.genre = { ...properties.genre, example: '판타지', description: genreDescription };
+    properties.genres = { ...(properties.genres || { type: 'string', nullable: true }), example: '판타지, 코미디', description: genresDescription };
+  }
+
+  // ── Onboarding genres: only genre.is_onboarding_visible = 1 (repositories/onboardingRepository.js)
+  const optionsOperation = spec.paths['/api/onboarding/options'].get;
+  optionsOperation.description += ' genres에는 온보딩 노출 장르만 들어갑니다(분류 전용 장르인 휴먼·드라마, 가족, 역사·시대극, 전쟁, 다큐, 음악은 제외). 마이페이지 장르 선택도 같은 목록입니다.';
+  const onboardingPut = spec.paths['/api/onboarding'].put;
+  onboardingPut.responses['400'].description += ' 온보딩 비노출 장르 id도 UNKNOWN_REFERENCE_ID입니다. 이미 저장된 선호 장르는 바뀌지 않습니다.';
+
   // ── Onboarding liked-title list (services/onboardingService.js, services/onboardingPopularContents.js)
   const onboardingOptions = spec.paths['/api/onboarding/options'].get;
   const dbOnlySentence = '작품 검색은 DB만 조회하고 TMDB 저장을 일으키지 않습니다.';
