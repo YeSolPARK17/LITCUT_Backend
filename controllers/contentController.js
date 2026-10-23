@@ -9,7 +9,7 @@ const exploreService = require('../services/exploreService');
 const pool = require('../config/db');
 const { upsertTmdbContents } = require('../repositories/contentUpsert');
 const { createContentSchema } = require('../repositories/contentSchema');
-const { firstGenre, genreListSql } = require('../repositories/genreListSql');
+const { firstGenre, genreListSql, genreNameColumn } = require('../repositories/genreListSql');
 const errorResponse = require('../utils/errorResponse');
 const { getCurrentUserId } = require('../utils/currentUser');
 
@@ -124,14 +124,14 @@ const addGenreFilter = ({ schema, where, params, genre }) => {
   }
 
   if (schema.hasTable('content_genre') && schema.hasTable('genre')) {
-    const genreNameColumn = schema.hasColumn('genre', 'genre_name') ? 'genre_name' : 'name';
+    const nameColumn = genreNameColumn(schema);
     where.push(`
       EXISTS (
         SELECT 1
         FROM content_genre cg
         INNER JOIN genre g ON g.genre_id = cg.genre_id
         WHERE cg.content_id = c.content_id
-          AND g.${genreNameColumn} = ?
+          AND g.${nameColumn} = ?
       )
     `);
     params.push(genre);

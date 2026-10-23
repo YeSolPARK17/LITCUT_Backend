@@ -50,6 +50,13 @@ similarByGroup.js가 계약을 어긴 행(점수 범위 밖, anchor 누락, 자�
 - 삭제된 작품(`deleted_at` 있음)은 내보내지 않는다. BIGINT는 문자열로 다뤄도 된다(정수로 바꿀 때 정밀도 주의).
 - 앱의 상세 이동은 `detailPath`(`/api/contents/{contentType}/{contentId}/detail`)를 쓴다.
 
+## 3-1. 장르 연결은 백필만 쓴다 (2026-10-23)
+
+- `content_genre`는 `scripts/backfill_tmdb_content_relations.cjs`만 쓴다. 매핑(`tmdb_genre_mapping`, 조건 `skip_if_tmdb_genre_ids`), 키워드 매핑(`tmdb_keyword_genre_mapping`), 장르 순서(`sort_order`)를 한 곳에서 적용하기 위해서다.
+- `genre` 행은 검토된 마이그레이션 SQL로만 추가한다(새 장르는 `is_onboarding_visible = 0`).
+- 앱 런타임 코드는 두 테이블에 쓰지 않는다(`test/genreWriters.test.js`가 검사). Codex writer(`recommendation/writers/`)도 장르 연결을 하지 않기로 했다. 시드 작품의 장르는 다음 백필에서 붙는다.
+- 화면에 내보내는 장르 문자열은 `repositories/genreListSql.js` 하나로 만든다(애니메이션 → TMDB 순서 → 휴먼·드라마 맨 뒤). 다른 곳에서 GROUP_CONCAT을 새로 만들지 않는다.
+
 ## 4. 요청 중 Python 금지
 
 - Python(`recommendation/`)은 오프라인 배치 전용이다. 수동 실행 또는 cron/systemd timer로 돌리고, 결과는 DB 테이블이나 배치 산출물로 남긴다.
