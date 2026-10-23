@@ -1,0 +1,77 @@
+# 추천 계약 (팀 공유, 하이브리드 작업용, 2026-10-23)
+
+추천 관련 작업을 여러 사람이 동시에 할 때 지켜야 할 경계다. 설계 상세는 `HOME_ROWS_EXPLORE_DESIGN.md`, 앱 연동은 `FRONT_HOME_EXPLORE.md`에 있다.
+
+## 1. 역할 분담
+
+| 영역 | 담당 | 브랜치 | 파일 |
+|---|---|---|---|
+| 홈 5줄, 추천 탭 API, 카드 필터(OTT·애니·제목·기록 제외), 문구 | 백엔드(이 저장소 주 담당) | `feature/qa-1018` | `services/homeRows.js`, `homeCommonRows.js`, `exploreService.js`, `exploreOtt.js`, `recommendationFilter.js`, `contentFacts.js`, `discoverCards.js`, `genreKeywords.js`, `config/recommendationCopy.json`, `config/emotionMapping.json` |
+| 계약 지점(stub) | 백엔드 | `feature/qa-1018` | `services/similarByGroup.js` — 인자·결과 검증과 provider 한 줄. 다른 담당은 수정하지 않는다 |
+| TF-IDF 특징·유사도 배치 | Codex | `feat/tfidf-pipeline` | `recommendation/`, `scripts/tmdb_*`, `services/tasteScores.js` |
+| 하이브리드 추천 | 팀원 | `feat/hybrid-recommendation` | 2절 계약을 지키는 provider(새 파일). 연결 방식은 4절 |
+| 챗봇 추천 | 백엔드 | `feature/qa-1018` | `services/chatService.js`, `chatRecommendationService.js`, `openaiChatClient.js` |
+
+다른 담당의 파일을 고쳐야 하면 직접 고치지 말고 그 담당에게 요청한다.
+
+## 2. getSimilarByGroup 계약
+
+추천 탭의 기록 기반 섹션(RECORD_PEOPLE, RECORD_STORY, RECORD_GENRE)은 `services/similarByGroup.js`만 호출한다. 실제 구현은 `services/tasteScores.js`(Codex)가 export하고, 통합할 때 similarByGroup.js의 provider 한 줄만 바꾼다.
+
+```js
+getSimilarByGroup({ userId, contentType, group, limit, excludeContentIds, excludeAnchorContentIds })
+// userId: 내부 사용자 ID(문자열 또는 숫자)
+// contentType: 'MOVIE' | 'DRAMA'
+// group: 'PEOPLE' | 'STORY' | 'GENRE'
+// limit: 1..100 (호출 측은 30)
+// excludeContentIds: 결과에 넣지 않을 contentId 배열
+// excludeAnchorContentIds: 근거(anchor)로 쓰지 않을 contentId 배열(앞 섹션이 쓴 근거)
+// → Promise<[{ contentId, score, anchorContentId, anchorTitle, reasonDetail }]>
+```
+
+| 규칙 | 내용 |
+|---|---|
+| 정렬·점수 | score 내림차순, 0~1. 같은 호출 안에서만 비교한다 |
+| anchor | 그 사용자가 기록한 활성 작품. 어떤 기록을 근거로 고를지는 구현 쪽 정책. excludeAnchorContentIds에 있는 작품은 anchor로 쓰지 않는다 |
+| reasonDetail | PEOPLE `{ personId, personName }`(personName 필수), STORY `{ keywords: string[] }` 또는 null, GENRE `{ genreNames: string[] }`(1개 이상 필수) |
+| 제외 | excludeContentIds와 그 사용자의 기록·상태 작품은 넣지 않는다(호출 측도 다시 거른다) |
+| 빈 결과 | 기록이 없거나 모델이 준비되지 않았으면 `[]`. 예상하지 못한 오류만 throw(그 섹션만 ERROR) |
+| 성능 | 요청 경로에서 실행되므로 미리 계산한 결과를 DB/메모리에서 읽기만 한다. 목표 200ms 이내. TMDB 등 외부 호출 금지 |
+
+호출 측이 하는 일: MOVIE·DRAMA를 각각 호출해 score순으로 합치고, 1위 결과의 anchor(PEOPLE은 anchor+인물)를 섹션 근거로 정해 같은 근거 결과만 쓴다. 그다음 OTT·애니·제목 필터를 거쳐 3개 미만이면 INSUFFICIENT로 숨긴다. 결과가 `[]`이면 excludeAnchorContentIds 없이 한 번 더 호출한다.
+
+similarByGroup.js가 계약을 어긴 행(점수 범위 밖, anchor 누락, 자기 자신, 중복)은 버리고 경고 로그를 남긴다. 테스트: `test/explore.test.js`의 contract 테스트.
+
+## 3. 내부 contentId 원칙
+
+- API 응답, 계약 함수의 입출력, 추천 결과 저장은 모두 **내부 `content.content_id`** 를 쓴다. TMDB ID는 TMDB 조회와 upsert 매칭에만 쓴다.
+- 같은 TMDB 숫자라도 MOVIE와 DRAMA는 다른 작품이다(`uk_content_tmdb_type(tmdb_id, content_type)`).
+- 아직 DB에 없는 TMDB 작품을 추천하려면 먼저 `content`에 upsert하고 그 content_id를 쓴다(`repositories/contentUpsert.js`). content_id를 미리 만들거나 TMDB ID로 대신하지 않는다.
+- 삭제된 작품(`deleted_at` 있음)은 내보내지 않는다. BIGINT는 문자열로 다뤄도 된다(정수로 바꿀 때 정밀도 주의).
+- 앱의 상세 이동은 `detailPath`(`/api/contents/{contentType}/{contentId}/detail`)를 쓴다.
+
+## 4. 요청 중 Python 금지
+
+- Python(`recommendation/`)은 오프라인 배치 전용이다. 수동 실행 또는 cron/systemd timer로 돌리고, 결과는 DB 테이블이나 배치 산출물로 남긴다.
+- Express 요청 처리 중에 Python이나 다른 프로세스를 띄우지 않는다(`child_process` 사용 금지). 지금 런타임 코드에는 없다.
+- 요청 경로는 배치 결과를 읽기만 한다. 배치가 실패하면 이전 결과를 유지하고, 결과가 없으면 계약대로 `[]`를 돌려 섹션이 숨겨지게 한다.
+- 하이브리드 추천도 같은 원칙이다. 계산은 배치에서, 요청 경로에는 2절 계약을 지키는 조회 함수만 둔다. 하이브리드 결과를 어디에 연결할지(추천 탭 섹션 교체·추가, 홈 RECORD 단계, 별도 API)는 팀이 정한 뒤 연결한다. 정하기 전에는 API에 연결하지 않는다.
+
+## 5. 챗봇: OPENAI_CHAT_ENABLED, store:false 유지
+
+- 챗봇은 `OPENAI_CHAT_ENABLED=true`일 때만 동작한다(아니면 503 CHAT_DISABLED). 기본은 꺼져 있다.
+- OpenAI 요청은 `store: false`로 보낸다(`services/openaiChatClient.js`). 대화 내용을 OpenAI 쪽에 저장하지 않기 위한 설정이므로 바꾸지 않는다.
+- 프롬프트·응답 원문을 로그에 남기지 않는다. 추천 후보를 프롬프트에 넣을 때도 내부 contentId와 제목 등 필요한 필드만 넣는다.
+- 모델 이름은 `OPENAI_TEXT_MODEL` 환경 변수로만 정한다(코드에 고정하지 않는다).
+
+## 6. 브랜치·PR 흐름
+
+1. 기준 브랜치는 `feature/qa-1018`이다. 작업 브랜치는 여기서 만든다(`feat/<주제>`).
+2. `feat/hybrid-recommendation`처럼 이미 있는 브랜치는 작업 전에 `feature/qa-1018`을 먼저 merge해 최신 계약과 맞춘다.
+3. PR 대상은 `feature/qa-1018`. PR 본문에 바뀐 API·환경 변수·마이그레이션을 적는다.
+4. PR 전에 확인:
+   - `npm test` 전부 통과(라우트-Swagger 비교 `test/routeSwagger.test.js` 포함)
+   - 새 라우트는 Swagger에 문서화하고 `npm run docs:openapi`로 `openapi.json` 갱신
+   - Android 응답 형태는 바꾸지 않는다. 필드 추가만 허용하고, 바꿔야 하면 `FRONT_*.md`에 먼저 적고 합의
+   - 운영 DB 변경은 `scripts/migrations/proposed_*.sql`로만 제안하고, 실행은 담당자가 백업 후 한다
+5. merge와 push는 리뷰어(저장소 관리자) 확인 후. 다른 담당의 파일(1절)이 diff에 있으면 그 담당의 확인을 받는다.
