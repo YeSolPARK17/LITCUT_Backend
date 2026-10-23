@@ -210,7 +210,7 @@ module.exports = spec => {
     required: ['key', 'title', 'titleId', 'status', 'anchor', 'items'],
     description: '홈 한 줄. status가 OK가 아니면 앱은 줄을 숨깁니다.',
     properties: {
-      key: { type: 'string', enum: ['POPULAR', 'NOW_PLAYING', 'ON_AIR', 'ONBOARDING_GENRE', 'INTERESTED_SIMILAR'], description: 'POPULAR·ON_AIR는 한국 작품을 먼저 채우고 모자라면 나머지로 채웁니다. 1~3줄은 모든 사용자 공통' },
+      key: { type: 'string', enum: ['POPULAR', 'NOW_PLAYING', 'ON_AIR', 'ONBOARDING_GENRE', 'INTERESTED_SIMILAR'], description: 'POPULAR·ON_AIR는 한국 작품을 먼저 채우고 모자라면 나머지로 채웁니다. 1~3줄은 모든 사용자 공통. ONBOARDING_GENRE에서 로맨스 드라마는 TMDB TV에 Romance 장르가 없어 로맨스 키워드로 찾습니다(한국 작품 우선)' },
       title: { type: 'string', nullable: true, description: '서버 설정 문구. 개인 줄이 OK가 아니면 null' },
       titleId: { type: 'string', nullable: true, description: '사용한 문구 ID(문구 회전 대비)' },
       status: { type: 'string', enum: ['OK', 'ONBOARDING_REQUIRED', 'EMPTY', 'ERROR'] },
@@ -233,7 +233,7 @@ module.exports = spec => {
       type: 'object',
       required: ['ottStatus', 'ottNames'],
       properties: {
-        reason: { type: 'string', nullable: true, description: 'ONBOARDING_GENRE=작품 장르, RECORD_PEOPLE="류승룡 출연", RECORD_STORY="#키워드" 최대 3개, RECORD_GENRE="스릴러 · 액션", RECORD_EMOTION=null' },
+        reason: { type: 'string', nullable: true, description: 'ONBOARDING_GENRE=작품 장르(키워드로 찾은 로맨스 드라마는 "로맨스"), RECORD_PEOPLE="류승룡 출연", RECORD_STORY="#키워드" 최대 3개, RECORD_GENRE="스릴러 · 액션", RECORD_EMOTION=null' },
         ottStatus: { type: 'string', nullable: true, enum: ['AVAILABLE', 'UNKNOWN', null], description: 'AVAILABLE=사용자 OTT에서 시청 가능, UNKNOWN=확인 실패(3개 미만일 때만 보충, 배지 표시). OTT 필터 미적용이면 null' },
         ottNames: { type: 'array', items: { type: 'string' }, description: '사용자 OTT 중 볼 수 있는 곳. 확인 경로에 따라 AVAILABLE이어도 []일 수 있음' },
       },

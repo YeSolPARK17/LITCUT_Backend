@@ -17,6 +17,8 @@ const homeRows = require('./homeRows');
 const { createRecommendationFilter } = require('./recommendationFilter');
 const contentFacts = require('./contentFacts');
 const { TMDB_ANIMATION_GENRE } = require('./contentFacts');
+const { createDiscoverCards } = require('./discoverCards');
+const { dramaKeywordDiscovers } = require('./genreKeywords');
 const { toCardContent, toNumberOrNull } = require('./homeCards');
 const emotionMapping = require('../config/emotionMapping.json');
 const { logWarning } = require('../utils/logger');
@@ -39,7 +41,6 @@ const SIMILAR_LIMIT = 30;
 // Preferred genres tried for the genre section.
 const MAX_GENRES_TRIED = 3;
 const MAX_HEADER_OTTS = 3;
-const DISCOVER_CACHE_TTL_MS = 1000 * 60 * 60 * 6;
 const DEFAULT_NICKNAME = '회원';
 const CONTENT_TYPES = ['MOVIE', 'DRAMA'];
 
@@ -116,24 +117,7 @@ const createExploreService = ({
   facts = contentFacts,
 } = {}) => {
   const filter = createRecommendationFilter({ repository, facts });
-  // TMDB discover -> upsert -> card rows (internal IDs), the ID list cached per filter.
-  const discoverCards = async (contentType, params) => {
-    const key = `explore-discover:v1:${contentType}:${JSON.stringify(params)}`;
-    let ids = cache.get(key);
-    if (!ids) {
-      const contents = (await discover({ contentType, params })).slice(0, POOL_SIZE);
-      await repository.upsertTmdbContents(contents);
-      const found = await repository.findContentIdsByTmdbIds({ contentType, tmdbIds: contents.map((content) => content.contentId) });
-      const idByTmdbId = new Map(found.map((row) => [String(row.tmdb_id), String(row.content_id)]));
-      ids = contents.map((content) => {
-        const id = idByTmdbId.get(String(content.contentId));
-        if (id) facts.remember(id, content);
-        return id;
-      }).filter(Boolean);
-      cache.set(key, ids, DISCOVER_CACHE_TTL_MS);
-    }
-    return repository.getCardsByIds(ids);
-  };
+  const discoverCards = createDiscoverCards({ repository, discover, cache, facts });
 
   const providerParams = (ctx) => (ctx.userOtt.applied && ctx.userOtt.tmdbProviderIds.length ? {
     with_watch_providers: ctx.userOtt.tmdbProviderIds.join('|'),
@@ -181,7 +165,9 @@ const createExploreService = ({
   };
 
   // 1. Onboarding genre: provider-filtered TMDB discover (already on the user's OTTs) first, then
-  // DB candidates of that genre. The first preferred genre that fills the section is used.
+  // DB candidates of that genre, movie and drama lists alternating. Dramas of a genre TMDB TV
+  // lacks (로맨스) come from a keyword discover instead, with or without the OTT filter.
+  // The first preferred genre that fills the section is used.
   const buildOnboardingGenre = async (ctx) => {
     const key = 'ONBOARDING_GENRE';
     const blocked = onboardingBlocked(ctx);
@@ -199,29 +185,40 @@ const createExploreService = ({
       const genre = names.get(String(genreId));
       if (!genre) continue;
 
-      const discovered = [];
       const providers = providerParams(ctx);
-      if (providers) {
-        for (const contentType of types) {
-          const tmdbGenres = tmdbGenresOf(genreId, contentType);
-          if (!tmdbGenres.length) continue;
+      const knownAvailable = new Set();
+      const byKeyword = new Set();
+      const lists = [];
+      for (const contentType of types) {
+        const tmdbGenres = tmdbGenresOf(genreId, contentType);
+        const keywordFilters = contentType === 'DRAMA' && !tmdbGenres.length ? dramaKeywordDiscovers(genre) : [];
+        const filters = keywordFilters.length ? keywordFilters
+          : (providers && tmdbGenres.length
+            ? [{ with_genres: tmdbGenres.join('|'), without_genres: withoutGenresFor(contentType, tmdbGenres, ctx.cardFilter.excludeAnimation) }]
+            : []);
+        const discovered = [];
+        for (const params of filters) {
           try {
-            discovered.push(await discoverCards(contentType, {
-              with_genres: tmdbGenres.join('|'), without_genres: withoutGenresFor(contentType, tmdbGenres, ctx.cardFilter.excludeAnimation), ...providers,
-            }));
+            const rows = await discoverCards(contentType, { ...params, ...(providers || {}) });
+            for (const row of rows) {
+              if (providers) knownAvailable.add(String(row.content_id));
+              if (keywordFilters.length) byKeyword.add(String(row.content_id));
+            }
+            discovered.push(...rows);
           } catch (error) {
             logSectionFailure('onboarding_genre_discover', error);
           }
         }
+        const fromDb = (await repository.getOnboardingCandidates({
+          userId: ctx.userId, contentType, genreIds: [genreId], ottIds: [], excludeIds: [...ctx.excluded, ...ctx.used], limit: POOL_SIZE,
+        })).sort(byPopularity);
+        lists.push([...discovered, ...fromDb]);
       }
-      const fromDb = (await Promise.all(types.map((contentType) => repository.getOnboardingCandidates({
-        userId: ctx.userId, contentType, genreIds: [genreId], ottIds: [], excludeIds: [...ctx.excluded, ...ctx.used], limit: POOL_SIZE,
-      })))).flat().sort(byPopularity);
 
-      const discoveredRows = interleave(discovered);
-      const items = await finalize(ctx, [...discoveredRows, ...fromDb], {
-        reasonOf: (row) => row.genres || row.genre || null,
-        knownAvailable: new Set(discoveredRows.map((row) => String(row.content_id))),
+      const items = await finalize(ctx, interleave(lists), {
+        // Keyword-found dramas have no content_genre yet; the genre they were found for is the reason.
+        reasonOf: (row) => row.genres || row.genre || (byKeyword.has(String(row.content_id)) ? genre : null),
+        knownAvailable,
       });
       if (items) return section({ key, status: SECTION_STATUS.OK, items, ...copy.title('explore', key, { nickname: ctx.nickname, genre }) });
     }

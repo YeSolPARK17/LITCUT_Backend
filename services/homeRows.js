@@ -8,6 +8,8 @@ const interestedSimilarContents = require('./interestedSimilarContents');
 const recommendationCopy = require('./recommendationCopy');
 const contentFacts = require('./contentFacts');
 const { createRecommendationFilter } = require('./recommendationFilter');
+const { createDiscoverCards } = require('./discoverCards');
+const { dramaKeywordDiscovers } = require('./genreKeywords');
 const { ONBOARDING_STATUS } = require('./homeOnboardingAdapter');
 const { toCardContent, toNumberOrNull } = require('./homeCards');
 const { logWarning } = require('../utils/logger');
@@ -54,19 +56,62 @@ const onboardingBlocker = (onboarding) => {
 // Personal rows ask for this many times the row size, since the card filter drops some.
 const OVERFETCH = 2;
 
+const interleave = (lists) => {
+  const merged = [];
+  for (let index = 0; lists.some((list) => index < list.length); index += 1) {
+    for (const list of lists) if (index < list.length) merged.push(list[index]);
+  }
+  return merged;
+};
+
+const uniqueById = (rows) => {
+  const seen = new Set();
+  return rows.filter((row) => !seen.has(String(row.content_id)) && seen.add(String(row.content_id)));
+};
+
 // Row 4: the preferred genre with the most candidates (ties keep the onboarding order).
-const buildGenreRow = async ({ repository, userId, onboarding, nickname, excludeIds, copy, cardFilter }) => {
+// Dramas of a genre TMDB TV lacks (로맨스) are found by keywords (Korean titles first); the
+// movie and drama lists then alternate. Other genres keep one popularity order.
+const buildGenreRow = async ({ repository, userId, onboarding, nickname, excludeIds, copy, cardFilter, discoverCards }) => {
   const key = 'ONBOARDING_GENRE';
   const blocked = onboardingBlocker(onboarding);
   if (blocked) return toRow({ key, status: blocked, copy });
 
+  let names = new Map();
+  try {
+    names = new Map((await repository.getGenreNames(onboarding.genreIds)).map((row) => [String(row.genre_id), row.genre_name]));
+  } catch (error) {
+    // Without names the row still works from matched_genres, only without the keyword supplement.
+    logRowFailure('genre_names', error);
+  }
+
   let best = null;
   for (const genreId of onboarding.genreIds) {
-    const lists = await Promise.all(contentTypesFor(onboarding.preferredContentType).map((contentType) => repository.getOnboardingCandidates({
+    const types = contentTypesFor(onboarding.preferredContentType);
+    const lists = await Promise.all(types.map((contentType) => repository.getOnboardingCandidates({
       userId, contentType, genreIds: [genreId], ottIds: [], excludeIds, limit: copy.candidateLimit * OVERFETCH,
     })));
-    const rows = (await cardFilter.apply(lists.flat().sort(byPopularity))).slice(0, copy.candidateLimit);
-    if (rows.length && (!best || rows.length > best.rows.length)) best = { genre: rows[0].matched_genres, rows };
+
+    let keywordDramas = [];
+    if (types.includes('DRAMA')) {
+      for (const params of dramaKeywordDiscovers(names.get(String(genreId)))) {
+        try {
+          keywordDramas.push(...await discoverCards('DRAMA', params));
+        } catch (error) {
+          logRowFailure('genre_keyword_discover', error);
+        }
+      }
+      keywordDramas = keywordDramas.filter((row) => !excludeIds.includes(String(row.content_id)));
+    }
+
+    const merged = keywordDramas.length
+      ? interleave(types.map((contentType, index) => (contentType === 'DRAMA'
+        ? uniqueById([...keywordDramas, ...lists[index].sort(byPopularity)])
+        : lists[index].sort(byPopularity))))
+      : lists.flat().sort(byPopularity);
+    const rows = (await cardFilter.apply(merged)).slice(0, copy.candidateLimit);
+    const genre = names.get(String(genreId)) || rows.find((row) => row.matched_genres)?.matched_genres;
+    if (rows.length && (!best || rows.length > best.rows.length)) best = { genre, rows };
     if (best && best.rows.length >= copy.candidateLimit) break;
   }
 
@@ -129,9 +174,11 @@ const buildHomeRows = async ({
   copy = recommendationCopy,
   cache = memoryCache,
   facts = contentFacts,
+  discover,
 }) => {
   const nickname = user?.nickname?.trim() || DEFAULT_NICKNAME;
   const cardFilter = await createRecommendationFilter({ repository, facts }).forUser(onboarding);
+  const discoverCards = createDiscoverCards({ repository, cache, facts, ...(discover && { discover }) });
 
   const common = await Promise.all(homeCommonRows.COMMON_ROWS.map(async (key) => {
     try {
@@ -163,7 +210,7 @@ const buildHomeRows = async ({
   for (const [key, build] of [['ONBOARDING_GENRE', buildGenreRow], ['INTERESTED_SIMILAR', buildInterestedRow]]) {
     let row;
     try {
-      row = await build({ repository, interestedSimilar, userId, onboarding, nickname, excludeIds: [...excluded], copy, cardFilter });
+      row = await build({ repository, interestedSimilar, userId, onboarding, nickname, excludeIds: [...excluded], copy, cardFilter, discoverCards });
     } catch (error) {
       logRowFailure(key, error);
       row = toRow({ key, status: ROW_STATUS.ERROR, copy });

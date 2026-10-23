@@ -10422,7 +10422,7 @@
               "ONBOARDING_GENRE",
               "INTERESTED_SIMILAR"
             ],
-            "description": "POPULAR·ON_AIR는 한국 작품을 먼저 채우고 모자라면 나머지로 채웁니다. 1~3줄은 모든 사용자 공통"
+            "description": "POPULAR·ON_AIR는 한국 작품을 먼저 채우고 모자라면 나머지로 채웁니다. 1~3줄은 모든 사용자 공통. ONBOARDING_GENRE에서 로맨스 드라마는 TMDB TV에 Romance 장르가 없어 로맨스 키워드로 찾습니다(한국 작품 우선)"
           },
           "title": {
             "type": "string",
@@ -10491,7 +10491,7 @@
               "reason": {
                 "type": "string",
                 "nullable": true,
-                "description": "ONBOARDING_GENRE=작품 장르, RECORD_PEOPLE=\"류승룡 출연\", RECORD_STORY=\"#키워드\" 최대 3개, RECORD_GENRE=\"스릴러 · 액션\", RECORD_EMOTION=null"
+                "description": "ONBOARDING_GENRE=작품 장르(키워드로 찾은 로맨스 드라마는 \"로맨스\"), RECORD_PEOPLE=\"류승룡 출연\", RECORD_STORY=\"#키워드\" 최대 3개, RECORD_GENRE=\"스릴러 · 액션\", RECORD_EMOTION=null"
               },
               "ottStatus": {
                 "type": "string",
