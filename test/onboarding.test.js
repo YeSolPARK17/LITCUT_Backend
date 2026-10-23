@@ -322,3 +322,56 @@ test('every seeded OTT name maps to its Android label (Disney+ keeps the plus si
   assert.deepEqual(options.ottProviders.map(item => item.displayName),
     ['넷플릭스', '티빙', '쿠팡플레이', '디즈니+', '왓챠', '웨이브', '라프텔', 'Apple TV', '아마존 프라임']);
 });
+
+// Onboarding genre visibility (genre.is_onboarding_visible): hidden genres are for classification only.
+const visibilityPool = ({ hasColumn, hiddenGenreIds = [] }) => {
+  const calls = [];
+  const missing = () => Object.assign(new Error("Unknown column 'is_onboarding_visible'"), { code: 'ER_BAD_FIELD_ERROR' });
+  const execute = async (options, values = []) => {
+    const sql = options.sql;
+    calls.push({ sql, values });
+    if (sql.includes('is_onboarding_visible') && !hasColumn) throw missing();
+    if (sql.includes('FROM genre') && !sql.includes('selected_id')) {
+      const rows = [{ genre_id: '1', genre_name: '액션' }, { genre_id: '10', genre_name: '휴먼·드라마' }];
+      return [sql.includes('is_onboarding_visible = 1') ? rows.filter((r) => !hiddenGenreIds.includes(r.genre_id)) : rows, []];
+    }
+    if (sql.includes('AS selected_id')) {
+      const visibleOnly = sql.includes('FROM `genre`') && sql.includes('is_onboarding_visible = 1');
+      return [values.filter((v) => !(visibleOnly && hiddenGenreIds.includes(v))).map((selected_id) => ({ selected_id })), []];
+    }
+    if (sql.includes('COUNT(*)')) return [[{ totalElements: 0 }], []];
+    if (sql.includes('SELECT completed_at')) return [[{ completed_at: '2026-10-23T01:00:00Z' }], []];
+    if (sql.startsWith('SELECT')) return [[], []];
+    return [{ affectedRows: 1 }, []];
+  };
+  const connection = {
+    async beginTransaction() {}, async commit() {}, async rollback() {}, release() {}, execute,
+  };
+  return { calls, pool: { execute, async getConnection() { return connection; } } };
+};
+
+test('options list only onboarding-visible genres; before the migration every genre, as before', async () => {
+  const withColumn = visibilityPool({ hasColumn: true, hiddenGenreIds: ['10'] });
+  const visible = await createOnboardingRepository(withColumn.pool).getOptions({});
+  assert.deepEqual(visible.genres.map((g) => g.genre_name), ['액션']);
+  assert.ok(withColumn.calls.some((c) => /FROM genre WHERE is_onboarding_visible = 1 ORDER BY genre_name/.test(c.sql)));
+
+  const noColumn = visibilityPool({ hasColumn: false });
+  const all = await createOnboardingRepository(noColumn.pool).getOptions({});
+  assert.deepEqual(all.genres.map((g) => g.genre_name), ['액션', '휴먼·드라마']);
+});
+
+test('saving a hidden genre id is rejected like an unknown id; without the column any genre is accepted', async () => {
+  const prefs = { ...validPreferences, genreIds: ['1', '10'] };
+  const hidden = visibilityPool({ hasColumn: true, hiddenGenreIds: ['10'] });
+  await assert.rejects(createOnboardingRepository(hidden.pool).replacePreferences('7', prefs), (error) => error.status === 400);
+
+  const visibleOnly = visibilityPool({ hasColumn: true, hiddenGenreIds: ['10'] });
+  const saved = await createOnboardingRepository(visibleOnly.pool).replacePreferences('7', { ...validPreferences, genreIds: ['1'] });
+  assert.equal(saved.status, 'COMPLETED');
+
+  const noColumn = visibilityPool({ hasColumn: false });
+  const legacy = await createOnboardingRepository(noColumn.pool).replacePreferences('7', prefs);
+  assert.equal(legacy.status, 'COMPLETED');
+  assert.ok(noColumn.calls.some((c) => c.sql.includes('FROM `genre`') && !c.sql.includes('is_onboarding_visible')), 'retried without the condition');
+});
