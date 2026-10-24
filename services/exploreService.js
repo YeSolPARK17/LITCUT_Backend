@@ -39,6 +39,11 @@ const MIN_SECTION_ITEMS = 3;
 const POOL_SIZE = 20;
 // Results asked from getSimilarByGroup per content type.
 const SIMILAR_LIMIT = 30;
+// RECORD_PEOPLE asks for the provider maximum: the section is one (anchor, person) group, and a
+// group of 3 or more is often found below the first results.
+const PEOPLE_LIMIT = 50;
+// At most this many PEOPLE groups are tried when the OTT/title filter leaves a group short.
+const MAX_PEOPLE_GROUPS = 3;
 // Preferred genres tried for the genre section.
 const MAX_GENRES_TRIED = 3;
 const MAX_HEADER_OTTS = 3;
@@ -95,6 +100,23 @@ const withoutGenresFor = (contentType, genreIds, excludeAnimation) => {
   const asked = genreIds.map(String);
   if (contentType === 'DRAMA') return tmdbClient.NON_DRAMA_TV_GENRES.split(',').filter((id) => !asked.includes(id)).join(',');
   return excludeAnimation && !asked.includes(String(TMDB_ANIMATION_GENRE)) ? String(TMDB_ANIMATION_GENRE) : undefined;
+};
+
+// PEOPLE results (score order) grouped by (anchor, person); groups of at least MIN_SECTION_ITEMS,
+// highest score sum first, ties by the earlier first result. Each group keeps score order.
+const peopleGroups = (results) => {
+  const byKey = new Map();
+  results.forEach((row, index) => {
+    const key = `${row.anchorContentId}|${row.reasonDetail?.personId ?? row.reasonDetail?.personName}`;
+    if (!byKey.has(key)) byKey.set(key, { rows: [], sum: 0, first: index });
+    const entry = byKey.get(key);
+    entry.rows.push(row);
+    entry.sum += row.score;
+  });
+  return [...byKey.values()]
+    .filter((entry) => entry.rows.length >= MIN_SECTION_ITEMS)
+    .sort((a, b) => b.sum - a.sum || a.first - b.first)
+    .map((entry) => entry.rows);
 };
 
 // "휴먼·드라마"/"드라마" is too broad for a title ("〈X〉처럼 드라마가 끌린다면"); another genre is used
@@ -271,9 +293,11 @@ const createExploreService = ({
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
   };
 
-  // 2-4. getSimilarByGroup (Codex TF-IDF; stub returns []). One anchor per section: the anchor of
-  // the best result (PEOPLE: anchor and person), so the title can name it. Anchors used by earlier
-  // sections are avoided when another anchor exists.
+  // 2-4. getSimilarByGroup (Codex TF-IDF; stub returns []). One anchor per section, so the title can
+  // name it. STORY/GENRE: the anchor of the best result. PEOPLE: results grouped by (anchor, person);
+  // among the groups of 3 or more, the one with the highest score sum (ties: the one with the
+  // better first result); no such group -> INSUFFICIENT. Anchors used by earlier sections are
+  // avoided when another anchor exists.
   const buildRecordGroup = async (ctx, key, group) => {
     if (!ctx.hasRecords) return section({ key, status: SECTION_STATUS.RECORD_REQUIRED, emptyMessage: ctx.recordRequiredMessage });
 
@@ -282,7 +306,7 @@ const createExploreService = ({
         userId: ctx.userId,
         contentType,
         group,
-        limit: SIMILAR_LIMIT,
+        limit: group === 'PEOPLE' ? PEOPLE_LIMIT : SIMILAR_LIMIT,
         excludeContentIds: [...ctx.excluded, ...ctx.used],
         excludeAnchorContentIds,
       })));
@@ -300,14 +324,19 @@ const createExploreService = ({
     })());
     if (!results.length) return section({ key, status: SECTION_STATUS.EMPTY });
 
-    const top = results[0];
-    const personKey = (row) => String(row.reasonDetail?.personId ?? row.reasonDetail?.personName);
-    const chosen = results.filter((row) => row.anchorContentId === top.anchorContentId
-      && (group !== 'PEOPLE' || personKey(row) === personKey(top)));
-    // getSimilarByGroup returns numeric IDs; DB rows may carry them as strings.
-    const detailById = new Map(chosen.map((row) => [String(row.contentId), row.reasonDetail]));
-    const cards = await repository.getCardsByIds(chosen.map((row) => row.contentId));
-    const items = await finalize(ctx, cards, { reasonOf: (row) => similarReason[group](detailById.get(String(row.content_id))) });
+    const groups = group === 'PEOPLE'
+      ? peopleGroups(results).slice(0, MAX_PEOPLE_GROUPS)
+      : [results.filter((row) => row.anchorContentId === results[0].anchorContentId)];
+    let top;
+    let items = null;
+    for (const chosen of groups) {
+      // getSimilarByGroup returns numeric IDs; DB rows may carry them as strings.
+      const detailById = new Map(chosen.map((row) => [String(row.contentId), row.reasonDetail]));
+      const cards = await repository.getCardsByIds(chosen.map((row) => row.contentId));
+      items = await finalize(ctx, cards, { reasonOf: (row) => similarReason[group](detailById.get(String(row.content_id))) });
+      [top] = chosen;
+      if (items) break;
+    }
     if (!items) return section({ key, status: SECTION_STATUS.INSUFFICIENT });
 
     ctx.usedAnchors.add(String(top.anchorContentId));

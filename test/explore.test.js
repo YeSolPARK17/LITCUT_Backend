@@ -531,3 +531,77 @@ test('tfidf provider not ready or failed to initialize: record sections EMPTY (n
     assert.deepEqual(view.sections.slice(1, 4).map((s) => s.status), ['EMPTY', 'EMPTY', 'EMPTY']);
   }
 });
+
+// RECORD_PEOPLE: (anchor, person) groups. Anchors 1 and 2 are recorded; contents 101-112 on Netflix
+// except those listed in tving.
+const peopleWorld = (tving = []) => {
+  const ids = Array.from({ length: 12 }, (_, i) => 101 + i);
+  const contents = [card(1, 'DRAMA', { title: '무빙' }), card(2, 'DRAMA', { title: '시그널' }), ...ids.map((id) => card(id))];
+  const contentOtt = Object.fromEntries(ids.map((id) => [id, [tving.includes(id) ? '2' : '1']]));
+  return makeWorld({ contents, recorded: [1, 2], contentOtt, onboarding: completed({ genreIds: [] }) });
+};
+const person = (contentId, score, anchor, personId, personName) => ({
+  contentId: String(contentId), score, anchorContentId: String(anchor), anchorTitle: anchor === 1 ? '무빙' : '시그널', reasonDetail: { personId, personName },
+});
+const peopleProvider = (rows, calls = []) => ({
+  async getSimilarByGroup(args) {
+    calls.push(args);
+    return args.group === 'PEOPLE' && args.contentType === 'DRAMA' ? rows : [];
+  },
+});
+const peopleSection = async (rows, { tving, calls } = {}) => {
+  const view = await service(peopleWorld(tving), { getSimilarByGroup: createSimilarByGroup(peopleProvider(rows, calls), { warn: () => {} }) }).getExploreView({ userId: '7' });
+  return view.sections.find((s) => s.key === 'RECORD_PEOPLE');
+};
+
+test('RECORD_PEOPLE: a group of 3+ below a smaller top group is used; PEOPLE asks for 50, other groups 30', async () => {
+  const calls = [];
+  const people = await peopleSection([
+    person(101, 0.9, 1, 'p1', '류승룡'), // top result, alone
+    person(102, 0.6, 2, 'p2', '조진웅'), person(103, 0.5, 1, 'p3', '한효주'), person(104, 0.5, 2, 'p2', '조진웅'),
+    person(105, 0.4, 2, 'p2', '조진웅'), person(106, 0.3, 1, 'p3', '한효주'),
+  ], { calls });
+  assert.equal(people.status, 'OK');
+  assert.equal(people.title, '〈시그널〉 속 조진웅의 다른 작품');
+  assert.deepEqual(people.anchor, { contentId: 2, title: '시그널' });
+  assert.deepEqual(people.items.map((i) => [i.contentId, i.reason]), [[102, '조진웅 출연'], [104, '조진웅 출연'], [105, '조진웅 출연']]);
+  assert.deepEqual([...new Set(calls.filter((c) => c.group === 'PEOPLE').map((c) => c.limit))], [50]);
+  assert.deepEqual([...new Set(calls.filter((c) => c.group !== 'PEOPLE').map((c) => c.limit))], [30]);
+});
+
+test('RECORD_PEOPLE: highest score sum wins (ties: the better first result); no group of 3 -> INSUFFICIENT', async () => {
+  const bySum = await peopleSection([
+    person(101, 0.9, 1, 'p1', '류승룡'), person(102, 0.2, 1, 'p1', '류승룡'), person(103, 0.1, 1, 'p1', '류승룡'), // sum 1.2
+    person(104, 0.5, 2, 'p2', '조진웅'), person(105, 0.5, 2, 'p2', '조진웅'), person(106, 0.5, 2, 'p2', '조진웅'), // sum 1.5
+  ]);
+  assert.equal(bySum.title, '〈시그널〉 속 조진웅의 다른 작품');
+
+  const tie = await peopleSection([
+    person(101, 0.5, 2, 'p2', '조진웅'), person(102, 0.6, 1, 'p1', '류승룡'), person(103, 0.4, 1, 'p1', '류승룡'),
+    person(104, 0.5, 2, 'p2', '조진웅'), person(105, 0.5, 1, 'p1', '류승룡'), person(106, 0.5, 2, 'p2', '조진웅'),
+  ]);
+  assert.equal(tie.title, '〈무빙〉 속 류승룡의 다른 작품', 'same sum 1.5: 류승룡 has the better first result (0.6)');
+
+  const none = await peopleSection([
+    person(101, 0.9, 1, 'p1', '류승룡'), person(102, 0.8, 1, 'p1', '류승룡'),
+    person(103, 0.7, 2, 'p2', '조진웅'), person(104, 0.6, 2, 'p2', '조진웅'), person(105, 0.5, 1, 'p3', '한효주'),
+  ]);
+  assert.equal(none.status, 'INSUFFICIENT');
+});
+
+test('RECORD_PEOPLE: a group left short by the OTT filter gives way to the next group; its anchor is not reused', async () => {
+  const people = await peopleSection([
+    person(101, 0.9, 1, 'p1', '류승룡'), person(102, 0.9, 1, 'p1', '류승룡'), person(103, 0.9, 1, 'p1', '류승룡'),
+    person(104, 0.5, 2, 'p2', '조진웅'), person(105, 0.5, 2, 'p2', '조진웅'), person(106, 0.5, 2, 'p2', '조진웅'),
+  ], { tving: [101, 102] });
+  assert.equal(people.status, 'OK');
+  assert.equal(people.title, '〈시그널〉 속 조진웅의 다른 작품');
+
+  // The other record sections leave out the PEOPLE anchor when they can.
+  const calls = [];
+  await service(peopleWorld(), { getSimilarByGroup: createSimilarByGroup(peopleProvider([
+    person(104, 0.5, 2, 'p2', '조진웅'), person(105, 0.5, 2, 'p2', '조진웅'), person(106, 0.5, 2, 'p2', '조진웅'),
+  ], calls), { warn: () => {} }) }).getExploreView({ userId: '7' });
+  const story = calls.find((c) => c.group === 'STORY');
+  assert.deepEqual(story.excludeAnchorContentIds, ['2']);
+});

@@ -57,7 +57,7 @@ getSimilarByGroup({ userId, contentType, group, limit, excludeContentIds, exclud
 - 표시 방어(2026-10-24): STORY 카드 reason은 한글이 있는 키워드만 쓰고, 없으면 "비슷한 이야기". GENRE 제목은 genreNames에서 "휴먼·드라마"/"드라마"를 건너뛰고 다음 장르를 쓴다(그것뿐이면 그대로).
 - 시간 제한: 섹션 하나의 Provider 단계(재호출 포함)가 3초를 넘으면 그 섹션만 ERROR(`SIMILARITY_SECTION_TIMEOUT`). Provider 호출 자체는 취소되지 않고 백그라운드에서 끝나며, Provider가 동기 작업(`execFileSync` 등)으로 이벤트 루프를 막으면 타이머도 그만큼 늦게 발동한다. 목표는 여전히 200ms다.
 
-호출 측이 하는 일: MOVIE·DRAMA를 각각 호출해 score순으로 합치고, 1위 결과의 anchor(PEOPLE은 anchor+인물)를 섹션 근거로 정해 같은 근거 결과만 쓴다. 그다음 OTT·애니·제목 필터를 거쳐 3개 미만이면 INSUFFICIENT로 숨긴다. 결과가 `[]`이면 excludeAnchorContentIds 없이 한 번 더 호출한다.
+호출 측이 하는 일: MOVIE·DRAMA를 각각 호출해 score순으로 합친다. STORY·GENRE는 1위 결과의 anchor를 섹션 근거로 정해 같은 근거 결과만 쓴다. PEOPLE은 limit 50으로 받아 (anchorContentId, personId) 묶음으로 모으고, 3개 이상인 묶음 중 score 합이 가장 큰 묶음(같으면 더 높은 첫 결과)을 쓴다. 필터 뒤 3개 미만이면 다음 묶음(최대 3묶음)을 시도하고, 3개 이상 묶음이 없을 때만 INSUFFICIENT다(2026-10-25, Provider 정렬 계약은 그대로). 그다음 OTT·애니·제목 필터를 거쳐 3개 미만이면 INSUFFICIENT로 숨긴다. 결과가 `[]`이면 excludeAnchorContentIds 없이 한 번 더 호출한다.
 
 similarByGroup.js가 계약을 어긴 행(점수 범위 밖, anchor 누락, 자기 자신, 중복)은 버리고 경고 로그를 남긴다. 테스트: `test/explore.test.js`의 contract 테스트.
 
