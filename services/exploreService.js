@@ -44,6 +44,18 @@ const SIMILAR_LIMIT = 30;
 const PEOPLE_LIMIT = 50;
 // At most this many PEOPLE groups are tried when the OTT/title filter leaves a group short.
 const MAX_PEOPLE_GROUPS = 3;
+// A record section moves to an anchor not used by an earlier section only while its top score stays
+// at or above this share of the best top score (any anchor); below it, the earlier anchor is reused.
+// EXPLORE_ANCHOR_REUSE_RATIO overrides it (0..1; 0 always moves, 1 only on a tie).
+const DEFAULT_ANCHOR_REUSE_RATIO = 0.7;
+// An invalid value falls back to the default with a warning (a typo must not stop the server).
+const anchorReuseRatioFrom = (value, warn) => {
+  if (value === undefined || value === null || String(value).trim() === '') return DEFAULT_ANCHOR_REUSE_RATIO;
+  const ratio = Number(value);
+  if (Number.isFinite(ratio) && ratio >= 0 && ratio <= 1) return ratio;
+  warn('explore_anchor_reuse_ratio_invalid', { fallback: DEFAULT_ANCHOR_REUSE_RATIO });
+  return DEFAULT_ANCHOR_REUSE_RATIO;
+};
 // Preferred genres tried for the genre section.
 const MAX_GENRES_TRIED = 3;
 const MAX_HEADER_OTTS = 3;
@@ -153,7 +165,10 @@ const createExploreService = ({
   facts = contentFacts,
   // Provider phase per record section (getSimilarByGroup calls, including the retry).
   similarityTimeoutMs = SIMILARITY_SECTION_TIMEOUT_MS,
+  anchorReuseRatio = process.env.EXPLORE_ANCHOR_REUSE_RATIO,
+  warn = logWarning,
 } = {}) => {
+  anchorReuseRatio = anchorReuseRatioFrom(anchorReuseRatio, warn);
   const filter = createRecommendationFilter({ repository, facts });
   const discoverCards = createDiscoverCards({ repository, discover, cache, facts });
 
@@ -297,7 +312,8 @@ const createExploreService = ({
   // name it. STORY/GENRE: the anchor of the best result. PEOPLE: results grouped by (anchor, person);
   // among the groups of 3 or more, the one with the highest score sum (ties: the one with the
   // better first result); no such group -> INSUFFICIENT. Anchors used by earlier sections are
-  // avoided when another anchor exists.
+  // avoided while the section's top score stays at or above anchorReuseRatio of the best top score
+  // over all anchors; otherwise (or when nothing else is left) the earlier anchor is reused.
   const buildRecordGroup = async (ctx, key, group) => {
     if (!ctx.hasRecords) return section({ key, status: SECTION_STATUS.RECORD_REQUIRED, emptyMessage: ctx.recordRequiredMessage });
 
@@ -319,8 +335,10 @@ const createExploreService = ({
     };
 
     const results = await withSectionTimeout((async () => {
-      const first = await ask([...ctx.usedAnchors]);
-      return !first.length && ctx.usedAnchors.size ? ask([]) : first;
+      if (!ctx.usedAnchors.size) return ask([]);
+      const [fresh, any] = await Promise.all([ask([...ctx.usedAnchors]), ask([])]);
+      if (!fresh.length) return any;
+      return any.length && fresh[0].score < anchorReuseRatio * any[0].score ? any : fresh;
     })());
     if (!results.length) return section({ key, status: SECTION_STATUS.EMPTY });
 
@@ -339,6 +357,7 @@ const createExploreService = ({
     }
     if (!items) return section({ key, status: SECTION_STATUS.INSUFFICIENT });
 
+    if (ctx.usedAnchors.has(String(top.anchorContentId))) ctx.anchorReused += 1;
     ctx.usedAnchors.add(String(top.anchorContentId));
     const vars = { work: top.anchorTitle, person: top.reasonDetail?.personName, genre: titleGenre(top.reasonDetail?.genreNames) };
     return section({
@@ -438,6 +457,7 @@ const createExploreService = ({
       excluded: new Set([...(recorded || []), ...onboarding.interestedContentIds.map(String)]),
       used: new Set(),
       usedAnchors: new Set(),
+      anchorReused: 0,
       homeShown: new Set(getHomeShownIds(userId)),
       budget: ott.createBudget(),
     };
@@ -461,6 +481,9 @@ const createExploreService = ({
         sections.push(section({ key, status: SECTION_STATUS.ERROR }));
       }
     }
+
+    // Count only: how many record sections reused an earlier section's anchor.
+    if (ctx.anchorReused) warn('explore_anchor_reused', { count: ctx.anchorReused });
 
     const header = userOtt.applied && userOtt.names.length
       ? { ottFilterApplied: true, ottNames: userOtt.names, ...userCopy.title('explore', 'header', { ottNames: headerOttNames(userOtt.names) }) }

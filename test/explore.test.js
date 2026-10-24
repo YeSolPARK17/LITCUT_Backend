@@ -608,3 +608,48 @@ test('RECORD_PEOPLE: a group left short by the OTT filter gives way to the next 
   const story = calls.find((c) => c.group === 'STORY');
   assert.deepEqual(story.excludeAnchorContentIds, ['2']);
 });
+
+// Anchor allocation: PEOPLE takes anchor 1; STORY's best anchor is 1 too (top 1.0), its best other
+// anchor (2) tops at `otherTop`.
+const anchorProvider = (otherTop) => ({
+  async getSimilarByGroup({ group, contentType, excludeAnchorContentIds }) {
+    if (contentType !== 'DRAMA') return [];
+    if (group === 'PEOPLE') return [101, 102, 103].map((id) => person(id, 0.9, 1, 'p1', '류승룡'));
+    if (group !== 'STORY') return [];
+    const story = (ids, anchor, top) => ids.map((id, i) => ({ contentId: String(id), score: top - i / 100, anchorContentId: String(anchor), anchorTitle: anchor === 1 ? '무빙' : '시그널', reasonDetail: { keywords: ['첫사랑'] } }));
+    return excludeAnchorContentIds.map(String).includes('1') ? story([107, 108, 109], 2, otherTop) : story([104, 105, 106], 1, 1);
+  },
+});
+const anchorRun = async (otherTop, options = {}) => {
+  const warnings = [];
+  const view = await service(peopleWorld(), {
+    getSimilarByGroup: createSimilarByGroup(anchorProvider(otherTop), { warn: () => {} }),
+    warn: (event, details) => warnings.push([event, details]),
+    ...options,
+  }).getExploreView({ userId: '7' });
+  const story = view.sections.find((s) => s.key === 'RECORD_STORY');
+  return { anchor: story.anchor.contentId, ids: story.items.map((i) => i.contentId), warnings };
+};
+
+test('anchors: another anchor is used while its top score is at least 70% of the best, else the earlier one is reused', async () => {
+  assert.deepEqual(await anchorRun(0.7), { anchor: 2, ids: [107, 108, 109], warnings: [] }, 'exactly 70%: moves');
+  const reused = await anchorRun(0.69);
+  assert.deepEqual([reused.anchor, reused.ids], [1, [104, 105, 106]], 'below 70%: same anchor as PEOPLE');
+  assert.deepEqual(reused.warnings, [['explore_anchor_reused', { count: 1 }]], 'logged as a count only');
+});
+
+test('anchors: the ratio comes from options / EXPLORE_ANCHOR_REUSE_RATIO; an invalid value falls back to 0.7 with a warning', async () => {
+  assert.equal((await anchorRun(0.5, { anchorReuseRatio: 0.5 })).anchor, 2);
+  assert.equal((await anchorRun(0.5, { anchorReuseRatio: '0.4' })).anchor, 2);
+  assert.equal((await anchorRun(0.99, { anchorReuseRatio: 1 })).anchor, 1, '1: moves only on a tie');
+  const invalid = await anchorRun(0.69, { anchorReuseRatio: 'abc' });
+  assert.equal(invalid.anchor, 1);
+  assert.deepEqual(invalid.warnings.map(([event]) => event), ['explore_anchor_reuse_ratio_invalid', 'explore_anchor_reused']);
+  const previous = process.env.EXPLORE_ANCHOR_REUSE_RATIO;
+  process.env.EXPLORE_ANCHOR_REUSE_RATIO = '0.6';
+  try {
+    assert.equal((await anchorRun(0.65)).anchor, 2, 'env 0.6');
+  } finally {
+    if (previous === undefined) delete process.env.EXPLORE_ANCHOR_REUSE_RATIO; else process.env.EXPLORE_ANCHOR_REUSE_RATIO = previous;
+  }
+});
