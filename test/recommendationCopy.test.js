@@ -81,26 +81,47 @@ test('getRecordedContentIds unions status, overall review, episode and scene rec
   assert.deepEqual(calls[0].params, ['7', '7', '7', '7']);
 });
 
-test('title rotation: one candidate per user and Korean day, stable within the day, titleId matches', () => {
-  let clock = Date.UTC(2026, 9, 23, 3); // 12:00 KST
-  const rotating = createRecommendationCopy(undefined, { rotation: true, now: () => clock });
-  const first = rotating.title('home', 'POPULAR', {}, { seed: '7' });
-  clock += 8 * 60 * 60 * 1000; // 20:00 KST, same day
-  assert.deepEqual(rotating.title('home', 'POPULAR', {}, { seed: '7' }), first);
+// A random source cycling through the given values.
+const sequence = (...values) => { let i = 0; return () => values[i++ % values.length]; };
+const threeTitles = minimalConfig({
+  displayLimit: 5,
+  home: { POPULAR: { titles: [{ id: 'p.1', template: '하나' }, { id: 'p.2', template: '둘' }, { id: 'p.3', template: '셋' }] } },
+});
 
+test('title rotation: a random candidate per request, prevTitleIds left out while another is left', () => {
+  const rotating = createRecommendationCopy(threeTitles, { random: sequence(0, 0.5, 0.99) });
+  assert.deepEqual([1, 2, 3].map(() => rotating.title('home', 'POPULAR').titleId), ['p.1', 'p.2', 'p.3']);
+  assert.equal(rotating.title('home', 'POPULAR').title, '하나', 'title matches titleId');
+
+  const request = createRecommendationCopy(threeTitles, { random: () => 0 }).forRequest({ excludeTitleIds: ['p.1'] });
+  assert.equal(request.title('home', 'POPULAR').titleId, 'p.2');
+  const allShown = createRecommendationCopy(threeTitles, { random: () => 0 }).forRequest({ excludeTitleIds: ['p.1', 'p.2', 'p.3'] });
+  assert.equal(allShown.title('home', 'POPULAR').titleId, 'p.1', 'every candidate excluded: pick among all');
+
+  const single = createRecommendationCopy(minimalConfig(), { random: () => 0.7 }).forRequest({ excludeTitleIds: ['p.1'] });
+  assert.equal(single.title('home', 'POPULAR').titleId, 'p.1', 'a single title is always used');
+  assert.equal(createRecommendationCopy(threeTitles, { rotation: false, random: () => 0.99 }).title('home', 'POPULAR').titleId, 'p.1', 'rotation off: first');
+  assert.equal(copy.title('explore', 'recordRequired', { nickname: '예솔' }).titleId, 'explore.recordRequired.1');
+});
+
+test('shown items: displayLimit picked at random from the candidates, original order kept', () => {
+  const candidates = Array.from({ length: 10 }, (_, i) => i);
   const seen = new Set();
-  for (let day = 0; day < 30; day += 1) {
-    clock = Date.UTC(2026, 9, 23 + day, 3);
-    const { title, titleId } = rotating.title('home', 'POPULAR', {}, { seed: '7' });
-    assert.match(titleId, /^home\.popular\.[1-3]$/);
-    assert.equal(title, { 'home.popular.1': '많이 찾는 콘텐츠를 모아봤어요', 'home.popular.2': '요즘 다들 보는 작품', 'home.popular.3': '지금 가장 많이 보는 콘텐츠' }[titleId]);
-    seen.add(titleId);
+  const rotating = createRecommendationCopy(threeTitles);
+  for (let run = 0; run < 50; run += 1) {
+    const shown = rotating.selectItems(candidates);
+    assert.equal(shown.length, 5);
+    assert.equal(new Set(shown).size, 5);
+    assert.deepEqual(shown, [...shown].sort((a, b) => a - b));
+    seen.add(shown.join(','));
   }
-  assert.ok(seen.size >= 2, 'changes across days');
-  assert.equal(rotating.title('home', 'POPULAR').titleId, 'home.popular.1', 'no seed: first title');
-  assert.equal(createRecommendationCopy(undefined, { rotation: false }).title('home', 'POPULAR', {}, { seed: '7' }).titleId, 'home.popular.1');
-  assert.equal(rotating.forSeed('7').title('home', 'POPULAR').titleId, rotating.title('home', 'POPULAR', {}, { seed: '7' }).titleId);
-  assert.equal(rotating.title('explore', 'recordRequired', { nickname: '예솔' }, { seed: '7' }).titleId, 'explore.recordRequired.1', 'single candidate');
+  assert.ok(seen.size > 1, 'changes between requests');
+  assert.deepEqual(rotating.selectItems([3, 1, 2]), [3, 1, 2], 'five or fewer: all, as given');
+  assert.deepEqual(rotating.selectItems([0, 1, 2, 3, 4]), [0, 1, 2, 3, 4]);
+  assert.deepEqual(createRecommendationCopy(threeTitles, { rotation: false }).selectItems(candidates), [0, 1, 2, 3, 4], 'rotation off: first five');
+  assert.equal(copy.displayLimit, 5);
+  assert.equal(copy.candidateLimit, 10);
+  assert.throws(() => createRecommendationCopy(minimalConfig({ titleRotation: 'perUserDaily' })), /titleRotation/);
 });
 
 test('every shipped candidate renders with natural particles', () => {

@@ -94,6 +94,16 @@
               ]
             },
             "description": "rows면 기존 필드에 rows(홈 5줄)를 추가합니다. 없거나 다른 값이면 기존 응답 그대로입니다."
+          },
+          {
+            "name": "prevTitleIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "home.popular.1,home.onAir.1"
+            },
+            "description": "직전 응답에서 표시한 titleId들(쉼표 구분, 선택). 다른 후보 문구가 있으면 이 문구는 고르지 않습니다. 형식이 맞지 않는 값은 무시하며(400 아님) 최대 30개까지 씁니다."
           }
         ],
         "responses": {
@@ -7599,7 +7609,18 @@
           }
         ],
         "x-access-policy": "AUTH_REQUIRED",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "prevTitleIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "explore.header.1,explore.recordStory.1"
+            },
+            "description": "직전 응답에서 표시한 titleId들(쉼표 구분, 선택). 다른 후보 문구가 있으면 이 문구는 고르지 않습니다. 형식이 맞지 않는 값은 무시하며(400 아님) 최대 30개까지 씁니다."
+          }
+        ],
         "responses": {
           "200": {
             "description": "추천 탭 조회 성공",
@@ -7655,7 +7676,7 @@
                             },
                             "titleId": {
                               "type": "string",
-                              "description": "사용한 문구 ID. 제목은 키마다 후보 2~3개 중 사용자·한국 날짜 기준으로 하나가 고정 선택된다(같은 날 같은 사용자는 같은 제목). 앱은 title을 그대로 표시"
+                              "description": "사용한 문구 ID. 키에 문구 후보가 여러 개면 요청마다 무작위로 하나를 고른다(prevTitleIds에 있는 문구는 다른 후보가 남아 있으면 제외). 앱은 title을 그대로 표시하고, 다음 요청의 prevTitleIds로 돌려준다"
                             }
                           }
                         },
@@ -10453,7 +10474,7 @@
           "titleId": {
             "type": "string",
             "nullable": true,
-            "description": "사용한 문구 ID. 제목은 키마다 후보 2~3개 중 사용자·한국 날짜 기준으로 하나가 고정 선택된다(같은 날 같은 사용자는 같은 제목). 앱은 title을 그대로 표시"
+            "description": "사용한 문구 ID. 키에 문구 후보가 여러 개면 요청마다 무작위로 하나를 고른다(prevTitleIds에 있는 문구는 다른 후보가 남아 있으면 제외). 앱은 title을 그대로 표시하고, 다음 요청의 prevTitleIds로 돌려준다"
           },
           "status": {
             "type": "string",
@@ -10479,10 +10500,11 @@
           },
           "items": {
             "type": "array",
-            "maxItems": 10,
+            "maxItems": 5,
             "items": {
               "$ref": "#/components/schemas/HomeRowItem"
-            }
+            },
+            "description": "후보 최대 10개 중 요청마다 무작위 5개(원래 순서 유지). 후보가 5개 이하면 전부"
           }
         },
         "example": {
@@ -10565,7 +10587,7 @@
           "titleId": {
             "type": "string",
             "nullable": true,
-            "description": "사용한 문구 ID. 제목은 키마다 후보 2~3개 중 사용자·한국 날짜 기준으로 하나가 고정 선택된다(같은 날 같은 사용자는 같은 제목). 앱은 title을 그대로 표시"
+            "description": "사용한 문구 ID. 키에 문구 후보가 여러 개면 요청마다 무작위로 하나를 고른다(prevTitleIds에 있는 문구는 다른 후보가 남아 있으면 제외). 앱은 title을 그대로 표시하고, 다음 요청의 prevTitleIds로 돌려준다"
           },
           "status": {
             "type": "string",
@@ -10594,10 +10616,11 @@
           },
           "items": {
             "type": "array",
-            "maxItems": 10,
+            "maxItems": 5,
             "items": {
               "$ref": "#/components/schemas/ExploreItem"
-            }
+            },
+            "description": "후보 최대 10개 중 요청마다 무작위 5개(원래 순서 유지). 후보가 5개 이하면 전부"
           },
           "emptyMessage": {
             "type": "string",

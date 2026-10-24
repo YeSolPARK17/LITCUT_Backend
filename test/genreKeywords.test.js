@@ -6,8 +6,9 @@ const { buildHomeRows } = require('../services/homeRows');
 const { createExploreService } = require('../services/exploreService');
 const { createContentFacts } = require('../services/contentFacts');
 
-// Titles without rotation, so these tests can compare exact titles (rotation: test/recommendationCopy.test.js).
-const fixedCopy = require('../services/recommendationCopy').createRecommendationCopy(undefined, { rotation: false });
+// No rotation and all candidates shown, so these tests can compare exact titles and items
+// (rotation: test/recommendationCopy.test.js).
+const fixedCopy = require('../services/recommendationCopy').createRecommendationCopy({ ...require('../config/recommendationCopy.json'), displayLimit: 10 }, { rotation: false });
 
 // Romance dramas: TMDB TV has no Romance genre, so the onboarding-genre row/section finds them by
 // the 설렘 keyword IDs. Synthetic DB and TMDB; no network.

@@ -5,8 +5,9 @@ const { createHomeCommonRows } = require('../services/homeCommonRows');
 const { buildHomeRows, getRecentlyShownContentIds } = require('../services/homeRows');
 const { getHomeView } = require('../services/homeService');
 
-// Titles without rotation, so these tests can compare exact titles (rotation: test/recommendationCopy.test.js).
-const fixedCopy = require('../services/recommendationCopy').createRecommendationCopy(undefined, { rotation: false });
+// No rotation and all candidates shown, so these tests can compare exact titles and items
+// (rotation: test/recommendationCopy.test.js).
+const fixedCopy = require('../services/recommendationCopy').createRecommendationCopy({ ...require('../config/recommendationCopy.json'), displayLimit: 10 }, { rotation: false });
 
 // Home rows (GET /home?layout=rows). TMDB, DB and cache are synthetic; no network or real DB.
 

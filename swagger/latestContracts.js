@@ -186,6 +186,9 @@ module.exports = spec => {
   home.parameters = [...(home.parameters || []), {
     name: 'layout', in: 'query', required: false, schema: { type: 'string', enum: ['rows'] },
     description: 'rows면 기존 필드에 rows(홈 5줄)를 추가합니다. 없거나 다른 값이면 기존 응답 그대로입니다.',
+  }, {
+    name: 'prevTitleIds', in: 'query', required: false, schema: { type: 'string', example: 'home.popular.1,home.onAir.1' },
+    description: '직전 응답에서 표시한 titleId들(쉼표 구분, 선택). 다른 후보 문구가 있으면 이 문구는 고르지 않습니다. 형식이 맞지 않는 값은 무시하며(400 아님) 최대 30개까지 씁니다.',
   }];
   schemas.HomeRowItem = {
     type: 'object',
@@ -215,13 +218,13 @@ module.exports = spec => {
     properties: {
       key: { type: 'string', enum: ['POPULAR', 'NOW_PLAYING', 'ON_AIR', 'ONBOARDING_GENRE', 'INTERESTED_SIMILAR'], description: 'POPULAR·ON_AIR는 한국 작품을 먼저 채우고 모자라면 나머지로 채웁니다. 1~3줄은 모든 사용자 공통. ONBOARDING_GENRE에서 로맨스 드라마는 TMDB TV에 Romance 장르가 없어 로맨스 키워드로 찾습니다(한국 작품 우선)' },
       title: { type: 'string', nullable: true, description: '서버 설정 문구. 개인 줄이 OK가 아니면 null' },
-      titleId: { type: 'string', nullable: true, description: '사용한 문구 ID. 제목은 키마다 후보 2~3개 중 사용자·한국 날짜 기준으로 하나가 고정 선택된다(같은 날 같은 사용자는 같은 제목). 앱은 title을 그대로 표시' },
+      titleId: { type: 'string', nullable: true, description: '사용한 문구 ID. 키에 문구 후보가 여러 개면 요청마다 무작위로 하나를 고른다(prevTitleIds에 있는 문구는 다른 후보가 남아 있으면 제외). 앱은 title을 그대로 표시하고, 다음 요청의 prevTitleIds로 돌려준다' },
       status: { type: 'string', enum: ['OK', 'ONBOARDING_REQUIRED', 'EMPTY', 'ERROR'] },
       anchor: {
         type: 'object', nullable: true, description: 'INTERESTED_SIMILAR의 근거 작품',
         properties: { contentId: { type: 'integer' }, title: { type: 'string' } },
       },
-      items: { type: 'array', maxItems: 10, items: ref('HomeRowItem') },
+      items: { type: 'array', maxItems: 5, items: ref('HomeRowItem'), description: '후보 최대 10개 중 요청마다 무작위 5개(원래 순서 유지). 후보가 5개 이하면 전부' },
     },
     example: {
       key: 'INTERESTED_SIMILAR', title: '〈사랑의 불시착〉을 좋아한다면 이 작품도', titleId: 'home.interestedSimilar.1', status: 'OK',
@@ -248,13 +251,13 @@ module.exports = spec => {
     properties: {
       key: { type: 'string', enum: ['ONBOARDING_GENRE', 'RECORD_PEOPLE', 'RECORD_STORY', 'RECORD_GENRE', 'RECORD_EMOTION'] },
       title: { type: 'string', nullable: true, description: '서버 설정 문구. OK가 아니면 null' },
-      titleId: { type: 'string', nullable: true, description: '사용한 문구 ID. 제목은 키마다 후보 2~3개 중 사용자·한국 날짜 기준으로 하나가 고정 선택된다(같은 날 같은 사용자는 같은 제목). 앱은 title을 그대로 표시' },
+      titleId: { type: 'string', nullable: true, description: '사용한 문구 ID. 키에 문구 후보가 여러 개면 요청마다 무작위로 하나를 고른다(prevTitleIds에 있는 문구는 다른 후보가 남아 있으면 제외). 앱은 title을 그대로 표시하고, 다음 요청의 prevTitleIds로 돌려준다' },
       status: {
         type: 'string', enum: ['OK', 'RECORD_REQUIRED', 'ONBOARDING_REQUIRED', 'INSUFFICIENT', 'EMPTY', 'ERROR'],
         description: 'RECORD_REQUIRED는 emptyMessage를 엠티뷰로 표시합니다. 나머지 OK가 아닌 상태는 섹션을 숨깁니다.',
       },
       anchor: { type: 'object', nullable: true, description: '기록 기반 섹션의 근거 작품', properties: { contentId: { type: 'integer' }, title: { type: 'string' } } },
-      items: { type: 'array', maxItems: 10, items: ref('ExploreItem') },
+      items: { type: 'array', maxItems: 5, items: ref('ExploreItem'), description: '후보 최대 10개 중 요청마다 무작위 5개(원래 순서 유지). 후보가 5개 이하면 전부' },
       emptyMessage: { type: 'string', nullable: true, example: '작품을 기록하면 예솔님만을 위한 추천이 열려요' },
     },
   };
@@ -270,7 +273,10 @@ module.exports = spec => {
       ].join('\n\n'),
       security: [{ bearerAuth: [] }],
       'x-access-policy': 'AUTH_REQUIRED',
-      parameters: [],
+      parameters: [{
+        name: 'prevTitleIds', in: 'query', required: false, schema: { type: 'string', example: 'explore.header.1,explore.recordStory.1' },
+        description: '직전 응답에서 표시한 titleId들(쉼표 구분, 선택). 다른 후보 문구가 있으면 이 문구는 고르지 않습니다. 형식이 맞지 않는 값은 무시하며(400 아님) 최대 30개까지 씁니다.',
+      }],
       responses: {
         200: { description: '추천 탭 조회 성공', ...json({
           type: 'object',
@@ -288,7 +294,7 @@ module.exports = spec => {
                     ottFilterApplied: { type: 'boolean', description: 'false면 OTT를 고르지 않아 필터 없이 추천' },
                     ottNames: { type: 'array', items: { type: 'string' }, example: ['넷플릭스', '티빙'] },
                     title: { type: 'string', example: '넷플릭스, 티빙에서 바로 볼 수 있는 작품만 골랐어요' },
-                    titleId: { type: 'string', description: '사용한 문구 ID. 제목은 키마다 후보 2~3개 중 사용자·한국 날짜 기준으로 하나가 고정 선택된다(같은 날 같은 사용자는 같은 제목). 앱은 title을 그대로 표시' },
+                    titleId: { type: 'string', description: '사용한 문구 ID. 키에 문구 후보가 여러 개면 요청마다 무작위로 하나를 고른다(prevTitleIds에 있는 문구는 다른 후보가 남아 있으면 제외). 앱은 title을 그대로 표시하고, 다음 요청의 prevTitleIds로 돌려준다' },
                   },
                 },
                 recordStatus: { type: 'string', enum: ['HAS_RECORDS', 'RECORD_REQUIRED', 'UNKNOWN'], description: 'UNKNOWN은 기록 조회 실패(RECORD_* 섹션 ERROR)' },

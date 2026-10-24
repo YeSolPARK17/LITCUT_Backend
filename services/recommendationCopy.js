@@ -42,27 +42,20 @@ const render = (template, vars) => template.replace(PLACEHOLDER_PATTERN, (match,
   return pair ? particleFor(value, pair) : String(value).trim();
 });
 
-// Title rotation: with a seed (the user ID) one of the candidates is picked per user and Korean
-// calendar day, so a user sees the same title all day and another one the next day. Without a seed
-// (or with rotation off) the first title is used. titleId tells which one was shown.
-const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
-const kstDay = (time) => new Date(time + KST_OFFSET_MS).toISOString().slice(0, 10);
+// Rotation ('random'): every request picks one title candidate at random, leaving out the titleIds
+// the app showed last time (prevTitleIds) when another candidate is left, and shows displayLimit of
+// the candidate items at random. With rotation off: the first title and the first displayLimit items.
+const ROTATIONS = ['random', 'off'];
 
-// FNV-1a, 32 bit: stable across processes and servers.
-const hash = (text) => {
-  let value = 0x811c9dc5;
-  for (const char of text) {
-    value ^= char.codePointAt(0);
-    value = Math.imul(value, 0x01000193) >>> 0;
-  }
-  return value;
-};
-
-const createRecommendationCopy = (config = defaultConfig, { rotation = config?.titleRotation !== 'off', now = Date.now } = {}) => {
+const createRecommendationCopy = (config = defaultConfig, { rotation = config?.titleRotation !== 'off', random = Math.random } = {}) => {
   const ids = new Set();
   const candidateLimit = positiveInteger(config?.candidateLimit, 'candidateLimit');
   const displayLimit = positiveInteger(config?.displayLimit, 'displayLimit');
   if (displayLimit > candidateLimit) throw new Error('recommendationCopy: displayLimit must not exceed candidateLimit');
+  if (config.titleRotation !== undefined && !ROTATIONS.includes(config.titleRotation)) {
+    throw new Error(`recommendationCopy: titleRotation must be one of ${ROTATIONS.join(', ')}`);
+  }
+  const pickIndex = (length) => Math.min(length - 1, Math.floor(random() * length));
 
   for (const scope of SCOPES) {
     for (const [key, entry] of Object.entries(config[scope] || {})) {
@@ -73,28 +66,41 @@ const createRecommendationCopy = (config = defaultConfig, { rotation = config?.t
     }
   }
 
-  const pickTitle = (titles, seed, where) => {
-    if (!rotation || seed === undefined || seed === null || titles.length === 1) return titles[0];
-    return titles[hash(`${seed}|${kstDay(now())}|${where}`) % titles.length];
+  const pickTitle = (titles, excludeTitleIds) => {
+    if (!rotation || titles.length === 1) return titles[0];
+    const fresh = titles.filter((entry) => !excludeTitleIds.has(entry.id));
+    const pool = fresh.length ? fresh : titles;
+    return pool[pickIndex(pool.length)];
   };
 
   // title('explore', 'RECORD_EMOTION', { work: '무빙', emotion: '설렘' }, { emotionId: 1 })
   // -> { title: '〈무빙〉에서 느낀 설렘을 다시', titleId: 'explore.recordEmotion.1' }
-  const title = (scope, key, vars = {}, { emotionId, seed } = {}) => {
+  const title = (scope, key, vars = {}, { emotionId, excludeTitleIds = new Set() } = {}) => {
     const entry = config[scope]?.[key];
     if (!entry) throw new Error(`recommendationCopy: no titles for ${scope}.${key}`);
     const override = emotionId === undefined || emotionId === null ? null : entry.byEmotion?.[String(emotionId)];
-    const chosen = pickTitle((override || entry).titles, seed, `${scope}.${key}`);
+    const chosen = pickTitle((override || entry).titles, excludeTitleIds);
     return { title: render(chosen.template, vars), titleId: chosen.id };
   };
 
-  // Which of the computed candidates (at most candidateLimit) are shown. Showing a random subset
-  // later only changes this function.
-  const selectItems = (candidates) => candidates.slice(0, displayLimit);
+  // Which of the computed candidates (at most candidateLimit) are shown: displayLimit of them at
+  // random, in their original order; all of them when there are no more than displayLimit.
+  const selectItems = (candidates) => {
+    if (!rotation || candidates.length <= displayLimit) return candidates.slice(0, displayLimit);
+    const indexes = candidates.map((_, index) => index);
+    for (let i = 0; i < displayLimit; i += 1) {
+      const j = i + pickIndex(indexes.length - i);
+      [indexes[i], indexes[j]] = [indexes[j], indexes[i]];
+    }
+    return indexes.slice(0, displayLimit).sort((a, b) => a - b).map((index) => candidates[index]);
+  };
 
   const copy = { title, selectItems, candidateLimit, displayLimit };
-  // The same interface with the seed bound (one user's request).
-  copy.forSeed = (seed) => ({ ...copy, title: (scope, key, vars, options = {}) => title(scope, key, vars, { ...options, seed }) });
+  // The same interface for one request: titles leave out the titleIds the app sent as prevTitleIds.
+  copy.forRequest = ({ excludeTitleIds = [] } = {}) => {
+    const excluded = new Set(excludeTitleIds);
+    return { ...copy, title: (scope, key, vars, options = {}) => title(scope, key, vars, { ...options, excludeTitleIds: excluded }) };
+  };
   return copy;
 };
 

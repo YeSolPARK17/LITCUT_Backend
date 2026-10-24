@@ -172,13 +172,15 @@ const buildHomeRows = async ({
   commonRows = homeCommonRows,
   interestedSimilar = interestedSimilarContents,
   copy: baseCopy = recommendationCopy,
+  // titleIds the app showed last time (prevTitleIds): another candidate is picked when there is one.
+  excludeTitleIds = [],
   cache = memoryCache,
   facts = contentFacts,
   discover,
 }) => {
   const nickname = user?.nickname?.trim() || DEFAULT_NICKNAME;
-  // Titles rotate per user and day (config/recommendationCopy.json titleRotation).
-  const copy = baseCopy.forSeed ? baseCopy.forSeed(userId) : baseCopy;
+  // Titles and shown items rotate per request (config/recommendationCopy.json titleRotation).
+  const copy = baseCopy.forRequest ? baseCopy.forRequest({ excludeTitleIds }) : baseCopy;
   const cardFilter = await createRecommendationFilter({ repository, facts }).forUser(onboarding);
   const discoverCards = createDiscoverCards({ repository, cache, facts, ...(discover && { discover }) });
 

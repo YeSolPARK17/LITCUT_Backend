@@ -383,7 +383,7 @@ const createExploreService = ({
     }
   };
 
-  const getExploreView = async ({ userId }) => {
+  const getExploreView = async ({ userId, excludeTitleIds = [] }) => {
     const [user, onboarding, recorded] = await Promise.all([
       settle('user', () => repository.getUserById(userId), () => null),
       settle('onboarding', () => onboardingAdapter.getOnboardingPreferences(userId), () => ({
@@ -395,8 +395,8 @@ const createExploreService = ({
     // Without the OTT lookup the sections are served unfiltered rather than empty.
     const userOtt = await settle('user_otts', () => ott.resolveUserOtts(onboarding.ottIds), () => ({ applied: false, ottIds: [], names: [], tmdbProviderIds: [], mapping: null }));
 
-    // Titles rotate per user and day (config/recommendationCopy.json titleRotation).
-    const userCopy = copy.forSeed ? copy.forSeed(userId) : copy;
+    // Titles and shown items rotate per request (config/recommendationCopy.json titleRotation).
+    const userCopy = copy.forRequest ? copy.forRequest({ excludeTitleIds }) : copy;
     const ctx = {
       cardFilter: await filter.forUser(onboarding),
       userId,

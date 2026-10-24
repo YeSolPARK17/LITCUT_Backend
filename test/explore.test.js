@@ -7,8 +7,9 @@ const { createExploreRepository } = require('../repositories/exploreRepository')
 const { canonicalProviderId } = require('../services/ottProviders');
 const { createContentFacts } = require('../services/contentFacts');
 
-// Titles without rotation, so these tests can compare exact titles (rotation: test/recommendationCopy.test.js).
-const fixedCopy = require('../services/recommendationCopy').createRecommendationCopy(undefined, { rotation: false });
+// No rotation and all candidates shown, so these tests can compare exact titles and items
+// (rotation: test/recommendationCopy.test.js).
+const fixedCopy = require('../services/recommendationCopy').createRecommendationCopy({ ...require('../config/recommendationCopy.json'), displayLimit: 10 }, { rotation: false });
 
 // Explore tab (GET /api/recommendations/explore). DB, TMDB, onboarding and the TF-IDF contract are
 // synthetic; no network or real DB.
@@ -498,4 +499,17 @@ test('a provider slower than the section limit makes only that section ERROR', a
   }).getExploreView({ userId: '7' });
   assert.deepEqual(view.sections.slice(1, 4).map((s) => s.status), ['ERROR', 'OK', 'EMPTY']);
   assert.ok(Date.now() - started < 1000);
+});
+
+test('prevTitleIds reach the titles: an excluded header title is replaced when another candidate exists', async () => {
+  const config = require('../config/recommendationCopy.json');
+  const twoHeaders = {
+    ...config,
+    explore: { ...config.explore, headerNoOtt: { titles: [{ id: 'explore.headerNoOtt.1', template: '{nickname}님을 위해 골랐어요' }, { id: 'explore.headerNoOtt.2', template: '{nickname}님께 추천' }] } },
+  };
+  const { createRecommendationCopy } = require('../services/recommendationCopy');
+  const view = await service(makeWorld({ onboarding: completed({ ottIds: [] }) }), { copy: createRecommendationCopy(twoHeaders, { random: () => 0 }) })
+    .getExploreView({ userId: '7', excludeTitleIds: ['explore.headerNoOtt.1'] });
+  assert.equal(view.header.titleId, 'explore.headerNoOtt.2');
+  assert.match(view.header.title, /님께 추천$/);
 });

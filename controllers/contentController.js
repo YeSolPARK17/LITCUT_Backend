@@ -12,6 +12,7 @@ const { createContentSchema } = require('../repositories/contentSchema');
 const { firstGenre, genreListSql, genreNameColumn } = require('../repositories/genreListSql');
 const errorResponse = require('../utils/errorResponse');
 const { getCurrentUserId } = require('../utils/currentUser');
+const { parsePrevTitleIds } = require('../utils/prevTitleIds');
 
 const allowedContentTypes = ['MOVIE', 'DRAMA'];
 const allowedSorts = ['latest', 'title', 'releaseYear', 'popularity', 'rating'];
@@ -675,7 +676,7 @@ const getHomeView = async (req, res) => {
     return res.status(200).json({
       success: true,
       // layout=rows adds the five home rows; any other value keeps the existing response.
-      data: await homeService.getHomeView({ userId, layout: req.query.layout === 'rows' ? 'rows' : null }),
+      data: await homeService.getHomeView({ userId, layout: req.query.layout === 'rows' ? 'rows' : null, excludeTitleIds: parsePrevTitleIds(req.query.prevTitleIds) }),
     });
   } catch (error) {
     return errorResponse(res, 500, 'HOME_LOOKUP_ERROR', 'The request could not be completed.');
@@ -690,7 +691,7 @@ const getExploreView = async (req, res) => {
   try {
     return res.status(200).json({
       success: true,
-      data: await exploreService.getExploreView({ userId }),
+      data: await exploreService.getExploreView({ userId, excludeTitleIds: parsePrevTitleIds(req.query.prevTitleIds) }),
     });
   } catch (error) {
     return errorResponse(res, 500, 'EXPLORE_LOOKUP_ERROR', 'The request could not be completed.');

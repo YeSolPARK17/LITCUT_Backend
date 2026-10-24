@@ -228,6 +228,8 @@ const getHomeView = async ({
   // 'rows' adds the five home rows; the existing fields stay for older apps.
   layout = null,
   commonRows,
+  // prevTitleIds from the app (rows only).
+  excludeTitleIds = [],
 }) => {
   const [user, recentRecord, onboarding, newContents] = await Promise.all([
     settle('user', () => repository.getUserById(userId), () => null),
@@ -242,7 +244,7 @@ const getHomeView = async ({
     buildRecommendationSection({ ...sectionOptions, contentType: 'MOVIE' }),
     buildRecommendationSection({ ...sectionOptions, contentType: 'DRAMA' }),
     layout === 'rows'
-      ? settle('rows', () => homeRows.buildHomeRows({ userId, user, onboarding, repository, interestedSimilar, ...(commonRows && { commonRows }) }), () => [])
+      ? settle('rows', () => homeRows.buildHomeRows({ userId, user, onboarding, repository, interestedSimilar, excludeTitleIds, ...(commonRows && { commonRows }) }), () => [])
       : null,
   ]);
 
