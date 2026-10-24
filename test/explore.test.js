@@ -189,7 +189,7 @@ test('record sections use getSimilarByGroup: one anchor per section, distinct an
 
   const story = sectionOf(view, 'RECORD_STORY');
   assert.equal(story.title, '〈기생충〉과 이야기가 닮은 작품', 'anchor 1 was used, so the next anchor is asked for');
-  assert.deepEqual(story.items.map((i) => [i.contentId, i.reason]), [[54, '#초능력 #가족 #비밀'], [55, null], [56, null]]);
+  assert.deepEqual(story.items.map((i) => [i.contentId, i.reason]), [[54, '#초능력 #가족 #비밀'], [55, '비슷한 이야기'], [56, '비슷한 이야기']]);
 
   const genre = sectionOf(view, 'RECORD_GENRE');
   assert.equal(genre.title, '〈무빙〉처럼 스릴러가 끌린다면', 'both anchors used -> asked again without excluded anchors');
@@ -452,4 +452,50 @@ test('provider throws (checksum mismatch, broken JSON, DB down): only that secti
     assert.deepEqual(view.sections[2].items.map((i) => i.contentId), [82, 83, 84], 'string IDs from the provider match DB cards');
     assert.equal(view.sections[2].items[0].reason, '#초능력');
   }
+});
+
+// Follow-ups from the TF-IDF local trial (docs on test/explore-tfidf-local).
+const recordWorld = () => {
+  const contents = [card(1, 'DRAMA', { title: '사랑의 불시착' }), ...[91, 92, 93, 94].map((id) => card(id))];
+  const contentOtt = Object.fromEntries([91, 92, 93, 94].map((id) => [id, ['1']]));
+  return makeWorld({ contents, recorded: [1], contentOtt, onboarding: completed({ genreIds: [] }) });
+};
+const rowsFor = (detail) => [91, 92, 93].map((contentId, i) => ({ contentId: String(contentId), score: 0.9 - i / 10, anchorContentId: '1', anchorTitle: '사랑의 불시착', reasonDetail: detail(i) }));
+
+test('GENRE title skips 휴먼·드라마/드라마 when another genre exists; STORY reasons show Korean keywords only', async () => {
+  const provider = {
+    async getSimilarByGroup({ group, contentType }) {
+      if (contentType !== 'DRAMA') return [];
+      if (group === 'GENRE') return rowsFor(() => ({ genreNames: ['드라마', '코미디'] }));
+      if (group === 'STORY') return rowsFor((i) => ({ keywords: [['based on novel or book', '첫사랑'], ['remake'], []][i] }));
+      return [];
+    },
+  };
+  const view = await service(recordWorld(), { getSimilarByGroup: createSimilarByGroup(provider, { warn: () => {} }) }).getExploreView({ userId: '7' });
+  const story = view.sections.find((s) => s.key === 'RECORD_STORY');
+  assert.deepEqual(story.items.map((i) => i.reason), ['#첫사랑', '비슷한 이야기', '비슷한 이야기']);
+
+  const genreProvider = { async getSimilarByGroup({ group, contentType }) { return group === 'GENRE' && contentType === 'DRAMA' ? rowsFor(() => ({ genreNames: ['드라마', '코미디'] })) : []; } };
+  const genreView = await service(recordWorld(), { getSimilarByGroup: createSimilarByGroup(genreProvider, { warn: () => {} }) }).getExploreView({ userId: '7' });
+  assert.equal(genreView.sections.find((s) => s.key === 'RECORD_GENRE').title, '〈사랑의 불시착〉처럼 코미디가 끌린다면');
+
+  const onlyDrama = { async getSimilarByGroup({ group, contentType }) { return group === 'GENRE' && contentType === 'DRAMA' ? rowsFor(() => ({ genreNames: ['휴먼·드라마'] })) : []; } };
+  const dramaView = await service(recordWorld(), { getSimilarByGroup: createSimilarByGroup(onlyDrama, { warn: () => {} }) }).getExploreView({ userId: '7' });
+  assert.equal(dramaView.sections.find((s) => s.key === 'RECORD_GENRE').title, '〈사랑의 불시착〉처럼 휴먼·드라마가 끌린다면', 'the broad genre is used when it is the only one');
+});
+
+test('a provider slower than the section limit makes only that section ERROR', async () => {
+  const provider = {
+    async getSimilarByGroup({ group, contentType }) {
+      if (group === 'PEOPLE') await new Promise((resolve) => { setTimeout(resolve, 200); });
+      return group === 'STORY' && contentType === 'DRAMA' ? rowsFor(() => ({ keywords: ['첫사랑'] })) : [];
+    },
+  };
+  const started = Date.now();
+  const view = await service(recordWorld(), {
+    getSimilarByGroup: createSimilarByGroup(provider, { warn: () => {} }),
+    similarityTimeoutMs: 50,
+  }).getExploreView({ userId: '7' });
+  assert.deepEqual(view.sections.slice(1, 4).map((s) => s.status), ['ERROR', 'OK', 'EMPTY']);
+  assert.ok(Date.now() - started < 1000);
 });

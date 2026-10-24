@@ -22,6 +22,7 @@ const { dramaKeywordDiscovers } = require('./genreKeywords');
 const { toCardContent, toNumberOrNull } = require('./homeCards');
 const emotionMapping = require('../config/emotionMapping.json');
 const { logWarning } = require('../utils/logger');
+const { hasHangul } = require('../utils/contentTitle');
 const { errorCode } = require('../utils/redact');
 
 const SECTION_STATUS = Object.freeze({
@@ -96,6 +97,16 @@ const withoutGenresFor = (contentType, genreIds, excludeAnimation) => {
   return excludeAnimation && !asked.includes(String(TMDB_ANIMATION_GENRE)) ? String(TMDB_ANIMATION_GENRE) : undefined;
 };
 
+// "휴먼·드라마"/"드라마" is too broad for a title ("〈X〉처럼 드라마가 끌린다면"); another genre is used
+// when there is one.
+const BROAD_GENRES = new Set(['휴먼·드라마', '드라마', 'drama']);
+const titleGenre = (genreNames = []) => {
+  const names = (Array.isArray(genreNames) ? genreNames : []).filter((name) => typeof name === 'string' && name.trim());
+  return names.find((name) => !BROAD_GENRES.has(name.trim().toLowerCase())) || names[0];
+};
+const STORY_DEFAULT_REASON = '비슷한 이야기';
+const SIMILARITY_SECTION_TIMEOUT_MS = 1000 * 3;
+
 const parseIdList = (value) => String(value ?? '').split(',').map((id) => Number(id.trim())).filter((id) => Number.isSafeInteger(id) && id > 0);
 const mergeIdLists = (list, ids) => [...new Set([...parseIdList(list), ...ids])].join(',');
 
@@ -118,6 +129,8 @@ const createExploreService = ({
   cache = memoryCache,
   getHomeShownIds = (userId) => homeRows.getRecentlyShownContentIds(userId),
   facts = contentFacts,
+  // Provider phase per record section (getSimilarByGroup calls, including the retry).
+  similarityTimeoutMs = SIMILARITY_SECTION_TIMEOUT_MS,
 } = {}) => {
   const filter = createRecommendationFilter({ repository, facts });
   const discoverCards = createDiscoverCards({ repository, discover, cache, facts });
@@ -239,9 +252,23 @@ const createExploreService = ({
 
   const similarReason = {
     PEOPLE: (detail) => (detail?.personName ? `${detail.personName} 출연` : null),
-    STORY: (detail) => (Array.isArray(detail?.keywords) && detail.keywords.length
-      ? detail.keywords.slice(0, 3).map((keyword) => `#${keyword}`).join(' ') : null),
+    // Only Korean keywords are shown (the provider may return TMDB's English ones).
+    STORY: (detail) => {
+      const keywords = (Array.isArray(detail?.keywords) ? detail.keywords : []).filter((keyword) => hasHangul(keyword));
+      return keywords.length ? keywords.slice(0, 3).map((keyword) => `#${keyword}`).join(' ') : STORY_DEFAULT_REASON;
+    },
     GENRE: (detail) => (Array.isArray(detail?.genreNames) && detail.genreNames.length ? detail.genreNames.join(' · ') : null),
+  };
+
+  // The provider phase of one section, bounded: past the limit the section is ERROR (the provider
+  // call itself cannot be cancelled and finishes in the background).
+  const withSectionTimeout = (promise) => {
+    let timer;
+    const timeout = new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(Object.assign(new Error('SIMILARITY_SECTION_TIMEOUT'), { code: 'SIMILARITY_SECTION_TIMEOUT' })), similarityTimeoutMs);
+      timer.unref?.();
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
   };
 
   // 2-4. getSimilarByGroup (Codex TF-IDF; stub returns []). One anchor per section: the anchor of
@@ -267,8 +294,10 @@ const createExploreService = ({
           && (group === 'GENRE' ? row.reasonDetail?.genreNames?.[0] : true));
     };
 
-    let results = await ask([...ctx.usedAnchors]);
-    if (!results.length && ctx.usedAnchors.size) results = await ask([]);
+    const results = await withSectionTimeout((async () => {
+      const first = await ask([...ctx.usedAnchors]);
+      return !first.length && ctx.usedAnchors.size ? ask([]) : first;
+    })());
     if (!results.length) return section({ key, status: SECTION_STATUS.EMPTY });
 
     const top = results[0];
@@ -282,7 +311,7 @@ const createExploreService = ({
     if (!items) return section({ key, status: SECTION_STATUS.INSUFFICIENT });
 
     ctx.usedAnchors.add(String(top.anchorContentId));
-    const vars = { work: top.anchorTitle, person: top.reasonDetail?.personName, genre: top.reasonDetail?.genreNames?.[0] };
+    const vars = { work: top.anchorTitle, person: top.reasonDetail?.personName, genre: titleGenre(top.reasonDetail?.genreNames) };
     return section({
       key,
       status: SECTION_STATUS.OK,
