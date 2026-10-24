@@ -153,8 +153,8 @@ app.get('/health', (req, res) => {
   res.json({
     status: 'ok',
     message: 'LITCUT backend is running',
-    // stub | ready | not_ready:CODE (the server itself is fine either way; record-based explore
-    // sections are EMPTY unless ready).
+    // available | unavailable | disabled (record-based explore sections; the server itself is fine
+    // either way). The reason is in the startup line "Similarity provider: ...".
     similarityProvider: similarityProviderHealth(),
   });
 });

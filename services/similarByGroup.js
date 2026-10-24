@@ -197,10 +197,12 @@ const createSimilarityProvider = ({
   // { provider: 'stub' | 'tfidf', state: 'stub' | 'pending' | 'ready' | 'failed' | 'not_ready', code }
   const status = () => ({ provider: name, state, code: failureCode });
 
-  // For /health: 'stub' | 'ready' | 'not_ready:CODE' (codes only, nothing else about the provider).
+  // For /health, which is public: neither the provider name nor the status codes (those are in the
+  // startup line and the warning log). disabled = stub on purpose; unavailable = not ready, failed
+  // or not initialized yet.
   const health = () => {
-    if (state === 'stub' || state === 'ready') return state;
-    return `not_ready:${state === 'pending' ? 'NOT_INITIALIZED' : failureCode}`;
+    if (state === 'stub') return 'disabled';
+    return state === 'ready' ? 'available' : 'unavailable';
   };
 
   return { initialize, current, close, status, health };

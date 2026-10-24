@@ -154,7 +154,7 @@ test('production health and Swagger work with closed CORS and mocked startup DB 
         const base='http://127.0.0.1:'+server.address().port;
         for(const route of ['/health','/api-docs/','/api-docs/swagger-ui.css','/api-docs/swagger-ui-init.js','/api-docs.json']){
           const r=await fetch(base+route);assert.equal(r.status,200);
-          if(route==='/health')assert.deepEqual(await r.json(),{status:'ok',message:'LITCUT backend is running',similarityProvider:'stub'});
+          if(route==='/health')assert.deepEqual(await r.json(),{status:'ok',message:'LITCUT backend is running',similarityProvider:'disabled'});
           else if(route==='/api-docs.json')assert.equal((await r.json()).servers[0].url,'/');
           else await r.text();
         }

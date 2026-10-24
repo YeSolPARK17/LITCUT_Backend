@@ -161,18 +161,18 @@ test('the provider is resolved on the first call, not when the adapter is create
 
 test('getProviderStatus decides readiness once after initializeProvider: only ready=true serves tfidf', async () => {
   const cases = [
-    [{ ready: true, code: 'READY' }, 'ready', 'Similarity provider: tfidf ready', 'ready'],
-    [{ ready: false, code: 'MODEL_NOT_FOUND', modelVersion: null }, 'not_ready', 'Similarity provider: tfidf not ready (MODEL_NOT_FOUND)', 'not_ready:MODEL_NOT_FOUND'],
-    [{ ready: false, code: 'MODEL_INVALID' }, 'not_ready', 'Similarity provider: tfidf not ready (MODEL_INVALID)', 'not_ready:MODEL_INVALID'],
-    [{ ready: false, code: 'DB_UNAVAILABLE' }, 'not_ready', 'Similarity provider: tfidf not ready (DB_UNAVAILABLE)', 'not_ready:DB_UNAVAILABLE'],
-    [{ ready: false, code: 'NOT_INITIALIZED' }, 'not_ready', 'Similarity provider: tfidf not ready (NOT_INITIALIZED)', 'not_ready:NOT_INITIALIZED'],
-    [{ ready: 'yes', code: 'READY' }, 'not_ready', 'Similarity provider: tfidf not ready (READY)', 'not_ready:READY'],
-    [{ ready: false, code: 'path C:/x password=y' }, 'not_ready', 'Similarity provider: tfidf not ready (UNKNOWN)', 'not_ready:UNKNOWN'],
+    [{ ready: true, code: 'READY' }, 'ready', 'Similarity provider: tfidf ready', 'available'],
+    [{ ready: false, code: 'MODEL_NOT_FOUND', modelVersion: null }, 'not_ready', 'Similarity provider: tfidf not ready (MODEL_NOT_FOUND)', 'unavailable'],
+    [{ ready: false, code: 'MODEL_INVALID' }, 'not_ready', 'Similarity provider: tfidf not ready (MODEL_INVALID)', 'unavailable'],
+    [{ ready: false, code: 'DB_UNAVAILABLE' }, 'not_ready', 'Similarity provider: tfidf not ready (DB_UNAVAILABLE)', 'unavailable'],
+    [{ ready: false, code: 'NOT_INITIALIZED' }, 'not_ready', 'Similarity provider: tfidf not ready (NOT_INITIALIZED)', 'unavailable'],
+    [{ ready: 'yes', code: 'READY' }, 'not_ready', 'Similarity provider: tfidf not ready (READY)', 'unavailable'],
+    [{ ready: false, code: 'path C:/x password=y' }, 'not_ready', 'Similarity provider: tfidf not ready (UNKNOWN)', 'unavailable'],
   ];
   for (const [providerStatus, state, line, health] of cases) {
     const fake = fakeTfidf({ status: providerStatus });
     const { provider, logs, warnings, call } = lifecycle({ SIMILARITY_PROVIDER: 'tfidf' }, fake);
-    assert.equal(provider.health(), 'not_ready:NOT_INITIALIZED', 'before initialize()');
+    assert.equal(provider.health(), 'unavailable', 'before initialize()');
     assert.equal((await provider.initialize()).state, state);
     await provider.initialize();
     assert.deepEqual(logs, [line]);
@@ -196,13 +196,14 @@ test('an older provider without getProviderStatus: initializeProvider success me
   assert.equal((await provider.initialize()).state, 'ready');
   assert.deepEqual(logs, ['Similarity provider: tfidf ready']);
   assert.deepEqual(warnings, [['similarity_provider_status_unavailable', { provider: 'tfidf' }]]);
-  assert.equal(provider.health(), 'ready');
+  assert.equal(provider.health(), 'available');
 });
 
-test('health: stub, and initialization failures as not_ready:CODE', async () => {
+test('health (public): disabled / available / unavailable only, no provider name or code', async () => {
   const stub = lifecycle({}, fakeTfidf());
-  assert.equal(stub.provider.health(), 'stub');
+  await stub.provider.initialize();
+  assert.equal(stub.provider.health(), 'disabled');
   const failed = lifecycle({ SIMILARITY_PROVIDER: 'tfidf' }, fakeTfidf({ initialize: async () => { throw new Error('TFIDF_DB_UNAVAILABLE'); } }));
   await failed.provider.initialize();
-  assert.equal(failed.provider.health(), 'not_ready:TFIDF_DB_UNAVAILABLE');
+  assert.equal(failed.provider.health(), 'unavailable');
 });
