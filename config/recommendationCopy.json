@@ -9,6 +9,18 @@
         {
           "id": "home.popular.1",
           "template": "많이 찾는 콘텐츠를 모아봤어요"
+        },
+        {
+          "id": "home.popular.2",
+          "template": "요즘 다들 이거 보더라고요"
+        },
+        {
+          "id": "home.popular.3",
+          "template": "지금 가장 화제인 작품"
+        },
+        {
+          "id": "home.popular.4",
+          "template": "놓치면 아쉬운 화제작"
         }
       ]
     },
@@ -17,6 +29,18 @@
         {
           "id": "home.nowPlaying.1",
           "template": "지금 극장에서 만나볼 수 있는 영화"
+        },
+        {
+          "id": "home.nowPlaying.2",
+          "template": "이번 주 극장 나들이 어때요?"
+        },
+        {
+          "id": "home.nowPlaying.3",
+          "template": "큰 화면으로 보면 더 좋은 영화"
+        },
+        {
+          "id": "home.nowPlaying.4",
+          "template": "지금 상영 중인 화제의 영화"
         }
       ]
     },
@@ -25,6 +49,18 @@
         {
           "id": "home.onAir.1",
           "template": "지금 방영 중인 시리즈"
+        },
+        {
+          "id": "home.onAir.2",
+          "template": "다음 화가 기다려지는 시리즈"
+        },
+        {
+          "id": "home.onAir.3",
+          "template": "지금 시작해도 늦지 않은 시리즈"
+        },
+        {
+          "id": "home.onAir.4",
+          "template": "요즘 본방 사수하는 작품"
         }
       ]
     },
@@ -33,6 +69,18 @@
         {
           "id": "home.onboardingGenre.1",
           "template": "{nickname}님이 좋아하는 {genre} 작품"
+        },
+        {
+          "id": "home.onboardingGenre.2",
+          "template": "{genre} 좋아하는 {nickname}님을 위해 골랐어요"
+        },
+        {
+          "id": "home.onboardingGenre.3",
+          "template": "오늘은 {genre} 한 편 어때요?"
+        },
+        {
+          "id": "home.onboardingGenre.4",
+          "template": "{genre}{genre|이가} 당기는 날엔"
         }
       ]
     },
@@ -41,6 +89,18 @@
         {
           "id": "home.interestedSimilar.1",
           "template": "〈{work}〉{work|을를} 좋아한다면 이 작품도"
+        },
+        {
+          "id": "home.interestedSimilar.2",
+          "template": "〈{work}〉 다음으로 볼 작품"
+        },
+        {
+          "id": "home.interestedSimilar.3",
+          "template": "〈{work}〉{work|과와} 닮은 작품을 찾아왔어요"
+        },
+        {
+          "id": "home.interestedSimilar.4",
+          "template": "〈{work}〉의 여운이 남아 있다면"
         }
       ]
     }
@@ -75,6 +135,18 @@
         {
           "id": "explore.onboardingGenre.1",
           "template": "{nickname}님 취향의 {genre}"
+        },
+        {
+          "id": "explore.onboardingGenre.2",
+          "template": "지금 바로 볼 수 있는 {genre} 모음"
+        },
+        {
+          "id": "explore.onboardingGenre.3",
+          "template": "오늘 밤 {genre} 정주행 어때요?"
+        },
+        {
+          "id": "explore.onboardingGenre.4",
+          "template": "{nickname}님이 좋아할 만한 {genre}"
         }
       ]
     },
@@ -83,6 +155,18 @@
         {
           "id": "explore.recordPeople.1",
           "template": "〈{work}〉 속 {person}의 다른 작품"
+        },
+        {
+          "id": "explore.recordPeople.2",
+          "template": "{person}의 연기가 좋았다면"
+        },
+        {
+          "id": "explore.recordPeople.3",
+          "template": "{person}, 이 작품에도 나와요"
+        },
+        {
+          "id": "explore.recordPeople.4",
+          "template": "〈{work}〉의 {person}{person|을를} 다시 만나보세요"
         }
       ]
     },
@@ -91,6 +175,18 @@
         {
           "id": "explore.recordStory.1",
           "template": "〈{work}〉{work|과와} 이야기가 닮은 작품"
+        },
+        {
+          "id": "explore.recordStory.2",
+          "template": "〈{work}〉 같은 이야기가 또 보고 싶다면"
+        },
+        {
+          "id": "explore.recordStory.3",
+          "template": "〈{work}〉처럼 빠져들게 될 이야기"
+        },
+        {
+          "id": "explore.recordStory.4",
+          "template": "비슷한 이야기, 또 다른 재미"
         }
       ]
     },
@@ -99,6 +195,18 @@
         {
           "id": "explore.recordGenre.1",
           "template": "〈{work}〉처럼 {genre}{genre|이가} 끌린다면"
+        },
+        {
+          "id": "explore.recordGenre.2",
+          "template": "〈{work}〉{work|과와} 같은 {genre} 작품"
+        },
+        {
+          "id": "explore.recordGenre.3",
+          "template": "{genre}{genre|을를} 즐겨 기록하셨네요"
+        },
+        {
+          "id": "explore.recordGenre.4",
+          "template": "기록하신 {genre}, 더 찾아봤어요"
         }
       ]
     },
@@ -107,6 +215,18 @@
         {
           "id": "explore.recordEmotion.1",
           "template": "〈{work}〉에서 느낀 {emotion}{emotion|을를} 다시"
+        },
+        {
+          "id": "explore.recordEmotion.2",
+          "template": "{emotion}{emotion|이가} 필요한 날 보기 좋은 작품"
+        },
+        {
+          "id": "explore.recordEmotion.3",
+          "template": "또 한 번 {emotion}{emotion|을를} 느끼고 싶다면"
+        },
+        {
+          "id": "explore.recordEmotion.4",
+          "template": "〈{work}〉처럼 {emotion}{emotion|이가} 오래 남는 작품"
         }
       ],
       "byEmotion": {
@@ -115,6 +235,14 @@
             {
               "id": "explore.recordEmotion.4.1",
               "template": "〈{work}〉처럼 속이 뻥 뚫리는 작품"
+            },
+            {
+              "id": "explore.recordEmotion.4.2",
+              "template": "통쾌함이 필요한 날엔 이 작품"
+            },
+            {
+              "id": "explore.recordEmotion.4.3",
+              "template": "〈{work}〉 다음으로 볼 사이다 작품"
             }
           ]
         }

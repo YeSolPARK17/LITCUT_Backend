@@ -31,19 +31,21 @@ test('particles follow the final consonant, digits read in Korean, Latin as no f
 
 test('shipped copy renders every home row and explore section title', () => {
   const vars = { nickname: '예솔', genre: '스릴러', work: '무빙', person: '류승룡', emotion: '설렘', ottNames: '넷플릭스, 티빙' };
-  assert.equal(copy.title('home', 'POPULAR').title, '많이 찾는 콘텐츠를 모아봤어요');
-  assert.equal(copy.title('home', 'ONBOARDING_GENRE', vars).title, '예솔님이 좋아하는 스릴러 작품');
-  assert.equal(copy.title('home', 'INTERESTED_SIMILAR', { work: '사랑의 불시착' }).title, '〈사랑의 불시착〉을 좋아한다면 이 작품도');
-  assert.equal(copy.title('home', 'INTERESTED_SIMILAR', { work: '도깨비' }).title, '〈도깨비〉를 좋아한다면 이 작품도');
-  assert.equal(copy.title('explore', 'header', vars).title, '넷플릭스, 티빙에서 바로 볼 수 있는 작품만 골랐어요');
-  assert.equal(copy.title('explore', 'recordRequired', vars).title, '작품을 기록하면 예솔님만을 위한 추천이 열려요');
-  assert.equal(copy.title('explore', 'RECORD_PEOPLE', vars).title, '〈무빙〉 속 류승룡의 다른 작품');
-  assert.equal(copy.title('explore', 'RECORD_STORY', vars).title, '〈무빙〉과 이야기가 닮은 작품');
-  assert.equal(copy.title('explore', 'RECORD_GENRE', vars).title, '〈무빙〉처럼 스릴러가 끌린다면');
-  assert.deepEqual(copy.title('explore', 'RECORD_EMOTION', vars, { emotionId: 1 }), {
+  // The first title of every key (rotation off); the random pick has its own test.
+  const firstCopy = createRecommendationCopy(undefined, { rotation: false });
+  assert.equal(firstCopy.title('home', 'POPULAR').title, '많이 찾는 콘텐츠를 모아봤어요');
+  assert.equal(firstCopy.title('home', 'ONBOARDING_GENRE', vars).title, '예솔님이 좋아하는 스릴러 작품');
+  assert.equal(firstCopy.title('home', 'INTERESTED_SIMILAR', { work: '사랑의 불시착' }).title, '〈사랑의 불시착〉을 좋아한다면 이 작품도');
+  assert.equal(firstCopy.title('home', 'INTERESTED_SIMILAR', { work: '도깨비' }).title, '〈도깨비〉를 좋아한다면 이 작품도');
+  assert.equal(firstCopy.title('explore', 'header', vars).title, '넷플릭스, 티빙에서 바로 볼 수 있는 작품만 골랐어요');
+  assert.equal(firstCopy.title('explore', 'recordRequired', vars).title, '작품을 기록하면 예솔님만을 위한 추천이 열려요');
+  assert.equal(firstCopy.title('explore', 'RECORD_PEOPLE', vars).title, '〈무빙〉 속 류승룡의 다른 작품');
+  assert.equal(firstCopy.title('explore', 'RECORD_STORY', vars).title, '〈무빙〉과 이야기가 닮은 작품');
+  assert.equal(firstCopy.title('explore', 'RECORD_GENRE', vars).title, '〈무빙〉처럼 스릴러가 끌린다면');
+  assert.deepEqual(firstCopy.title('explore', 'RECORD_EMOTION', vars, { emotionId: 1 }), {
     title: '〈무빙〉에서 느낀 설렘을 다시', titleId: 'explore.recordEmotion.1',
   });
-  assert.deepEqual(copy.title('explore', 'RECORD_EMOTION', { ...vars, emotion: '통쾌함' }, { emotionId: 4 }), {
+  assert.deepEqual(firstCopy.title('explore', 'RECORD_EMOTION', { ...vars, emotion: '통쾌함' }, { emotionId: 4 }), {
     title: '〈무빙〉처럼 속이 뻥 뚫리는 작품', titleId: 'explore.recordEmotion.4.1',
   });
   assert.equal(copy.candidateLimit, 10);
@@ -146,4 +148,39 @@ test('a candidate may not use placeholders the first title of its key does not',
   assert.throws(() => createRecommendationCopy(minimalConfig({
     home: { A: { titles: [{ id: 'a.1', template: '인기' }, { id: 'a.2', template: '{nickname}님 인기' }] } },
   })), /a\.2 uses \{nickname\}/);
+});
+
+test('team title list: every candidate renders with values with and without a final consonant', () => {
+  const config = require('../config/recommendationCopy.json');
+  const { render } = require('../services/recommendationCopy');
+  const withFinal = { nickname: '예솔', genre: '액션', work: '무빙', person: '류승룡', emotion: '설렘', ottNames: '넷플릭스' };
+  const withoutFinal = { nickname: '하나', genre: '스릴러', work: '도깨비', person: '배두나', emotion: '깊은 여운', ottNames: '티빙' };
+  const texts = [];
+  for (const scope of ['home', 'explore']) {
+    for (const [key, entry] of Object.entries(config[scope])) {
+      for (const candidates of [entry.titles, ...Object.values(entry.byEmotion || {}).map((o) => o.titles)]) {
+        for (const { id, template } of candidates) {
+          for (const vars of [withFinal, withoutFinal]) {
+            const text = render(template, vars);
+            assert.doesNotMatch(text, /[{}()|]/, `${id}: ${text}`);
+            texts.push(text);
+          }
+        }
+      }
+    }
+  }
+  // Four candidates per key, three for 통쾌함, one for the record-required message.
+  for (const key of ['POPULAR', 'NOW_PLAYING', 'ON_AIR', 'ONBOARDING_GENRE', 'INTERESTED_SIMILAR']) assert.equal(config.home[key].titles.length, 4, key);
+  for (const key of ['ONBOARDING_GENRE', 'RECORD_PEOPLE', 'RECORD_STORY', 'RECORD_GENRE', 'RECORD_EMOTION']) assert.equal(config.explore[key].titles.length, 4, key);
+  assert.equal(config.explore.RECORD_EMOTION.byEmotion['4'].titles.length, 3);
+  assert.equal(config.explore.recordRequired.titles.length, 1);
+  for (const expected of [
+    '액션이 당기는 날엔', '스릴러가 당기는 날엔',
+    '〈무빙〉을 좋아한다면 이 작품도', '〈도깨비〉를 좋아한다면 이 작품도',
+    '〈무빙〉과 닮은 작품을 찾아왔어요', '〈도깨비〉와 닮은 작품을 찾아왔어요',
+    '〈무빙〉의 류승룡을 다시 만나보세요', '〈도깨비〉의 배두나를 다시 만나보세요',
+    '〈무빙〉과 같은 액션 작품', '스릴러를 즐겨 기록하셨네요',
+    '설렘이 필요한 날 보기 좋은 작품', '또 한 번 깊은 여운을 느끼고 싶다면',
+    '비슷한 이야기, 또 다른 재미', '통쾌함이 필요한 날엔 이 작품',
+  ]) assert.ok(texts.includes(expected), expected);
 });
