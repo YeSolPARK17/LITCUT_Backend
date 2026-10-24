@@ -1,26 +1,219 @@
 {
-  "_comment": "Titles for home rows and explore sections. Each key lists title candidates; only the first one is used for now (rotation is a later feature). Placeholders: {nickname} {genre} {work} {person} {emotion} {ottNames}. {name|과와} prints only the particle for that value (pairs: 과와, 을를, 이가, 은는). byEmotion (RECORD_EMOTION only) overrides the titles for one emotion_id. displayLimit is how many of the computed candidates (at most candidateLimit) are returned.",
+  "_comment": "Titles for home rows and explore sections. Each key lists title candidates; with titleRotation 'perUserDaily' one candidate is picked per user and Korean calendar day (same title all day), otherwise the first. Candidates may use only the placeholders of the first title of the same key. Placeholders: {nickname} {genre} {work} {person} {emotion} {ottNames}. {name|과와} prints only the particle for that value (pairs: 과와, 을를, 이가, 은는). byEmotion (RECORD_EMOTION only) overrides the titles for one emotion_id. displayLimit is how many of the computed candidates (at most candidateLimit) are returned.",
+  "titleRotation": "perUserDaily",
   "candidateLimit": 10,
   "displayLimit": 10,
   "home": {
-    "POPULAR": { "titles": [{ "id": "home.popular.1", "template": "많이 찾는 콘텐츠를 모아봤어요" }] },
-    "NOW_PLAYING": { "titles": [{ "id": "home.nowPlaying.1", "template": "지금 극장에서 만나볼 수 있는 영화" }] },
-    "ON_AIR": { "titles": [{ "id": "home.onAir.1", "template": "지금 방영 중인 시리즈" }] },
-    "ONBOARDING_GENRE": { "titles": [{ "id": "home.onboardingGenre.1", "template": "{nickname}님이 좋아하는 {genre} 작품" }] },
-    "INTERESTED_SIMILAR": { "titles": [{ "id": "home.interestedSimilar.1", "template": "〈{work}〉{work|을를} 좋아한다면 이 작품도" }] }
+    "POPULAR": {
+      "titles": [
+        {
+          "id": "home.popular.1",
+          "template": "많이 찾는 콘텐츠를 모아봤어요"
+        },
+        {
+          "id": "home.popular.2",
+          "template": "요즘 다들 보는 작품"
+        },
+        {
+          "id": "home.popular.3",
+          "template": "지금 가장 많이 보는 콘텐츠"
+        }
+      ]
+    },
+    "NOW_PLAYING": {
+      "titles": [
+        {
+          "id": "home.nowPlaying.1",
+          "template": "지금 극장에서 만나볼 수 있는 영화"
+        },
+        {
+          "id": "home.nowPlaying.2",
+          "template": "극장에서 상영 중인 영화"
+        },
+        {
+          "id": "home.nowPlaying.3",
+          "template": "지금 극장에 걸린 영화"
+        }
+      ]
+    },
+    "ON_AIR": {
+      "titles": [
+        {
+          "id": "home.onAir.1",
+          "template": "지금 방영 중인 시리즈"
+        },
+        {
+          "id": "home.onAir.2",
+          "template": "요즘 방영 중인 드라마"
+        },
+        {
+          "id": "home.onAir.3",
+          "template": "이번 주에도 방영하는 시리즈"
+        }
+      ]
+    },
+    "ONBOARDING_GENRE": {
+      "titles": [
+        {
+          "id": "home.onboardingGenre.1",
+          "template": "{nickname}님이 좋아하는 {genre} 작품"
+        },
+        {
+          "id": "home.onboardingGenre.2",
+          "template": "{nickname}님 취향 저격 {genre}"
+        },
+        {
+          "id": "home.onboardingGenre.3",
+          "template": "{genre}{genre|을를} 좋아하는 {nickname}님께"
+        }
+      ]
+    },
+    "INTERESTED_SIMILAR": {
+      "titles": [
+        {
+          "id": "home.interestedSimilar.1",
+          "template": "〈{work}〉{work|을를} 좋아한다면 이 작품도"
+        },
+        {
+          "id": "home.interestedSimilar.2",
+          "template": "〈{work}〉{work|과와} 비슷한 작품"
+        },
+        {
+          "id": "home.interestedSimilar.3",
+          "template": "〈{work}〉{work|을를} 재밌게 봤다면"
+        }
+      ]
+    }
   },
   "explore": {
-    "header": { "titles": [{ "id": "explore.header.1", "template": "{ottNames}에서 바로 볼 수 있는 작품만 골랐어요" }] },
-    "headerNoOtt": { "titles": [{ "id": "explore.headerNoOtt.1", "template": "{nickname}님을 위해 골랐어요" }] },
-    "recordRequired": { "titles": [{ "id": "explore.recordRequired.1", "template": "작품을 기록하면 {nickname}님만을 위한 추천이 열려요" }] },
-    "ONBOARDING_GENRE": { "titles": [{ "id": "explore.onboardingGenre.1", "template": "{nickname}님 취향의 {genre}" }] },
-    "RECORD_PEOPLE": { "titles": [{ "id": "explore.recordPeople.1", "template": "〈{work}〉 속 {person}의 다른 작품" }] },
-    "RECORD_STORY": { "titles": [{ "id": "explore.recordStory.1", "template": "〈{work}〉{work|과와} 이야기가 닮은 작품" }] },
-    "RECORD_GENRE": { "titles": [{ "id": "explore.recordGenre.1", "template": "〈{work}〉처럼 {genre}{genre|이가} 끌린다면" }] },
+    "header": {
+      "titles": [
+        {
+          "id": "explore.header.1",
+          "template": "{ottNames}에서 바로 볼 수 있는 작품만 골랐어요"
+        },
+        {
+          "id": "explore.header.2",
+          "template": "{ottNames}에서 지금 볼 수 있는 작품이에요"
+        }
+      ]
+    },
+    "headerNoOtt": {
+      "titles": [
+        {
+          "id": "explore.headerNoOtt.1",
+          "template": "{nickname}님을 위해 골랐어요"
+        },
+        {
+          "id": "explore.headerNoOtt.2",
+          "template": "{nickname}님께 추천하는 작품"
+        }
+      ]
+    },
+    "recordRequired": {
+      "titles": [
+        {
+          "id": "explore.recordRequired.1",
+          "template": "작품을 기록하면 {nickname}님만을 위한 추천이 열려요"
+        }
+      ]
+    },
+    "ONBOARDING_GENRE": {
+      "titles": [
+        {
+          "id": "explore.onboardingGenre.1",
+          "template": "{nickname}님 취향의 {genre}"
+        },
+        {
+          "id": "explore.onboardingGenre.2",
+          "template": "{nickname}님이 좋아할 {genre} 작품"
+        },
+        {
+          "id": "explore.onboardingGenre.3",
+          "template": "{nickname}님 취향 따라 고른 {genre}"
+        }
+      ]
+    },
+    "RECORD_PEOPLE": {
+      "titles": [
+        {
+          "id": "explore.recordPeople.1",
+          "template": "〈{work}〉 속 {person}의 다른 작품"
+        },
+        {
+          "id": "explore.recordPeople.2",
+          "template": "{person}{person|이가} 나온 다른 작품"
+        },
+        {
+          "id": "explore.recordPeople.3",
+          "template": "〈{work}〉의 {person}, 이 작품에도 나와요"
+        }
+      ]
+    },
+    "RECORD_STORY": {
+      "titles": [
+        {
+          "id": "explore.recordStory.1",
+          "template": "〈{work}〉{work|과와} 이야기가 닮은 작품"
+        },
+        {
+          "id": "explore.recordStory.2",
+          "template": "〈{work}〉처럼 빠져드는 이야기"
+        },
+        {
+          "id": "explore.recordStory.3",
+          "template": "〈{work}〉{work|을를} 좋아했다면 이 이야기도"
+        }
+      ]
+    },
+    "RECORD_GENRE": {
+      "titles": [
+        {
+          "id": "explore.recordGenre.1",
+          "template": "〈{work}〉처럼 {genre}{genre|이가} 끌린다면"
+        },
+        {
+          "id": "explore.recordGenre.2",
+          "template": "〈{work}〉 같은 {genre} 작품"
+        },
+        {
+          "id": "explore.recordGenre.3",
+          "template": "{genre}{genre|을를} 좋아한다면"
+        }
+      ]
+    },
     "RECORD_EMOTION": {
-      "titles": [{ "id": "explore.recordEmotion.1", "template": "〈{work}〉에서 느낀 {emotion}{emotion|을를} 다시" }],
+      "titles": [
+        {
+          "id": "explore.recordEmotion.1",
+          "template": "〈{work}〉에서 느낀 {emotion}{emotion|을를} 다시"
+        },
+        {
+          "id": "explore.recordEmotion.2",
+          "template": "{emotion}{emotion|을를} 다시 느끼고 싶다면"
+        },
+        {
+          "id": "explore.recordEmotion.3",
+          "template": "〈{work}〉처럼 {emotion}{emotion|이가} 가득한 작품"
+        }
+      ],
       "byEmotion": {
-        "4": { "titles": [{ "id": "explore.recordEmotion.4.1", "template": "〈{work}〉처럼 속이 뻥 뚫리는 작품" }] }
+        "4": {
+          "titles": [
+            {
+              "id": "explore.recordEmotion.4.1",
+              "template": "〈{work}〉처럼 속이 뻥 뚫리는 작품"
+            },
+            {
+              "id": "explore.recordEmotion.4.2",
+              "template": "속이 뻥 뚫리는 통쾌한 이야기"
+            },
+            {
+              "id": "explore.recordEmotion.4.3",
+              "template": "〈{work}〉처럼 시원하게 응징하는 작품"
+            }
+          ]
+        }
       }
     }
   }

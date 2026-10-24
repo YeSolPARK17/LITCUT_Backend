@@ -6,6 +6,9 @@ const { buildHomeRows } = require('../services/homeRows');
 const { createExploreService } = require('../services/exploreService');
 const { createContentFacts } = require('../services/contentFacts');
 
+// Titles without rotation, so these tests can compare exact titles (rotation: test/recommendationCopy.test.js).
+const fixedCopy = require('../services/recommendationCopy').createRecommendationCopy(undefined, { rotation: false });
+
 // Romance dramas: TMDB TV has no Romance genre, so the onboarding-genre row/section finds them by
 // the 설렘 keyword IDs. Synthetic DB and TMDB; no network.
 
@@ -74,7 +77,7 @@ const onboarding = (overrides = {}) => ({
 
 test('home row 4: romance dramas come from the keyword discover, alternating with romance movies', async () => {
   const w = world();
-  const rows = await buildHomeRows({
+  const rows = await buildHomeRows({ copy: fixedCopy,
     userId: '7',
     user: { nickname: '예솔' },
     onboarding: onboarding(),
@@ -98,7 +101,7 @@ test('home row 4: romance dramas come from the keyword discover, alternating wit
 test('home row 4: no keyword discover for genres TMDB TV has, or when the user wants movies only', async () => {
   for (const [overrides, label] of [[{ genreIds: [6] }, 'thriller'], [{ preferredContentType: 'MOVIE' }, 'movies only']]) {
     const w = world();
-    await buildHomeRows({
+    await buildHomeRows({ copy: fixedCopy,
       userId: '7', user: null, onboarding: onboarding(overrides), repository: w.repository,
       commonRows: { async getRow() { return []; } }, interestedSimilar: { async getCandidates() { return []; } },
       cache: makeCache(), facts: createContentFacts({ cache: makeCache() }), discover: w.discover,
@@ -107,7 +110,7 @@ test('home row 4: no keyword discover for genres TMDB TV has, or when the user w
   }
 });
 
-const exploreFor = (w, { ottIds }) => createExploreService({
+const exploreFor = (w, { ottIds }) => createExploreService({ copy: fixedCopy,
   repository: w.repository,
   explore: {
     async getGenres(ids) { return ids.map((id) => ({ genre_id: id, genre_name: { 2: '로맨스', 6: '스릴러' }[id] })); },
@@ -160,7 +163,7 @@ test('explore section 1: without an OTT filter the romance keyword discover stil
 
 test('explore section 1: a conditional mapping (Adventure -> 액션) gets its own discover without Family/Animation', async () => {
   const w = world();
-  const service = createExploreService({
+  const service = createExploreService({ copy: fixedCopy,
     repository: w.repository,
     explore: {
       async getGenres(ids) { return ids.map((id) => ({ genre_id: id, genre_name: '액션' })); },

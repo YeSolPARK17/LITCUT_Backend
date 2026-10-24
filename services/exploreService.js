@@ -232,7 +232,7 @@ const createExploreService = ({
         reasonOf: (row) => row.genres || row.genre || (byKeyword.has(String(row.content_id)) ? genre : null),
         knownAvailable,
       });
-      if (items) return section({ key, status: SECTION_STATUS.OK, items, ...copy.title('explore', key, { nickname: ctx.nickname, genre }) });
+      if (items) return section({ key, status: SECTION_STATUS.OK, items, ...ctx.copy.title('explore', key, { nickname: ctx.nickname, genre }) });
     }
     return section({ key, status: SECTION_STATUS.INSUFFICIENT });
   };
@@ -287,7 +287,7 @@ const createExploreService = ({
       status: SECTION_STATUS.OK,
       anchor: { contentId: Number(top.anchorContentId), title: top.anchorTitle },
       items,
-      ...copy.title('explore', key, vars),
+      ...ctx.copy.title('explore', key, vars),
     });
   };
 
@@ -340,7 +340,7 @@ const createExploreService = ({
       status: SECTION_STATUS.OK,
       anchor: { contentId: Number(anchor.content_id), title: anchor.title },
       items,
-      ...copy.title('explore', key, { work: anchor.title, emotion: emotion.noun }, { emotionId: anchor.emotion_id }),
+      ...ctx.copy.title('explore', key, { work: anchor.title, emotion: emotion.noun }, { emotionId: anchor.emotion_id }),
     });
   };
 
@@ -365,6 +365,8 @@ const createExploreService = ({
     // Without the OTT lookup the sections are served unfiltered rather than empty.
     const userOtt = await settle('user_otts', () => ott.resolveUserOtts(onboarding.ottIds), () => ({ applied: false, ottIds: [], names: [], tmdbProviderIds: [], mapping: null }));
 
+    // Titles rotate per user and day (config/recommendationCopy.json titleRotation).
+    const userCopy = copy.forSeed ? copy.forSeed(userId) : copy;
     const ctx = {
       cardFilter: await filter.forUser(onboarding),
       userId,
@@ -372,7 +374,8 @@ const createExploreService = ({
       onboarding,
       userOtt,
       hasRecords: Array.isArray(recorded) && recorded.length > 0,
-      recordRequiredMessage: copy.title('explore', 'recordRequired', { nickname }).title,
+      copy: userCopy,
+      recordRequiredMessage: userCopy.title('explore', 'recordRequired', { nickname }).title,
       excluded: new Set([...(recorded || []), ...onboarding.interestedContentIds.map(String)]),
       used: new Set(),
       usedAnchors: new Set(),
@@ -401,8 +404,8 @@ const createExploreService = ({
     }
 
     const header = userOtt.applied && userOtt.names.length
-      ? { ottFilterApplied: true, ottNames: userOtt.names, ...copy.title('explore', 'header', { ottNames: headerOttNames(userOtt.names) }) }
-      : { ottFilterApplied: false, ottNames: [], ...copy.title('explore', 'headerNoOtt', { nickname }) };
+      ? { ottFilterApplied: true, ottNames: userOtt.names, ...userCopy.title('explore', 'header', { ottNames: headerOttNames(userOtt.names) }) }
+      : { ottFilterApplied: false, ottNames: [], ...userCopy.title('explore', 'headerNoOtt', { nickname }) };
 
     return {
       header,

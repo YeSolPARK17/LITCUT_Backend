@@ -215,7 +215,7 @@ module.exports = spec => {
     properties: {
       key: { type: 'string', enum: ['POPULAR', 'NOW_PLAYING', 'ON_AIR', 'ONBOARDING_GENRE', 'INTERESTED_SIMILAR'], description: 'POPULAR·ON_AIR는 한국 작품을 먼저 채우고 모자라면 나머지로 채웁니다. 1~3줄은 모든 사용자 공통. ONBOARDING_GENRE에서 로맨스 드라마는 TMDB TV에 Romance 장르가 없어 로맨스 키워드로 찾습니다(한국 작품 우선)' },
       title: { type: 'string', nullable: true, description: '서버 설정 문구. 개인 줄이 OK가 아니면 null' },
-      titleId: { type: 'string', nullable: true, description: '사용한 문구 ID(문구 회전 대비)' },
+      titleId: { type: 'string', nullable: true, description: '사용한 문구 ID. 제목은 키마다 후보 2~3개 중 사용자·한국 날짜 기준으로 하나가 고정 선택된다(같은 날 같은 사용자는 같은 제목). 앱은 title을 그대로 표시' },
       status: { type: 'string', enum: ['OK', 'ONBOARDING_REQUIRED', 'EMPTY', 'ERROR'] },
       anchor: {
         type: 'object', nullable: true, description: 'INTERESTED_SIMILAR의 근거 작품',
@@ -248,7 +248,7 @@ module.exports = spec => {
     properties: {
       key: { type: 'string', enum: ['ONBOARDING_GENRE', 'RECORD_PEOPLE', 'RECORD_STORY', 'RECORD_GENRE', 'RECORD_EMOTION'] },
       title: { type: 'string', nullable: true, description: '서버 설정 문구. OK가 아니면 null' },
-      titleId: { type: 'string', nullable: true },
+      titleId: { type: 'string', nullable: true, description: '사용한 문구 ID. 제목은 키마다 후보 2~3개 중 사용자·한국 날짜 기준으로 하나가 고정 선택된다(같은 날 같은 사용자는 같은 제목). 앱은 title을 그대로 표시' },
       status: {
         type: 'string', enum: ['OK', 'RECORD_REQUIRED', 'ONBOARDING_REQUIRED', 'INSUFFICIENT', 'EMPTY', 'ERROR'],
         description: 'RECORD_REQUIRED는 emptyMessage를 엠티뷰로 표시합니다. 나머지 OK가 아닌 상태는 섹션을 숨깁니다.',
@@ -288,7 +288,7 @@ module.exports = spec => {
                     ottFilterApplied: { type: 'boolean', description: 'false면 OTT를 고르지 않아 필터 없이 추천' },
                     ottNames: { type: 'array', items: { type: 'string' }, example: ['넷플릭스', '티빙'] },
                     title: { type: 'string', example: '넷플릭스, 티빙에서 바로 볼 수 있는 작품만 골랐어요' },
-                    titleId: { type: 'string' },
+                    titleId: { type: 'string', description: '사용한 문구 ID. 제목은 키마다 후보 2~3개 중 사용자·한국 날짜 기준으로 하나가 고정 선택된다(같은 날 같은 사용자는 같은 제목). 앱은 title을 그대로 표시' },
                   },
                 },
                 recordStatus: { type: 'string', enum: ['HAS_RECORDS', 'RECORD_REQUIRED', 'UNKNOWN'], description: 'UNKNOWN은 기록 조회 실패(RECORD_* 섹션 ERROR)' },

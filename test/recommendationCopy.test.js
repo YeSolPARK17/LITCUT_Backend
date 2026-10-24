@@ -80,3 +80,49 @@ test('getRecordedContentIds unions status, overall review, episode and scene rec
   }
   assert.deepEqual(calls[0].params, ['7', '7', '7', '7']);
 });
+
+test('title rotation: one candidate per user and Korean day, stable within the day, titleId matches', () => {
+  let clock = Date.UTC(2026, 9, 23, 3); // 12:00 KST
+  const rotating = createRecommendationCopy(undefined, { rotation: true, now: () => clock });
+  const first = rotating.title('home', 'POPULAR', {}, { seed: '7' });
+  clock += 8 * 60 * 60 * 1000; // 20:00 KST, same day
+  assert.deepEqual(rotating.title('home', 'POPULAR', {}, { seed: '7' }), first);
+
+  const seen = new Set();
+  for (let day = 0; day < 30; day += 1) {
+    clock = Date.UTC(2026, 9, 23 + day, 3);
+    const { title, titleId } = rotating.title('home', 'POPULAR', {}, { seed: '7' });
+    assert.match(titleId, /^home\.popular\.[1-3]$/);
+    assert.equal(title, { 'home.popular.1': '많이 찾는 콘텐츠를 모아봤어요', 'home.popular.2': '요즘 다들 보는 작품', 'home.popular.3': '지금 가장 많이 보는 콘텐츠' }[titleId]);
+    seen.add(titleId);
+  }
+  assert.ok(seen.size >= 2, 'changes across days');
+  assert.equal(rotating.title('home', 'POPULAR').titleId, 'home.popular.1', 'no seed: first title');
+  assert.equal(createRecommendationCopy(undefined, { rotation: false }).title('home', 'POPULAR', {}, { seed: '7' }).titleId, 'home.popular.1');
+  assert.equal(rotating.forSeed('7').title('home', 'POPULAR').titleId, rotating.title('home', 'POPULAR', {}, { seed: '7' }).titleId);
+  assert.equal(rotating.title('explore', 'recordRequired', { nickname: '예솔' }, { seed: '7' }).titleId, 'explore.recordRequired.1', 'single candidate');
+});
+
+test('every shipped candidate renders with natural particles', () => {
+  const config = require('../config/recommendationCopy.json');
+  const vars = { nickname: '예솔', genre: '스릴러', work: '무빙', person: '류승룡', emotion: '설렘', ottNames: '넷플릭스, 티빙' };
+  for (const scope of ['home', 'explore']) {
+    for (const [key, entry] of Object.entries(config[scope])) {
+      for (const candidates of [entry.titles, ...Object.values(entry.byEmotion || {}).map((o) => o.titles)]) {
+        for (const { template } of candidates) {
+          const text = copy.render ? copy.render(template, vars) : require('../services/recommendationCopy').render(template, vars);
+          assert.doesNotMatch(text, /[{}]/, `${scope}.${key}: ${text}`);
+        }
+      }
+    }
+  }
+  const { render } = require('../services/recommendationCopy');
+  assert.equal(render('{person}{person|이가} 나온 다른 작품', { person: '류승룡' }), '류승룡이 나온 다른 작품');
+  assert.equal(render('{genre}{genre|을를} 좋아하는 {nickname}님께', { genre: '스릴러', nickname: '예솔' }), '스릴러를 좋아하는 예솔님께');
+});
+
+test('a candidate may not use placeholders the first title of its key does not', () => {
+  assert.throws(() => createRecommendationCopy(minimalConfig({
+    home: { A: { titles: [{ id: 'a.1', template: '인기' }, { id: 'a.2', template: '{nickname}님 인기' }] } },
+  })), /a\.2 uses \{nickname\}/);
+});

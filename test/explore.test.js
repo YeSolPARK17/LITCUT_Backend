@@ -7,6 +7,9 @@ const { createExploreRepository } = require('../repositories/exploreRepository')
 const { canonicalProviderId } = require('../services/ottProviders');
 const { createContentFacts } = require('../services/contentFacts');
 
+// Titles without rotation, so these tests can compare exact titles (rotation: test/recommendationCopy.test.js).
+const fixedCopy = require('../services/recommendationCopy').createRecommendationCopy(undefined, { rotation: false });
+
 // Explore tab (GET /api/recommendations/explore). DB, TMDB, onboarding and the TF-IDF contract are
 // synthetic; no network or real DB.
 
@@ -74,7 +77,7 @@ const makeWorld = ({ contents = [], recorded = [], contentOtt = {}, onboarding =
   };
 };
 
-const service = (world, overrides = {}) => createExploreService({
+const service = (world, overrides = {}) => createExploreService({ copy: fixedCopy,
   repository: world.repository,
   explore: world.explore,
   onboardingAdapter: world.onboardingAdapter,

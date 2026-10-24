@@ -5,6 +5,9 @@ const { createHomeCommonRows } = require('../services/homeCommonRows');
 const { buildHomeRows, getRecentlyShownContentIds } = require('../services/homeRows');
 const { getHomeView } = require('../services/homeService');
 
+// Titles without rotation, so these tests can compare exact titles (rotation: test/recommendationCopy.test.js).
+const fixedCopy = require('../services/recommendationCopy').createRecommendationCopy(undefined, { rotation: false });
+
 // Home rows (GET /home?layout=rows). TMDB, DB and cache are synthetic; no network or real DB.
 
 const ok = (body) => ({ ok: true, json: async () => body });
@@ -152,7 +155,7 @@ test('home rows: five rows in order, titles from the copy config, personal rows 
     card(31, 'DRAMA'), card(32, 'DRAMA'), card(33, 'DRAMA'), card(34, 'DRAMA'),
   ];
   const cache = makeCache();
-  const rows = await buildHomeRows({
+  const rows = await buildHomeRows({ copy: fixedCopy,
     userId: '7',
     user: { nickname: '예솔' },
     onboarding: completed({ genreIds: [1, 6], interestedContentIds: ['30'] }),
@@ -190,7 +193,7 @@ test('home rows: five rows in order, titles from the copy config, personal rows 
 
 test('genre row needs at least three candidates; otherwise EMPTY', async () => {
   const dbContents = [card(1, 'MOVIE', { genre_ids: [1], genre_names: ['액션'] }), card(2, 'MOVIE', { genre_ids: [1], genre_names: ['액션'] })];
-  const rows = await buildHomeRows({
+  const rows = await buildHomeRows({ copy: fixedCopy,
     userId: '7', user: null, onboarding: completed({ genreIds: [1] }),
     repository: makePersonalRepository({ dbContents }), commonRows: fixedCommonRows({}), cache: makeCache(),
     interestedSimilar: { async getCandidates() { return []; } },
@@ -205,7 +208,7 @@ test('liked-title row falls through to the next liked title when the first has t
     card(30, 'MOVIE', { title: '기생충' }), card(40, 'DRAMA', { title: '도깨비' }),
     card(31, 'MOVIE'), card(41, 'DRAMA'), card(42, 'DRAMA'), card(43, 'DRAMA'),
   ];
-  const rows = await buildHomeRows({
+  const rows = await buildHomeRows({ copy: fixedCopy,
     userId: '7', user: { nickname: ' ' }, onboarding: completed({ interestedContentIds: ['30', '40'] }),
     repository: makePersonalRepository({ dbContents }), commonRows: fixedCommonRows({}), cache: makeCache(),
     interestedSimilar: {
@@ -221,7 +224,7 @@ test('liked-title row falls through to the next liked title when the first has t
 
 test('personal rows report ONBOARDING_REQUIRED or ERROR (lookup failure), never touching the repository', async () => {
   for (const [status, expected] of [['REQUIRED', 'ONBOARDING_REQUIRED'], ['LEGACY_SKIPPED', 'ONBOARDING_REQUIRED'], ['UNAVAILABLE', 'ERROR']]) {
-    const rows = await buildHomeRows({
+    const rows = await buildHomeRows({ copy: fixedCopy,
       userId: '7', user: null, onboarding: { ...completed(), status },
       repository: { async getRecordedContentIds() { return []; } },
       commonRows: fixedCommonRows({}), cache: makeCache(), interestedSimilar: {},

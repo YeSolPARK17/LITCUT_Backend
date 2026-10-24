@@ -7654,7 +7654,8 @@
                               "example": "넷플릭스, 티빙에서 바로 볼 수 있는 작품만 골랐어요"
                             },
                             "titleId": {
-                              "type": "string"
+                              "type": "string",
+                              "description": "사용한 문구 ID. 제목은 키마다 후보 2~3개 중 사용자·한국 날짜 기준으로 하나가 고정 선택된다(같은 날 같은 사용자는 같은 제목). 앱은 title을 그대로 표시"
                             }
                           }
                         },
@@ -10452,7 +10453,7 @@
           "titleId": {
             "type": "string",
             "nullable": true,
-            "description": "사용한 문구 ID(문구 회전 대비)"
+            "description": "사용한 문구 ID. 제목은 키마다 후보 2~3개 중 사용자·한국 날짜 기준으로 하나가 고정 선택된다(같은 날 같은 사용자는 같은 제목). 앱은 title을 그대로 표시"
           },
           "status": {
             "type": "string",
@@ -10563,7 +10564,8 @@
           },
           "titleId": {
             "type": "string",
-            "nullable": true
+            "nullable": true,
+            "description": "사용한 문구 ID. 제목은 키마다 후보 2~3개 중 사용자·한국 날짜 기준으로 하나가 고정 선택된다(같은 날 같은 사용자는 같은 제목). 앱은 title을 그대로 표시"
           },
           "status": {
             "type": "string",

@@ -171,12 +171,14 @@ const buildHomeRows = async ({
   repository = homeRepository,
   commonRows = homeCommonRows,
   interestedSimilar = interestedSimilarContents,
-  copy = recommendationCopy,
+  copy: baseCopy = recommendationCopy,
   cache = memoryCache,
   facts = contentFacts,
   discover,
 }) => {
   const nickname = user?.nickname?.trim() || DEFAULT_NICKNAME;
+  // Titles rotate per user and day (config/recommendationCopy.json titleRotation).
+  const copy = baseCopy.forSeed ? baseCopy.forSeed(userId) : baseCopy;
   const cardFilter = await createRecommendationFilter({ repository, facts }).forUser(onboarding);
   const discoverCards = createDiscoverCards({ repository, cache, facts, ...(discover && { discover }) });
 
