@@ -230,7 +230,7 @@ test('emotion section: newest mapped emotion, discover with the emotion genres o
 
   const emotion = sectionOf(view, 'RECORD_EMOTION');
   assert.equal(emotion.title, '〈더 글로리〉처럼 속이 뻥 뚫리는 작품');
-  assert.equal(emotion.titleId, 'explore.recordEmotion.4.1');
+  assert.equal(emotion.titleId, 'explore.emotionCatharsis.1');
   assert.deepEqual(emotion.items.map((i) => [i.contentId, i.ottStatus]), [[64, 'AVAILABLE'], [61, 'AVAILABLE'], [62, 'AVAILABLE'], [63, 'AVAILABLE']]);
   const drama = discoverCalls.find((c) => c.contentType === 'DRAMA').params;
   assert.equal(drama.with_original_language, 'ko', 'Korean titles are asked for first');

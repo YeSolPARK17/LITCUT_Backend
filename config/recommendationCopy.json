@@ -138,11 +138,11 @@
         },
         {
           "id": "explore.onboardingGenre.2",
-          "template": "지금 바로 볼 수 있는 {genre} 모음"
+          "template": "{nickname}님을 위한 {genre} 모음"
         },
         {
           "id": "explore.onboardingGenre.3",
-          "template": "오늘 밤 {genre} 정주행 어때요?"
+          "template": "오늘 밤 {genre} 한 편 어때요?"
         },
         {
           "id": "explore.onboardingGenre.4",
@@ -202,11 +202,11 @@
         },
         {
           "id": "explore.recordGenre.3",
-          "template": "{genre}{genre|을를} 즐겨 기록하셨네요"
+          "template": "〈{work}〉{work|과와} 같은 {genre}, 더 골라봤어요"
         },
         {
           "id": "explore.recordGenre.4",
-          "template": "기록하신 {genre}, 더 찾아봤어요"
+          "template": "〈{work}〉{work|을를} 재밌게 보셨다면 이 {genre}도"
         }
       ]
     },
@@ -218,7 +218,7 @@
         },
         {
           "id": "explore.recordEmotion.2",
-          "template": "{emotion}{emotion|이가} 필요한 날 보기 좋은 작품"
+          "template": "{emotion}{emotion|을를} 다시 느끼고 싶은 날엔"
         },
         {
           "id": "explore.recordEmotion.3",
@@ -226,22 +226,22 @@
         },
         {
           "id": "explore.recordEmotion.4",
-          "template": "〈{work}〉처럼 {emotion}{emotion|이가} 오래 남는 작품"
+          "template": "〈{work}〉처럼 마음에 오래 남을 작품"
         }
       ],
       "byEmotion": {
         "4": {
           "titles": [
             {
-              "id": "explore.recordEmotion.4.1",
+              "id": "explore.emotionCatharsis.1",
               "template": "〈{work}〉처럼 속이 뻥 뚫리는 작품"
             },
             {
-              "id": "explore.recordEmotion.4.2",
+              "id": "explore.emotionCatharsis.2",
               "template": "통쾌함이 필요한 날엔 이 작품"
             },
             {
-              "id": "explore.recordEmotion.4.3",
+              "id": "explore.emotionCatharsis.3",
               "template": "〈{work}〉 다음으로 볼 사이다 작품"
             }
           ]
