@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createSimilarByGroup, createProviderResolver, MAX_LIMIT } = require('../services/similarByGroup');
+const { createSimilarByGroup, createSimilarityProvider, MAX_LIMIT } = require('../services/similarByGroup');
 
 // Adapter between the explore tab and the similarity provider (stub or Codex's TF-IDF provider).
 
@@ -72,23 +72,81 @@ test('a provider error is logged with its code only and rethrown (the section be
   assert.deepEqual(codes, ['TFIDF_MODEL_CHECKSUM_MISMATCH']);
 });
 
-test('SIMILARITY_PROVIDER: stub by default and on unknown names; tfidf is loaded only when chosen, once', () => {
-  let tfidfLoads = 0;
-  const providers = { stub: () => 'STUB', tfidf: () => { tfidfLoads += 1; return 'TFIDF'; } };
+// A fake TF-IDF module: initializeProvider/closeProvider counted, getSimilarByGroup returns one row.
+const fakeTfidf = ({ initialize = async () => {}, close = async () => {} } = {}) => {
+  const calls = { load: 0, init: 0, close: 0, get: 0 };
+  const module = {
+    initializeProvider: async () => { calls.init += 1; return initialize(); },
+    closeProvider: async () => { calls.close += 1; return close(); },
+    getSimilarByGroup: async (args) => { calls.get += 1; return realisticProvider([row('5', 0.9)]).getSimilarByGroup(args); },
+  };
+  return { calls, providers: { stub: () => ({ getSimilarByGroup: async () => [] }), tfidf: () => { calls.load += 1; return module; } } };
+};
+const lifecycle = (env, fake, extra = {}) => {
   const warnings = [];
-  const resolve = (env) => createProviderResolver({ env, providers, warn: (event) => warnings.push(event) });
+  const logs = [];
+  const provider = createSimilarityProvider({ env, providers: fake.providers, warn: (event, details) => warnings.push([event, details]), log: (line) => logs.push(line), ...extra });
+  return { provider, warnings, logs, call: createSimilarByGroup(null, { resolveProvider: provider.current, warn: () => {} }) };
+};
 
-  assert.equal(resolve({})(), 'STUB');
-  assert.equal(resolve({ SIMILARITY_PROVIDER: 'stub' })(), 'STUB');
-  assert.equal(tfidfLoads, 0, 'stub never loads the TF-IDF module');
+test('stub (default, unknown names): the TF-IDF module is never loaded nor initialized', async () => {
+  for (const env of [{}, { SIMILARITY_PROVIDER: 'stub' }, { SIMILARITY_PROVIDER: 'tf-idf' }]) {
+    const fake = fakeTfidf();
+    const { provider, warnings, logs, call } = lifecycle(env, fake);
+    assert.deepEqual(await provider.initialize(), { provider: 'stub', state: 'stub', code: null });
+    assert.deepEqual(await call(request()), []);
+    await provider.close();
+    assert.deepEqual(fake.calls, { load: 0, init: 0, close: 0, get: 0 });
+    assert.deepEqual(logs, ['Similarity provider: stub']);
+    assert.deepEqual(warnings.map(([event]) => event), env.SIMILARITY_PROVIDER === 'tf-idf' ? ['similarity_provider_unknown'] : []);
+  }
+});
 
-  const tfidf = resolve({ SIMILARITY_PROVIDER: ' TFIDF ' });
-  assert.equal(tfidf(), 'TFIDF');
-  assert.equal(tfidf(), 'TFIDF');
-  assert.equal(tfidfLoads, 1, 'loaded on first use only');
+test('tfidf: initialized once before use; requests before ready get the stub (EMPTY); close calls closeProvider', async () => {
+  let release;
+  const fake = fakeTfidf({ initialize: () => new Promise((resolve) => { release = resolve; }) });
+  const { provider, logs, call } = lifecycle({ SIMILARITY_PROVIDER: ' TFIDF ' }, fake);
+  assert.deepEqual(await call(request()), [], 'before initialize(): stub');
+  const pending = provider.initialize();
+  assert.equal(provider.initialize(), pending, 'concurrent initialize() share one run');
+  assert.equal(provider.status().state, 'pending');
+  assert.deepEqual(await call(request()), [], 'while initializing: stub');
+  release();
+  assert.deepEqual(await pending, { provider: 'tfidf', state: 'ready', code: null });
+  assert.equal((await call(request())).length > 0, true);
+  assert.deepEqual(logs, ['Similarity provider: tfidf ready']);
+  await provider.close();
+  assert.deepEqual(fake.calls, { load: 1, init: 1, close: 1, get: 1 });
+});
 
-  assert.equal(resolve({ SIMILARITY_PROVIDER: 'tf-idf' })(), 'STUB');
-  assert.deepEqual(warnings, ['similarity_provider_unknown']);
+test('tfidf init failure: logged with the code only, stays on the stub, no retry', async () => {
+  const fake = fakeTfidf({ initialize: async () => { throw new Error('TFIDF_MODEL_POINTER_MISSING'); } });
+  const { provider, warnings, logs, call } = lifecycle({ SIMILARITY_PROVIDER: 'tfidf' }, fake);
+  assert.deepEqual(await provider.initialize(), { provider: 'tfidf', state: 'failed', code: 'TFIDF_MODEL_POINTER_MISSING' });
+  await provider.initialize();
+  assert.deepEqual(await call(request()), []);
+  assert.equal(fake.calls.init, 1, 'no retry');
+  assert.equal(fake.calls.get, 0);
+  assert.deepEqual(logs, ['Similarity provider: tfidf failed(TFIDF_MODEL_POINTER_MISSING)']);
+  assert.deepEqual(warnings, [['similarity_provider_init_failed', { provider: 'tfidf', code: 'TFIDF_MODEL_POINTER_MISSING', reason: 'Error' }]]);
+
+  const secret = fakeTfidf({ initialize: async () => { throw new Error('connect ECONNREFUSED 127.0.0.1:3306 password=x'); } });
+  const freeText = lifecycle({ SIMILARITY_PROVIDER: 'tfidf' }, secret);
+  await freeText.provider.initialize();
+  assert.doesNotMatch(JSON.stringify([freeText.logs, freeText.warnings]), /ECONNREFUSED|password|127\.0\.0\.1/);
+
+  const hanging = lifecycle({ SIMILARITY_PROVIDER: 'tfidf' }, fakeTfidf({ initialize: () => new Promise(() => {}) }), { initializeTimeoutMs: 20 });
+  assert.deepEqual(await hanging.provider.initialize(), { provider: 'tfidf', state: 'failed', code: 'SIMILARITY_PROVIDER_INIT_TIMEOUT' });
+  const throwingLoad = lifecycle({ SIMILARITY_PROVIDER: 'tfidf' }, { providers: { stub: () => ({ getSimilarByGroup: async () => [] }), tfidf: () => { throw Object.assign(new Error('x'), { code: 'MODULE_NOT_FOUND' }); } } });
+  assert.equal((await throwingLoad.provider.initialize()).code, 'MODULE_NOT_FOUND');
+});
+
+test('a failing closeProvider is logged, not thrown', async () => {
+  const fake = fakeTfidf({ close: async () => { throw new Error('POOL_CLOSE_FAILED'); } });
+  const { provider, warnings } = lifecycle({ SIMILARITY_PROVIDER: 'tfidf' }, fake);
+  await provider.initialize();
+  await provider.close();
+  assert.deepEqual(warnings.at(-1)[0], 'similarity_provider_close_failed');
 });
 
 test('the provider is resolved on the first call, not when the adapter is created', async () => {

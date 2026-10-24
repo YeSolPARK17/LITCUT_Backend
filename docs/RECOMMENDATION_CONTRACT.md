@@ -40,7 +40,15 @@ getSimilarByGroup({ userId, contentType, group, limit, excludeContentIds, exclud
 
 ### Provider 선택과 어댑터 규칙 (2026-10-24)
 
-- `SIMILARITY_PROVIDER=stub|tfidf`(기본 `stub`). `tfidf`일 때만 첫 호출에서 `require('./tasteScores')`를 한다. `stub`이면 TF-IDF 모듈 자체가 로드되지 않는다. 모르는 값은 `stub`(경고 로그).
+- `SIMILARITY_PROVIDER=stub|tfidf`(기본 `stub`). 모르는 값은 `stub`(경고 로그). `stub`이면 TF-IDF 모듈(`services/tasteScores.js`)을 로드하지도 초기화하지도 않는다.
+- 수명주기(2026-10-25, Provider `feat/tfidf-pipeline` `2332b09` 기준):
+  - 시작: `app.js`가 DB 확인 뒤, **listen 전에** `initializeSimilarityProvider()`를 await한다. `tfidf`면 `require('./tasteScores')` 후 `initializeProvider()`를 한 번 호출한다(최대 30초).
+  - 시작 로그 한 줄: `Similarity provider: stub` / `Similarity provider: tfidf ready` / `Similarity provider: tfidf failed(오류 코드)`.
+  - 준비 전(초기화 중) 요청: 어댑터가 stub처럼 `[]`를 돌려 기록 기반 섹션이 EMPTY. listen 전에 await하므로 정상 기동에서는 생기지 않는다.
+  - **초기화 실패(시간 초과 포함): 서버는 정상 기동한다.** 경고 로그(`similarity_provider_init_failed`, 오류 코드만)를 남기고 어댑터는 stub처럼 동작(기록 기반 섹션 EMPTY, ERROR 아님). 다른 API는 영향 없음.
+  - **실패 후 재시도는 하지 않는다. 복구는 서버 재시작.**
+  - 종료: SIGTERM/SIGINT에서 새 연결을 받지 않고 진행 중 요청을 마친 뒤(최대 10초) Provider의 `closeProvider()`(DB Pool 종료)를 호출한다.
+  - 준비된 뒤 Provider 호출이 throw하면(DB 끊김 등) 지금처럼 그 섹션만 ERROR.
 - **운영은 모델 준비 전까지 `stub` 유지.** 운영에서 `tfidf`로 바꾸려면 litcut 운영 DB용 메타데이터·이웃 테이블과 모델 아티팩트 배포가 먼저 필요하다. 연결만으로 운영 추천을 켜지 않는다.
 - limit: 어댑터가 1~50으로 잘라서 넘긴다(Provider는 51 이상을 DB·모델 접근 전에 거부).
 - ID: Provider가 준 `contentId`·`anchorContentId`(문자열)를 `Number.isSafeInteger`로 확인해 숫자로 바꾼다. 범위를 넘거나 숫자가 아닌 항목은 버리고 개수만 경고 로그로 남긴다. 제외·중복 판정은 숫자 기준.

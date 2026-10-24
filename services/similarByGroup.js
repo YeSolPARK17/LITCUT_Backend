@@ -5,8 +5,9 @@
 // Provider: SIMILARITY_PROVIDER=stub|tfidf (default stub).
 //   stub  -> always [] (the sections are EMPTY). Production stays on stub until the TF-IDF
 //            metadata/neighbor tables and the model artifacts exist there.
-//   tfidf -> Codex's services/tasteScores.js, required on the first call only, so with stub the
-//            module is never loaded.
+//   tfidf -> Codex's services/tasteScores.js. app.js awaits initializeSimilarityProvider() before
+//            listening; until it is ready, and for good when it failed (no retry: restart to
+//            recover), the stub answers. With stub the module is never loaded.
 const { logWarning } = require('../utils/logger');
 const { errorCode } = require('../utils/redact');
 
@@ -95,24 +96,95 @@ const providerErrorCode = (error) => {
   return typeof error?.message === 'string' && /^[A-Z][A-Z0-9_]{2,63}$/.test(error.message) ? error.message : code;
 };
 
-// The provider named by SIMILARITY_PROVIDER, loaded on first use. An unknown name falls back to
-// the stub (with a warning) so a typo cannot turn on an unready provider.
-const createProviderResolver = ({ env = process.env, providers = PROVIDERS, warn = logWarning } = {}) => {
-  let resolved = null;
-  return () => {
-    if (resolved) return resolved;
-    const name = String(env.SIMILARITY_PROVIDER || 'stub').trim().toLowerCase();
-    if (!Object.hasOwn(providers, name)) {
-      warn('similarity_provider_unknown', { fallback: 'stub' });
-      resolved = providers.stub();
-    } else {
-      resolved = providers[name]();
-    }
-    return resolved;
+// Initialization longer than this counts as failed (the server starts on the stub).
+const INITIALIZE_TIMEOUT_MS = 1000 * 30;
+
+// The provider named by SIMILARITY_PROVIDER and its lifecycle. An unknown name falls back to the
+// stub (with a warning) so a typo cannot turn on an unready provider.
+//   initialize(): stub -> nothing is loaded; tfidf -> require + await initializeProvider() once.
+//   current():    the provider for a request: tfidf only once it is ready, the stub otherwise.
+//   close():      the provider's closeProvider() (its DB pool), when it has one.
+const createSimilarityProvider = ({
+  env = process.env,
+  providers = PROVIDERS,
+  warn = logWarning,
+  log = console.log,
+  initializeTimeoutMs = INITIALIZE_TIMEOUT_MS,
+} = {}) => {
+  const requested = String(env.SIMILARITY_PROVIDER || 'stub').trim().toLowerCase();
+  const name = Object.hasOwn(providers, requested) ? requested : 'stub';
+  let unknownWarned = false;
+  let state = name === 'stub' ? 'stub' : 'pending';
+  let failureCode = null;
+  let stub = null;
+  let loaded = null;
+  let initializing = null;
+
+  const stubProvider = () => {
+    if (!stub) stub = providers.stub();
+    return stub;
   };
+
+  const initialize = () => {
+    if (initializing) return initializing;
+    initializing = (async () => {
+      if (requested !== name && !unknownWarned) {
+        unknownWarned = true;
+        warn('similarity_provider_unknown', { fallback: 'stub' });
+      }
+      if (name === 'stub') {
+        log('Similarity provider: stub');
+        return status();
+      }
+      let timer;
+      try {
+        loaded = providers[name]();
+        const timeout = new Promise((resolve, reject) => {
+          timer = setTimeout(() => reject(Object.assign(new Error('SIMILARITY_PROVIDER_INIT_TIMEOUT'), { code: 'SIMILARITY_PROVIDER_INIT_TIMEOUT' })), initializeTimeoutMs);
+          timer.unref?.();
+        });
+        if (typeof loaded?.initializeProvider === 'function') await Promise.race([loaded.initializeProvider(), timeout]);
+        state = 'ready';
+        log(`Similarity provider: ${name} ready`);
+      } catch (error) {
+        state = 'failed';
+        failureCode = providerErrorCode(error);
+        warn('similarity_provider_init_failed', { provider: name, code: failureCode, reason: error?.name || null });
+        log(`Similarity provider: ${name} failed(${failureCode})`);
+      } finally {
+        clearTimeout(timer);
+      }
+      return status();
+    })();
+    return initializing;
+  };
+
+  const current = () => {
+    if (requested !== name && !unknownWarned) {
+      unknownWarned = true;
+      warn('similarity_provider_unknown', { fallback: 'stub' });
+    }
+    return state === 'ready' ? loaded : stubProvider();
+  };
+
+  const close = async () => {
+    if (typeof loaded?.closeProvider !== 'function') return;
+    try {
+      await loaded.closeProvider();
+    } catch (error) {
+      warn('similarity_provider_close_failed', { provider: name, code: providerErrorCode(error), reason: error?.name || null });
+    }
+  };
+
+  // { provider: 'stub' | 'tfidf', state: 'stub' | 'pending' | 'ready' | 'failed', code }
+  const status = () => ({ provider: name, state, code: failureCode });
+
+  return { initialize, current, close, status };
 };
 
-const createSimilarByGroup = (implementation = null, { resolveProvider = createProviderResolver(), warn = logWarning } = {}) => async (args) => {
+const defaultProvider = createSimilarityProvider();
+
+const createSimilarByGroup = (implementation = null, { resolveProvider = defaultProvider.current, warn = logWarning } = {}) => async (args) => {
   const options = { excludeContentIds: [], excludeAnchorContentIds: [], ...args };
   validateArgs(options);
   // 1..50: larger requests are cut to the provider maximum, not sent.
@@ -138,8 +210,13 @@ const createSimilarByGroup = (implementation = null, { resolveProvider = createP
 
 module.exports = {
   GROUPS,
+  INITIALIZE_TIMEOUT_MS,
   MAX_LIMIT,
-  createProviderResolver,
+  createSimilarityProvider,
   createSimilarByGroup,
   getSimilarByGroup: createSimilarByGroup(),
+  // Server lifecycle (app.js).
+  initializeSimilarityProvider: defaultProvider.initialize,
+  closeSimilarityProvider: defaultProvider.close,
+  similarityProviderStatus: defaultProvider.status,
 };
