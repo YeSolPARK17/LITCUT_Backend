@@ -94,6 +94,7 @@ node -v; npm -v; pm2 -v; git -C LITCUT_Backend log --oneline -1   # 이전할 �
 | SMS | `SMS_PROVIDER`, `SMS_API_KEY`, `SMS_API_SECRET`, `SMS_SENDER` |
 | 소셜 로그인 | `KAKAO_APP_ID`, `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`, `GOOGLE_WEB_CLIENT_ID` |
 | 챗봇 | `OPENAI_API_KEY`, `OPENAI_TEXT_MODEL`, `OPENAI_CHAT_ENABLED`, `CHAT_RECOMMENDATIONS_CSV` |
+| 추천 탭 유사도 | `SIMILARITY_PROVIDER` — **운영은 `stub` 유지**(아래 참고) |
 
 코드에서 읽지만 `.env.example`에 없는 이름: `IMAGE_UPLOAD_API_KEY`(개발용 이미지 업로드 API 키), `RECENT_CONTENT_ENABLED`(최근 본 콘텐츠 기능 스위치). 운영 `.env`에 있는지 확인하고, 필요하면 `.env.example`에 추가한다.
 
@@ -156,6 +157,7 @@ ls scripts/migrations/ | grep -v '^proposed_' ; git diff --name-only HEAD@{1} HE
 - [ ] `package.json`/`package-lock.json`이 바뀌었으면 `npm ci --omit=dev`
 - [ ] 새 마이그레이션이 있으면: 백업(2-1 또는 RDS 스냅샷) → verify 쿼리(읽기 전용) → 적용 → verify 재확인. `proposed_*` 파일은 승인된 것만 사람이 실행한다.
 - [ ] `.env`에 새 환경 변수가 필요한지(`.env.example`과 비교: `grep -oE '^[A-Z_]+=' .env.example | sort` vs `.env`)
+- [ ] `SIMILARITY_PROVIDER`가 없거나 `stub`인지(`grep -E '^SIMILARITY_PROVIDER=' .env`). 운영에서 `tfidf`로 바꾸려면 litcut 운영 DB용 메타데이터·이웃 테이블과 모델 아티팩트 배포가 먼저 필요하다. 그 전에 `tfidf`로 켜면 출연진·줄거리·장르 섹션이 오류(ERROR)로 숨겨진다
 - [ ] `pm2 restart litcut-backend --update-env`
 - [ ] `pm2 logs litcut-backend --lines 50`에서 "Database connection verified." 와 오류 없음
 - [ ] `https://<도메인>/api-docs/`가 열리고 새 API가 보이는지

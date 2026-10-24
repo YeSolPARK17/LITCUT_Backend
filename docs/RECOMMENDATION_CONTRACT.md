@@ -23,7 +23,7 @@ getSimilarByGroup({ userId, contentType, group, limit, excludeContentIds, exclud
 // userId: 내부 사용자 ID(문자열 또는 숫자)
 // contentType: 'MOVIE' | 'DRAMA'
 // group: 'PEOPLE' | 'STORY' | 'GENRE'
-// limit: 1..100 (호출 측은 30)
+// limit: 1..50 (어댑터가 잘라서 넘김, 호출 측은 30)
 // excludeContentIds: 결과에 넣지 않을 contentId 배열
 // excludeAnchorContentIds: 근거(anchor)로 쓰지 않을 contentId 배열(앞 섹션이 쓴 근거)
 // → Promise<[{ contentId, score, anchorContentId, anchorTitle, reasonDetail }]>
@@ -37,6 +37,14 @@ getSimilarByGroup({ userId, contentType, group, limit, excludeContentIds, exclud
 | 제외 | excludeContentIds와 그 사용자의 기록·상태 작품은 넣지 않는다(호출 측도 다시 거른다) |
 | 빈 결과 | 기록이 없거나 모델이 준비되지 않았으면 `[]`. 예상하지 못한 오류만 throw(그 섹션만 ERROR) |
 | 성능 | 요청 경로에서 실행되므로 미리 계산한 결과를 DB/메모리에서 읽기만 한다. 목표 200ms 이내. TMDB 등 외부 호출 금지 |
+
+### Provider 선택과 어댑터 규칙 (2026-10-24)
+
+- `SIMILARITY_PROVIDER=stub|tfidf`(기본 `stub`). `tfidf`일 때만 첫 호출에서 `require('./tasteScores')`를 한다. `stub`이면 TF-IDF 모듈 자체가 로드되지 않는다. 모르는 값은 `stub`(경고 로그).
+- **운영은 모델 준비 전까지 `stub` 유지.** 운영에서 `tfidf`로 바꾸려면 litcut 운영 DB용 메타데이터·이웃 테이블과 모델 아티팩트 배포가 먼저 필요하다. 연결만으로 운영 추천을 켜지 않는다.
+- limit: 어댑터가 1~50으로 잘라서 넘긴다(Provider는 51 이상을 DB·모델 접근 전에 거부).
+- ID: Provider가 준 `contentId`·`anchorContentId`(문자열)를 `Number.isSafeInteger`로 확인해 숫자로 바꾼다. 범위를 넘거나 숫자가 아닌 항목은 버리고 개수만 경고 로그로 남긴다. 제외·중복 판정은 숫자 기준.
+- Provider 결과: 모델 파일 없음·유효 기록 없음 → `[]`(섹션 EMPTY, 기록이 없는 사용자는 호출 없이 RECORD_REQUIRED). 체크섬 불일치·JSON 손상·DB 연결 실패 → throw(그 섹션만 ERROR, 오류 코드만 로그).
 
 호출 측이 하는 일: MOVIE·DRAMA를 각각 호출해 score순으로 합치고, 1위 결과의 anchor(PEOPLE은 anchor+인물)를 섹션 근거로 정해 같은 근거 결과만 쓴다. 그다음 OTT·애니·제목 필터를 거쳐 3개 미만이면 INSUFFICIENT로 숨긴다. 결과가 `[]`이면 excludeAnchorContentIds 없이 한 번 더 호출한다.
 

@@ -270,10 +270,10 @@ test('similarByGroup contract: argument checks, bad rows dropped, exclusions enf
     },
   });
   const rows = await call({ userId: '7', contentType: 'DRAMA', group: 'STORY', limit: 10, excludeContentIds: ['7'], excludeAnchorContentIds: ['8'] });
-  assert.deepEqual(rows.map((r) => [r.contentId, r.anchorTitle]), [['4', '무빙'], ['3', '무빙']]);
+  assert.deepEqual(rows.map((r) => [r.contentId, r.anchorContentId, r.anchorTitle]), [[4, 1, '무빙'], [3, 1, '무빙']], 'IDs come back as numbers');
   await assert.rejects(call({ userId: '7', contentType: 'DRAMA', group: 'CAST', limit: 10 }), /group must be/);
   await assert.rejects(call({ userId: '7', contentType: 'BOTH', group: 'STORY', limit: 10 }), /contentType/);
-  await assert.rejects(call({ userId: '7', contentType: 'DRAMA', group: 'STORY', limit: 0 }), /limit/);
+  await assert.rejects(call({ userId: '7', contentType: 'DRAMA', group: 'STORY', limit: 1.5 }), /limit must be an integer/);
   assert.deepEqual(await getSimilarByGroup({ userId: 7, contentType: 'MOVIE', group: 'PEOPLE', limit: 5 }), [], 'stub');
 });
 
@@ -409,4 +409,47 @@ test('production mapping: 1796 counts as Netflix without a mapping row; OTTs wit
   assert.equal((await ott.resolveUserOtts(['7'])).applied, false, 'Laftel only: unfiltered');
   const mixed = await ott.resolveUserOtts(['7', '1']);
   assert.deepEqual([mixed.applied, mixed.ottIds, mixed.tmdbProviderIds], [true, ['1'], [8]]);
+});
+
+// Provider behaviours of services/tasteScores.js (feat/tfidf-pipeline), reproduced with fakes:
+// no model file / no valid records -> []; checksum mismatch / broken JSON / DB down -> throw.
+const providerWorld = () => {
+  const contents = [card(1, 'DRAMA', { title: '무빙' }), ...[81, 82, 83, 84].map((id) => card(id))];
+  const contentOtt = Object.fromEntries([81, 82, 83, 84].map((id) => [id, ['1']]));
+  return makeWorld({ contents, recorded: [1], contentOtt, onboarding: completed({ genreIds: [] }) });
+};
+const withProvider = (world, provider) => service(world, {
+  getSimilarByGroup: createSimilarByGroup(provider, { warn: () => {} }),
+});
+
+test('provider [] (no model file, no valid records): record sections EMPTY; no records at all: RECORD_REQUIRED without a call', async () => {
+  let calls = 0;
+  const empty = { async getSimilarByGroup() { calls += 1; return []; } };
+  const view = await withProvider(providerWorld(), empty).getExploreView({ userId: '7' });
+  assert.deepEqual(view.sections.slice(1, 4).map((s) => s.status), ['EMPTY', 'EMPTY', 'EMPTY']);
+  assert.ok(calls > 0);
+
+  calls = 0;
+  const noRecords = makeWorld({ recorded: [], onboarding: completed({ genreIds: [] }) });
+  const fresh = await withProvider(noRecords, empty).getExploreView({ userId: '7' });
+  assert.deepEqual(fresh.sections.slice(1, 4).map((s) => s.status), ['RECORD_REQUIRED', 'RECORD_REQUIRED', 'RECORD_REQUIRED']);
+  assert.equal(calls, 0, 'the provider is not asked for a user without records');
+});
+
+test('provider throws (checksum mismatch, broken JSON, DB down): only that section is ERROR', async () => {
+  for (const error of [new Error('TFIDF_MODEL_CHECKSUM_MISMATCH'), new SyntaxError('Unexpected end of JSON input'), Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })]) {
+    const rows = [82, 83, 84].map((contentId, i) => ({ contentId: String(contentId), score: 0.9 - i / 10, anchorContentId: '1', anchorTitle: '무빙', reasonDetail: { keywords: ['초능력'] } }));
+    const provider = {
+      async getSimilarByGroup({ group }) {
+        if (group === 'PEOPLE') throw error;
+        return group === 'STORY' ? rows : [];
+      },
+    };
+    const view = await withProvider(providerWorld(), provider).getExploreView({ userId: '7' });
+    assert.deepEqual(view.sections.map((s) => [s.key, s.status]), [
+      ['ONBOARDING_GENRE', 'ONBOARDING_REQUIRED'], ['RECORD_PEOPLE', 'ERROR'], ['RECORD_STORY', 'OK'], ['RECORD_GENRE', 'EMPTY'], ['RECORD_EMOTION', 'EMPTY'],
+    ], error.message);
+    assert.deepEqual(view.sections[2].items.map((i) => i.contentId), [82, 83, 84], 'string IDs from the provider match DB cards');
+    assert.equal(view.sections[2].items[0].reason, '#초능력');
+  }
 });

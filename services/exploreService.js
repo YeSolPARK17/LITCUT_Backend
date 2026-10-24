@@ -275,12 +275,13 @@ const createExploreService = ({
     const personKey = (row) => String(row.reasonDetail?.personId ?? row.reasonDetail?.personName);
     const chosen = results.filter((row) => row.anchorContentId === top.anchorContentId
       && (group !== 'PEOPLE' || personKey(row) === personKey(top)));
-    const detailById = new Map(chosen.map((row) => [row.contentId, row.reasonDetail]));
+    // getSimilarByGroup returns numeric IDs; DB rows may carry them as strings.
+    const detailById = new Map(chosen.map((row) => [String(row.contentId), row.reasonDetail]));
     const cards = await repository.getCardsByIds(chosen.map((row) => row.contentId));
     const items = await finalize(ctx, cards, { reasonOf: (row) => similarReason[group](detailById.get(String(row.content_id))) });
     if (!items) return section({ key, status: SECTION_STATUS.INSUFFICIENT });
 
-    ctx.usedAnchors.add(top.anchorContentId);
+    ctx.usedAnchors.add(String(top.anchorContentId));
     const vars = { work: top.anchorTitle, person: top.reasonDetail?.personName, genre: top.reasonDetail?.genreNames?.[0] };
     return section({
       key,
