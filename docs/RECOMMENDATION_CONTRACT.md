@@ -43,7 +43,10 @@ getSimilarByGroup({ userId, contentType, group, limit, excludeContentIds, exclud
 - `SIMILARITY_PROVIDER=stub|tfidf`(기본 `stub`). 모르는 값은 `stub`(경고 로그). `stub`이면 TF-IDF 모듈(`services/tasteScores.js`)을 로드하지도 초기화하지도 않는다.
 - 수명주기(2026-10-25, Provider `feat/tfidf-pipeline` `2332b09` 기준):
   - 시작: `app.js`가 DB 확인 뒤, **listen 전에** `initializeSimilarityProvider()`를 await한다. `tfidf`면 `require('./tasteScores')` 후 `initializeProvider()`를 한 번 호출한다(최대 30초).
-  - 시작 로그 한 줄: `Similarity provider: stub` / `Similarity provider: tfidf ready` / `Similarity provider: tfidf failed(오류 코드)`.
+  - **tfidf ready 판단은 `getProviderStatus().ready` 기준**(2026-10-25, Provider `34376a8`). `initializeProvider()`가 성공해도 `ready !== true`면 준비 안 됨으로 보고 초기화 실패와 똑같이 stub처럼 동작한다(모델 누락을 정상 준비로 표시하지 않기 위해). 상태 코드: `READY`, `NOT_INITIALIZED`, `MODEL_NOT_FOUND`, `MODEL_INVALID`, `DB_UNAVAILABLE`(형식이 다른 값은 `UNKNOWN`). 상태 확인은 시작 시 1회, 재시도 없음.
+  - `getProviderStatus`가 없는 옛 Provider는 `initializeProvider()` 성공만으로 ready로 보고 경고 로그(`similarity_provider_status_unavailable`)를 남긴다.
+  - 시작 로그 한 줄: `Similarity provider: stub` / `tfidf ready` / `tfidf not ready (상태 코드)` / `tfidf failed(오류 코드)`.
+  - `/health` 응답의 `similarityProvider`: `stub` / `ready` / `not_ready:코드`(초기화 전 `not_ready:NOT_INITIALIZED`, 초기화 예외는 그 오류 코드). 상태 코드만 내리고 비밀값·경로는 없다. 서버 자체는 정상이므로 `status`는 항상 `ok`.
   - 준비 전(초기화 중) 요청: 어댑터가 stub처럼 `[]`를 돌려 기록 기반 섹션이 EMPTY. listen 전에 await하므로 정상 기동에서는 생기지 않는다.
   - **초기화 실패(시간 초과 포함): 서버는 정상 기동한다.** 경고 로그(`similarity_provider_init_failed`, 오류 코드만)를 남기고 어댑터는 stub처럼 동작(기록 기반 섹션 EMPTY, ERROR 아님). 다른 API는 영향 없음.
   - **실패 후 재시도는 하지 않는다. 복구는 서버 재시작.**

@@ -73,12 +73,14 @@ test('a provider error is logged with its code only and rethrown (the section be
 });
 
 // A fake TF-IDF module: initializeProvider/closeProvider counted, getSimilarByGroup returns one row.
-const fakeTfidf = ({ initialize = async () => {}, close = async () => {} } = {}) => {
+const fakeTfidf = ({ initialize = async () => {}, close = async () => {}, status } = {}) => {
   const calls = { load: 0, init: 0, close: 0, get: 0 };
   const module = {
     initializeProvider: async () => { calls.init += 1; return initialize(); },
     closeProvider: async () => { calls.close += 1; return close(); },
     getSimilarByGroup: async (args) => { calls.get += 1; return realisticProvider([row('5', 0.9)]).getSimilarByGroup(args); },
+    // Default: ready (the current provider); status: false leaves the function out (an older one).
+    ...(status !== false && { getProviderStatus: () => { calls.status = (calls.status || 0) + 1; return status || { ready: true, code: 'READY' }; } }),
   };
   return { calls, providers: { stub: () => ({ getSimilarByGroup: async () => [] }), tfidf: () => { calls.load += 1; return module; } } };
 };
@@ -116,7 +118,7 @@ test('tfidf: initialized once before use; requests before ready get the stub (EM
   assert.equal((await call(request())).length > 0, true);
   assert.deepEqual(logs, ['Similarity provider: tfidf ready']);
   await provider.close();
-  assert.deepEqual(fake.calls, { load: 1, init: 1, close: 1, get: 1 });
+  assert.deepEqual(fake.calls, { load: 1, init: 1, close: 1, get: 1, status: 1 });
 });
 
 test('tfidf init failure: logged with the code only, stays on the stub, no retry', async () => {
@@ -155,4 +157,52 @@ test('the provider is resolved on the first call, not when the adapter is create
   assert.equal(resolved, 0);
   await call(request());
   assert.equal(resolved, 1);
+});
+
+test('getProviderStatus decides readiness once after initializeProvider: only ready=true serves tfidf', async () => {
+  const cases = [
+    [{ ready: true, code: 'READY' }, 'ready', 'Similarity provider: tfidf ready', 'ready'],
+    [{ ready: false, code: 'MODEL_NOT_FOUND', modelVersion: null }, 'not_ready', 'Similarity provider: tfidf not ready (MODEL_NOT_FOUND)', 'not_ready:MODEL_NOT_FOUND'],
+    [{ ready: false, code: 'MODEL_INVALID' }, 'not_ready', 'Similarity provider: tfidf not ready (MODEL_INVALID)', 'not_ready:MODEL_INVALID'],
+    [{ ready: false, code: 'DB_UNAVAILABLE' }, 'not_ready', 'Similarity provider: tfidf not ready (DB_UNAVAILABLE)', 'not_ready:DB_UNAVAILABLE'],
+    [{ ready: false, code: 'NOT_INITIALIZED' }, 'not_ready', 'Similarity provider: tfidf not ready (NOT_INITIALIZED)', 'not_ready:NOT_INITIALIZED'],
+    [{ ready: 'yes', code: 'READY' }, 'not_ready', 'Similarity provider: tfidf not ready (READY)', 'not_ready:READY'],
+    [{ ready: false, code: 'path C:/x password=y' }, 'not_ready', 'Similarity provider: tfidf not ready (UNKNOWN)', 'not_ready:UNKNOWN'],
+  ];
+  for (const [providerStatus, state, line, health] of cases) {
+    const fake = fakeTfidf({ status: providerStatus });
+    const { provider, logs, warnings, call } = lifecycle({ SIMILARITY_PROVIDER: 'tfidf' }, fake);
+    assert.equal(provider.health(), 'not_ready:NOT_INITIALIZED', 'before initialize()');
+    assert.equal((await provider.initialize()).state, state);
+    await provider.initialize();
+    assert.deepEqual(logs, [line]);
+    assert.equal(provider.health(), health);
+    const rows = await call(request());
+    if (state === 'ready') {
+      assert.equal(rows.length, 1);
+    } else {
+      assert.deepEqual(rows, [], 'not ready: like the stub (record sections EMPTY)');
+      assert.equal(fake.calls.get, 0);
+      assert.deepEqual(warnings.map(([event]) => event), ['similarity_provider_not_ready']);
+    }
+    assert.equal(fake.calls.status, 1, 'checked once');
+    assert.equal(fake.calls.init, 1);
+  }
+});
+
+test('an older provider without getProviderStatus: initializeProvider success means ready, with a warning', async () => {
+  const fake = fakeTfidf({ status: false });
+  const { provider, logs, warnings } = lifecycle({ SIMILARITY_PROVIDER: 'tfidf' }, fake);
+  assert.equal((await provider.initialize()).state, 'ready');
+  assert.deepEqual(logs, ['Similarity provider: tfidf ready']);
+  assert.deepEqual(warnings, [['similarity_provider_status_unavailable', { provider: 'tfidf' }]]);
+  assert.equal(provider.health(), 'ready');
+});
+
+test('health: stub, and initialization failures as not_ready:CODE', async () => {
+  const stub = lifecycle({}, fakeTfidf());
+  assert.equal(stub.provider.health(), 'stub');
+  const failed = lifecycle({ SIMILARITY_PROVIDER: 'tfidf' }, fakeTfidf({ initialize: async () => { throw new Error('TFIDF_DB_UNAVAILABLE'); } }));
+  await failed.provider.initialize();
+  assert.equal(failed.provider.health(), 'not_ready:TFIDF_DB_UNAVAILABLE');
 });

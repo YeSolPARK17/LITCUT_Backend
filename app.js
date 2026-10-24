@@ -10,7 +10,7 @@ const contentRoutes = require('./routes/contentRoutes');
 const errorResponse = require('./utils/errorResponse');
 const { logException, requestLogger } = require('./utils/logger');
 const { errorCode, redactText } = require('./utils/redact');
-const { initializeSimilarityProvider, closeSimilarityProvider } = require('./services/similarByGroup');
+const { initializeSimilarityProvider, closeSimilarityProvider, similarityProviderHealth } = require('./services/similarByGroup');
 
 const app = express();
 
@@ -153,6 +153,9 @@ app.get('/health', (req, res) => {
   res.json({
     status: 'ok',
     message: 'LITCUT backend is running',
+    // stub | ready | not_ready:CODE (the server itself is fine either way; record-based explore
+    // sections are EMPTY unless ready).
+    similarityProvider: similarityProviderHealth(),
   });
 });
 

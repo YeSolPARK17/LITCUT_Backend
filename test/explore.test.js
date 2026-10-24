@@ -514,7 +514,7 @@ test('prevTitleIds reach the titles: an excluded header title is replaced when a
   assert.match(view.header.title, /님께 추천$/);
 });
 
-test('tfidf provider not ready or failed to initialize: record sections EMPTY (not ERROR), the rest unchanged', async () => {
+test('tfidf provider not ready, failed to initialize or not ready by status: record sections EMPTY (not ERROR), the rest unchanged', async () => {
   const { createSimilarityProvider } = require('../services/similarByGroup');
   const tfidf = (initialize) => ({
     initializeProvider: initialize,
@@ -524,7 +524,10 @@ test('tfidf provider not ready or failed to initialize: record sections EMPTY (n
   const notReady = createSimilarityProvider({ env: { SIMILARITY_PROVIDER: 'tfidf' }, providers: { stub: () => ({ getSimilarByGroup: async () => [] }), tfidf: () => tfidf(async () => {}) }, ...quiet });
   const failed = createSimilarityProvider({ env: { SIMILARITY_PROVIDER: 'tfidf' }, providers: { stub: () => ({ getSimilarByGroup: async () => [] }), tfidf: () => tfidf(async () => { throw new Error('TFIDF_MODEL_POINTER_MISSING'); }) }, ...quiet });
   await failed.initialize();
-  for (const provider of [notReady, failed]) {
+  // Initialized, but getProviderStatus() says the model is missing.
+  const modelMissing = createSimilarityProvider({ env: { SIMILARITY_PROVIDER: 'tfidf' }, providers: { stub: () => ({ getSimilarByGroup: async () => [] }), tfidf: () => ({ ...tfidf(async () => {}), getProviderStatus: () => ({ ready: false, code: 'MODEL_NOT_FOUND' }) }) }, ...quiet });
+  await modelMissing.initialize();
+  for (const provider of [notReady, failed, modelMissing]) {
     const world = makeWorld({ recorded: [1], onboarding: completed({ genreIds: [] }) });
     const view = await service(world, { getSimilarByGroup: createSimilarByGroup(null, { resolveProvider: provider.current, warn: () => {} }) }).getExploreView({ userId: '7' });
     assert.equal(view.recordStatus, 'HAS_RECORDS');

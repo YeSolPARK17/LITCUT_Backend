@@ -6,8 +6,10 @@
 //   stub  -> always [] (the sections are EMPTY). Production stays on stub until the TF-IDF
 //            metadata/neighbor tables and the model artifacts exist there.
 //   tfidf -> Codex's services/tasteScores.js. app.js awaits initializeSimilarityProvider() before
-//            listening; until it is ready, and for good when it failed (no retry: restart to
-//            recover), the stub answers. With stub the module is never loaded.
+//            listening: initializeProvider(), then getProviderStatus().ready decides (a missing
+//            model initializes fine but is not ready). Until it is ready, and for good when it
+//            failed or is not ready (checked once, no retry: restart to recover), the stub
+//            answers. With stub the module is never loaded.
 const { logWarning } = require('../utils/logger');
 const { errorCode } = require('../utils/redact');
 
@@ -98,6 +100,9 @@ const providerErrorCode = (error) => {
 
 // Initialization longer than this counts as failed (the server starts on the stub).
 const INITIALIZE_TIMEOUT_MS = 1000 * 30;
+// getProviderStatus().code: NOT_INITIALIZED, READY, MODEL_NOT_FOUND, MODEL_INVALID, DB_UNAVAILABLE.
+// Anything not code-shaped is reported as UNKNOWN.
+const statusCode = (status) => (typeof status?.code === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(status.code) ? status.code : 'UNKNOWN');
 
 // The provider named by SIMILARITY_PROVIDER and its lifecycle. An unknown name falls back to the
 // stub (with a warning) so a typo cannot turn on an unready provider.
@@ -144,6 +149,19 @@ const createSimilarityProvider = ({
           timer.unref?.();
         });
         if (typeof loaded?.initializeProvider === 'function') await Promise.race([loaded.initializeProvider(), timeout]);
+        if (typeof loaded?.getProviderStatus === 'function') {
+          const providerStatus = await loaded.getProviderStatus();
+          if (providerStatus?.ready !== true) {
+            state = 'not_ready';
+            failureCode = statusCode(providerStatus);
+            warn('similarity_provider_not_ready', { provider: name, code: failureCode });
+            log(`Similarity provider: ${name} not ready (${failureCode})`);
+            return status();
+          }
+        } else {
+          // An older provider: initializeProvider() succeeding is all there is to go on.
+          warn('similarity_provider_status_unavailable', { provider: name });
+        }
         state = 'ready';
         log(`Similarity provider: ${name} ready`);
       } catch (error) {
@@ -176,10 +194,16 @@ const createSimilarityProvider = ({
     }
   };
 
-  // { provider: 'stub' | 'tfidf', state: 'stub' | 'pending' | 'ready' | 'failed', code }
+  // { provider: 'stub' | 'tfidf', state: 'stub' | 'pending' | 'ready' | 'failed' | 'not_ready', code }
   const status = () => ({ provider: name, state, code: failureCode });
 
-  return { initialize, current, close, status };
+  // For /health: 'stub' | 'ready' | 'not_ready:CODE' (codes only, nothing else about the provider).
+  const health = () => {
+    if (state === 'stub' || state === 'ready') return state;
+    return `not_ready:${state === 'pending' ? 'NOT_INITIALIZED' : failureCode}`;
+  };
+
+  return { initialize, current, close, status, health };
 };
 
 const defaultProvider = createSimilarityProvider();
@@ -219,4 +243,5 @@ module.exports = {
   initializeSimilarityProvider: defaultProvider.initialize,
   closeSimilarityProvider: defaultProvider.close,
   similarityProviderStatus: defaultProvider.status,
+  similarityProviderHealth: defaultProvider.health,
 };
