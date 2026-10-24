@@ -46,7 +46,7 @@ getSimilarByGroup({ userId, contentType, group, limit, excludeContentIds, exclud
   - **tfidf ready 판단은 `getProviderStatus().ready` 기준**(2026-10-25, Provider `34376a8`). `initializeProvider()`가 성공해도 `ready !== true`면 준비 안 됨으로 보고 초기화 실패와 똑같이 stub처럼 동작한다(모델 누락을 정상 준비로 표시하지 않기 위해). 상태 코드: `READY`, `NOT_INITIALIZED`, `MODEL_NOT_FOUND`, `MODEL_INVALID`, `DB_UNAVAILABLE`(형식이 다른 값은 `UNKNOWN`). 상태 확인은 시작 시 1회, 재시도 없음.
   - `getProviderStatus`가 없는 옛 Provider는 `initializeProvider()` 성공만으로 ready로 보고 경고 로그(`similarity_provider_status_unavailable`)를 남긴다.
   - 시작 로그 한 줄: `Similarity provider: stub` / `tfidf ready` / `tfidf not ready (상태 코드)` / `tfidf failed(오류 코드)`.
-  - `/health` 응답의 `similarityProvider`: `stub` / `ready` / `not_ready:코드`(초기화 전 `not_ready:NOT_INITIALIZED`, 초기화 예외는 그 오류 코드). 상태 코드만 내리고 비밀값·경로는 없다. 서버 자체는 정상이므로 `status`는 항상 `ok`.
+  - `/health` 응답의 `similarityProvider`: `available`(준비됨) / `unavailable`(준비 안 됨·초기화 실패·초기화 전) / `disabled`(stub). `/health`는 인증 없이 열려 있으므로 엔진 이름과 상태 코드는 내리지 않는다. 원인 코드는 시작 로그(`Similarity provider: tfidf not ready (MODEL_NOT_FOUND)` 등)와 경고 로그에서 본다. 서버 자체는 정상이므로 `status`는 항상 `ok`.
   - 준비 전(초기화 중) 요청: 어댑터가 stub처럼 `[]`를 돌려 기록 기반 섹션이 EMPTY. listen 전에 await하므로 정상 기동에서는 생기지 않는다.
   - **초기화 실패(시간 초과 포함): 서버는 정상 기동한다.** 경고 로그(`similarity_provider_init_failed`, 오류 코드만)를 남기고 어댑터는 stub처럼 동작(기록 기반 섹션 EMPTY, ERROR 아님). 다른 API는 영향 없음.
   - **실패 후 재시도는 하지 않는다. 복구는 서버 재시작.**
@@ -62,7 +62,10 @@ getSimilarByGroup({ userId, contentType, group, limit, excludeContentIds, exclud
 
 호출 측이 하는 일: MOVIE·DRAMA를 각각 호출해 score순으로 합친다. STORY·GENRE는 1위 결과의 anchor를 섹션 근거로 정해 같은 근거 결과만 쓴다. PEOPLE은 limit 50으로 받아 (anchorContentId, personId) 묶음으로 모으고, 3개 이상인 묶음 중 score 합이 가장 큰 묶음(같으면 더 높은 첫 결과)을 쓴다. 필터 뒤 3개 미만이면 다음 묶음(최대 3묶음)을 시도하고, 3개 이상 묶음이 없을 때만 INSUFFICIENT다(2026-10-25, Provider 정렬 계약은 그대로).
 
-근거 작품 배분(2026-10-25): 섹션마다 앞 섹션이 쓰지 않은 근거 작품을 우선한다. 앞 섹션 근거를 뺀 호출(excludeAnchorContentIds)과 빼지 않은 호출을 함께 해서, 뺀 쪽의 1위 점수가 빼지 않은 쪽 1위 점수의 `EXPLORE_ANCHOR_REUSE_RATIO`(기본 0.7) 미만이면, 또는 뺀 쪽이 비면 앞 섹션과 같은 근거를 그대로 쓴다. 같은 근거를 다시 쓴 섹션 수만 경고 로그(`explore_anchor_reused`, count)로 남긴다. 잘못된 설정값은 0.7로 돌아가고 경고 로그를 남긴다. 그다음 OTT·애니·제목 필터를 거쳐 3개 미만이면 INSUFFICIENT로 숨긴다. 결과가 `[]`이면 excludeAnchorContentIds 없이 한 번 더 호출한다.
+근거 작품 배분(2026-10-25): 섹션마다 앞 섹션이 쓰지 않은 근거 작품을 우선하고, 그런 근거의 결과가 없을 때만 앞 섹션 근거를 다시 쓴다(기본 동작). `EXPLORE_ANCHOR_REUSE_RATIO`(0~1)를 설정하면 **RECORD_STORY에만** 추가 규칙이 켜진다: 앞 섹션 근거를 뺀 호출과 빼지 않은 호출을 함께 해서, 뺀 쪽 1위 점수가 빼지 않은 쪽 1위 점수의 그 비율 미만이면 앞 섹션 근거를 그대로 쓴다. 같은 근거를 다시 쓴 섹션 수만 경고 로그(`explore_anchor_reused`, count)로 남긴다.
+- **기본은 꺼짐(값 없음).** STORY 흔한 키워드("대한민국", "서울", "소설 원작" 등) 문제가 해결된 뒤 켠다. 시험(2026-10-25)에서 0.7은 17번은 나아졌지만 19번은 흔한 키워드로 점수가 높은 〈기생충〉으로 바뀌어 나빠졌다.
+- 계약상 score는 같은 호출 안에서만 비교하는데 이 규칙은 **서로 다른 호출의 점수를 비교**한다. 기준값은 시험 후 정한다.
+- 잘못된 값은 꺼짐으로 처리하고 경고 로그(`explore_anchor_reuse_ratio_invalid`)를 남긴다.
 
 similarByGroup.js가 계약을 어긴 행(점수 범위 밖, anchor 누락, 자기 자신, 중복)은 버리고 경고 로그를 남긴다. 테스트: `test/explore.test.js`의 contract 테스트.
 

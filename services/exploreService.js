@@ -44,17 +44,19 @@ const SIMILAR_LIMIT = 30;
 const PEOPLE_LIMIT = 50;
 // At most this many PEOPLE groups are tried when the OTT/title filter leaves a group short.
 const MAX_PEOPLE_GROUPS = 3;
-// A record section moves to an anchor not used by an earlier section only while its top score stays
-// at or above this share of the best top score (any anchor); below it, the earlier anchor is reused.
-// EXPLORE_ANCHOR_REUSE_RATIO overrides it (0..1; 0 always moves, 1 only on a tie).
-const DEFAULT_ANCHOR_REUSE_RATIO = 0.7;
-// An invalid value falls back to the default with a warning (a typo must not stop the server).
+// Anchor reuse, RECORD_STORY only and off by default: with EXPLORE_ANCHOR_REUSE_RATIO set (0..1),
+// STORY moves to an anchor not used by an earlier section only while its top score stays at or
+// above that share of the best top score (any anchor); below it, the earlier anchor is reused.
+// Off (unset): an unused anchor whenever one has results, as before. Turn it on only after the
+// common STORY keyword problem is fixed; it compares the top scores of two calls, so the value is
+// to be set from a trial. An invalid value keeps it off, with a warning.
+const ANCHOR_REUSE_SECTIONS = new Set(['RECORD_STORY']);
 const anchorReuseRatioFrom = (value, warn) => {
-  if (value === undefined || value === null || String(value).trim() === '') return DEFAULT_ANCHOR_REUSE_RATIO;
+  if (value === undefined || value === null || String(value).trim() === '') return null;
   const ratio = Number(value);
   if (Number.isFinite(ratio) && ratio >= 0 && ratio <= 1) return ratio;
-  warn('explore_anchor_reuse_ratio_invalid', { fallback: DEFAULT_ANCHOR_REUSE_RATIO });
-  return DEFAULT_ANCHOR_REUSE_RATIO;
+  warn('explore_anchor_reuse_ratio_invalid', { fallback: 'off' });
+  return null;
 };
 // Preferred genres tried for the genre section.
 const MAX_GENRES_TRIED = 3;
@@ -312,8 +314,8 @@ const createExploreService = ({
   // name it. STORY/GENRE: the anchor of the best result. PEOPLE: results grouped by (anchor, person);
   // among the groups of 3 or more, the one with the highest score sum (ties: the one with the
   // better first result); no such group -> INSUFFICIENT. Anchors used by earlier sections are
-  // avoided while the section's top score stays at or above anchorReuseRatio of the best top score
-  // over all anchors; otherwise (or when nothing else is left) the earlier anchor is reused.
+  // avoided when another anchor has results; with anchorReuseRatio on, RECORD_STORY also reuses
+  // the earlier anchor when the other one's top score falls below that share of the best.
   const buildRecordGroup = async (ctx, key, group) => {
     if (!ctx.hasRecords) return section({ key, status: SECTION_STATUS.RECORD_REQUIRED, emptyMessage: ctx.recordRequiredMessage });
 
@@ -336,6 +338,10 @@ const createExploreService = ({
 
     const results = await withSectionTimeout((async () => {
       if (!ctx.usedAnchors.size) return ask([]);
+      if (anchorReuseRatio === null || !ANCHOR_REUSE_SECTIONS.has(key)) {
+        const fresh = await ask([...ctx.usedAnchors]);
+        return fresh.length ? fresh : ask([]);
+      }
       const [fresh, any] = await Promise.all([ask([...ctx.usedAnchors]), ask([])]);
       if (!fresh.length) return any;
       return any.length && fresh[0].score < anchorReuseRatio * any[0].score ? any : fresh;
