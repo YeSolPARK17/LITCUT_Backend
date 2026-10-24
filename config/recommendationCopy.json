@@ -198,7 +198,7 @@
         },
         {
           "id": "explore.recordGenre.2",
-          "template": "〈{work}〉{work|과와} 같은 {genre} 작품"
+          "template": "{genre} 좋아하신다면 이 작품도"
         },
         {
           "id": "explore.recordGenre.3",
@@ -222,7 +222,7 @@
         },
         {
           "id": "explore.recordEmotion.3",
-          "template": "또 한 번 {emotion}{emotion|을를} 느끼고 싶다면"
+          "template": "{emotion}{emotion|이가} 오래 남았던 〈{work}〉처럼"
         },
         {
           "id": "explore.recordEmotion.4",
