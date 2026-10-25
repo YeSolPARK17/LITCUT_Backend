@@ -17,10 +17,14 @@ const verifier = (reply, { env = ENV, calls = [] } = {}) => createProviderVerifi
 const ok = (profile) => () => response(200, { resultcode: '00', message: 'success', response: profile });
 const rejectsWith = (promise, code) => assert.rejects(promise, (e) => e.code === code);
 
-test('a valid token gives response.id; the email in the profile is not used', async () => {
+test('a valid token gives response.id and the profile email', async () => {
   const calls = [];
   const identity = await verifier(ok({ id: 'naver-app-scoped-id', email: 'user@naver.test', nickname: 'n' }), { calls }).verify('NAVER', { accessToken: 'AAAA.token' });
-  assert.deepEqual(identity, { providerUserId: 'naver-app-scoped-id', email: null });
+  assert.deepEqual(identity, { providerUserId: 'naver-app-scoped-id', email: 'user@naver.test' });
+  for (const email of [undefined, '', 'not-an-email', 12, `${'a'.repeat(250)}@x.test`]) {
+    assert.equal((await verifier(ok({ id: 'x', email })).verify('NAVER', { accessToken: 't' })).email, null, String(email));
+  }
+  assert.equal((await verifier(ok({ id: 'x', email: ' padded@naver.test ' })).verify('NAVER', { accessToken: 't' })).email, 'padded@naver.test');
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'https://openapi.naver.com/v1/nid/me');
   assert.equal(calls[0].options.headers.Authorization, 'Bearer AAAA.token');
@@ -80,26 +84,31 @@ const fixture = () => {
   return { repo, service, signup };
 };
 
-test('Naver: new id -> socialSignupToken -> signup; next login gets tokens; no email stored', async () => {
+test('Naver: new id -> socialSignupToken -> signup stores the email; next login gets tokens', async () => {
   const f = fixture();
-  const pending = await f.service.social('NAVER', { identity: 'nv1' });
+  const pending = await f.service.social('NAVER', { identity: 'nv1', email: 'nv@naver.test' });
   assert.equal(pending.requiresSignup, true);
   assert.deepEqual(pending.requiredFields, ['nickname']);
   assert.ok((await f.service.socialSignup({ socialSignupToken: pending.socialSignupToken, nickname: 'naver-user' })).accessToken);
-  assert.equal(f.repo.state.users[0].email ?? null, null);
+  assert.equal(f.repo.state.users[0].email, 'nv@naver.test');
   assert.deepEqual(f.repo.state.social.map((s) => [s.provider, s.provider_user_id]), [['NAVER', 'nv1']]);
   assert.ok((await f.service.social('NAVER', { identity: 'nv1' })).accessToken);
 });
 
-test('Naver and Kakao are separate identities; Naver never gets 409 (no verified email)', async () => {
+test('Naver: an email used by another member -> 409 EMAIL_ALREADY_REGISTERED, no grant; ids stay separate from Kakao', async () => {
   const f = fixture();
   await f.signup('KAKAO', 'same-number', 'same@mail.test');
-  // A Naver id equal to a Kakao id is a different identity; even with the same email (the real
-  // verifier never passes one) there is no 409 and the email is left out like Kakao's clash rule.
-  await f.signup('NAVER', 'same-number', 'same@mail.test');
-  assert.equal(f.repo.state.users.length, 2);
-  assert.equal(f.repo.state.users[1].email, null);
+  const grants = Object.keys(f.repo.state.grants).length;
+  await assert.rejects(f.service.social('NAVER', { identity: 'nv1', email: 'same@mail.test' }), (e) => e.status === 409
+    && e.code === 'EMAIL_ALREADY_REGISTERED' && JSON.stringify(e.details) === JSON.stringify({ existingLoginMethods: ['KAKAO'] }));
+  assert.equal(Object.keys(f.repo.state.grants).length, grants);
+  // A Naver id equal to a Kakao id is a different identity; without an email clash it signs up.
+  await f.signup('NAVER', 'same-number', null);
   assert.deepEqual(f.repo.state.social.map((s) => s.provider), ['KAKAO', 'NAVER']);
+  // Kakao still signs up on a Naver member's email (email left out).
+  f.repo.state.users[1].email = 'naver@mail.test';
+  await f.signup('KAKAO', 'k2', 'naver@mail.test');
+  assert.equal(f.repo.state.users[2].email, null);
 });
 
 test('the existing-member listing includes NAVER for the Google 409', async () => {

@@ -19,6 +19,13 @@ const verifiedGoogleEmail = (payload) => {
   const email = payload.email.trim();
   return email.length <= 255 && /^[^\s@]+@[^\s@]+$/.test(email) ? email : null;
 };
+// Naver profile email (the account's contact address). Naver gives no verified flag; it is used
+// as the account email and for the same-email 409 by product decision (2026-10-26).
+const naverEmail = (email) => {
+  if (typeof email !== 'string') return null;
+  const value = email.trim();
+  return value.length <= 255 && /^[^\s@]+@[^\s@]+$/.test(value) ? value : null;
+};
 // google: an OAuth2Client (injectable for tests); now: ms clock for the exp re-check.
 const createProviderVerifier = ({ env = process.env, http = fetch, google = new OAuth2Client(), now = Date.now } = {}) => {
   const json = async (url, headers) => {
@@ -70,8 +77,8 @@ const createProviderVerifier = ({ env = process.env, http = fetch, google = new 
         });
         if (me?.resultcode !== '00' || typeof me.response?.id !== 'string' || !me.response.id) fail(401, 'INVALID_SOCIAL_CREDENTIAL');
         // response.id is unique per Naver application, so a token issued to another app maps to a
-        // different id. Naver gives no verified flag for the email, so it is not used (null).
-        return { providerUserId: me.response.id, email: null };
+        // different id. The email needs the "이메일 주소" item in the app's provided information.
+        return { providerUserId: me.response.id, email: naverEmail(me.response.email) };
       }
       fail(400, 'INVALID_PROVIDER');
     },

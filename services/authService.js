@@ -26,7 +26,7 @@ const profileUser = user => ({
 // Providers whose verified email may not create a second account: a new identity whose email an
 // active member already uses gets 409 EMAIL_ALREADY_REGISTERED (no automatic linking; the member
 // signs in the existing way and links). Kakao keeps its original behaviour (email left out).
-const EMAIL_CONFLICT_PROVIDERS = new Set(['GOOGLE']);
+const EMAIL_CONFLICT_PROVIDERS = new Set(['GOOGLE','NAVER']);
 const LOGIN_METHOD_ORDER = ['KAKAO','NAVER','GOOGLE','PHONE'];
 const createAuthService = ({ repository: repo, config, sms, verifier, clock = () => new Date() }) => {
   const expiry = seconds => new Date(clock().getTime() + seconds * 1000);

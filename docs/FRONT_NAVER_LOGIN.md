@@ -70,9 +70,10 @@ Content-Type: application/json
 ```
 
 보내는 값은 `accessToken` 하나다. 이메일·이름·네이버 ID를 따로 보내지 않는다(보내도 쓰지 않음).
-- 서버는 이 토큰으로 네이버 프로필 API를 호출한다. 회원 식별에는 네이버가 앱마다 따로 주는 `id`만 쓴다.
-- **네이버 이메일은 쓰지 않는다.** 저장하지 않고, 같은 이메일 확인(구글의 409)도 하지 않는다.
-- 네이버 계정과 카카오·구글 계정은 서로 다른 로그인 수단이다. 같은 사람이라도 자동으로 합쳐지지 않는다. 기존 계정에 연결하는 기능은 다음 단계에서 추가한다.
+- 서버는 이 토큰으로 네이버 프로필 API를 호출한다. 회원 식별은 네이버가 앱마다 따로 주는 `id`로 한다.
+- **네이버 이메일**(제공 정보 "이메일 주소")은 계정 이메일로 저장한다.
+- 그 이메일을 이미 다른 회원이 쓰고 있으면 구글과 같이 **409**를 준다(4-3).
+- 네이버 계정과 카카오·구글·이메일 계정은 자동으로 합쳐지지 않는다. 기존 계정에 연결하는 기능은 다음 단계에서 추가한다.
 
 **기존 회원(이 네이버 계정이 연결된 회원)**: 200, 카카오와 같은 토큰 응답.
 
@@ -85,6 +86,16 @@ Content-Type: application/json
 ```json
 { "requiresSignup": true, "socialSignupToken": "...", "expiresIn": 600, "requiredFields": ["nickname"] }
 ```
+
+### 4-3. 같은 이메일의 다른 계정이 있을 때 (409)
+
+```json
+{ "success": false, "code": "EMAIL_ALREADY_REGISTERED", "message": "EMAIL_ALREADY_REGISTERED", "existingLoginMethods": ["KAKAO"] }
+```
+
+- 안내 예: "이미 카카오로 가입된 이메일이에요. 카카오로 로그인해 주세요."
+- `existingLoginMethods` 값: `KAKAO` 카카오, `NAVER` 네이버, `GOOGLE` 구글, `EMAIL` 이메일, `PHONE` 휴대폰 번호.
+- 가입(4-2) 때도 같은 409가 올 수 있다. 로그인과 가입 사이에 같은 이메일로 다른 계정이 생긴 경우다.
 
 ### 4-2. 가입 (카카오·구글과 같은 API)
 
@@ -101,6 +112,7 @@ POST /api/auth/social/signup
 |---|---|---|---|
 | 401 | `INVALID_SOCIAL_CREDENTIAL` | 토큰 무효·만료, `accessToken` 없음·형식 오류 | 네이버 로그인을 다시 해서 새 토큰으로 재시도 |
 | 401 | `INVALID_LOGIN` | 연결된 회원이 비활성(탈퇴 등) | 로그인 실패 안내 |
+| 409 | `EMAIL_ALREADY_REGISTERED` | 4-3 | `existingLoginMethods`로 안내 |
 | 429 | `RATE_LIMITED` | 요청이 너무 많음 | 잠시 후 재시도 |
 | 503 | `SOCIAL_NOT_CONFIGURED` | 서버에 네이버 Client ID/Secret 미설정 | "잠시 후 다시 시도" (서버 담당자 확인) |
 | 503 | `SOCIAL_PROVIDER_UNAVAILABLE` | 네이버 서버 오류·응답 없음 | 잠시 후 재시도 |
@@ -110,11 +122,13 @@ POST /api/auth/social/signup
 - `INVALID_SOCIAL_GRANT`: 10분 만료 또는 이미 사용 → 로그인부터 다시
 - `INVALID_NICKNAME`
 - `NICKNAME_UNAVAILABLE`
+- `EMAIL_ALREADY_REGISTERED`(4-3)
 
 ## 6. 시험 체크리스트
 
 - [ ] 테스터로 등록된 네이버 계정으로 처음 로그인 → 닉네임 → 가입 → 온보딩
 - [ ] 같은 계정으로 다시 로그인 → 바로 토큰
+- [ ] 카카오로 가입한 계정과 같은 이메일의 네이버 계정으로 로그인 → 409 안내
 - [ ] 로그인 창에서 취소 → 아무 변화 없음
 - [ ] 로그아웃(`NaverIdLoginSDK.logout()` 포함) 후 다시 로그인
 - [ ] 테스터가 아닌 계정 → 네이버 화면에서 실패(검수 전 정상 동작)

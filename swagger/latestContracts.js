@@ -43,7 +43,8 @@ module.exports = spec => {
     example: { success: false, code: 'EMAIL_ALREADY_REGISTERED', message: 'EMAIL_ALREADY_REGISTERED', existingLoginMethods: ['KAKAO'] },
   };
   const naverLogin = spec.paths['/api/auth/social/naver'].post;
-  naverLogin.description = '네이버 로그인 SDK가 준 accessToken을 서버에서 네이버 프로필 API(/v1/nid/me)로 검증합니다. 회원 식별은 네이버가 애플리케이션마다 따로 발급하는 response.id입니다. 네이버 이메일은 인증 여부를 알 수 없어 쓰지 않습니다(저장·이메일 충돌 확인 없음). 연결된 활성 회원은 Tokens, 처음이면 requiresSignup=true와 socialSignupToken(이후 POST /api/auth/social/signup, 카카오와 같은 흐름).';
+  naverLogin.description = '네이버 로그인 SDK가 준 accessToken을 서버에서 네이버 프로필 API(/v1/nid/me)로 검증합니다. 회원 식별은 네이버가 애플리케이션마다 따로 발급하는 response.id입니다. 네이버 프로필 이메일(제공 정보 「이메일 주소」)을 계정 이메일로 씁니다. 연결된 활성 회원은 Tokens, 처음이면 requiresSignup=true와 socialSignupToken(이후 POST /api/auth/social/signup, 카카오와 같은 흐름). 새 네이버 계정의 이메일을 다른 활성 회원이 이미 쓰면 구글과 같이 409 EMAIL_ALREADY_REGISTERED와 existingLoginMethods를 반환합니다(자동 연결 없음).';
+  naverLogin.responses['409'] = { description: 'EMAIL_ALREADY_REGISTERED: 네이버 이메일을 다른 활성 회원이 사용 중. existingLoginMethods로 로그인 후 계정 연결 안내', ...json(ref('EmailConflict')) };
   naverLogin.responses['401'] = { description: 'INVALID_SOCIAL_CREDENTIAL: 토큰 무효·만료(네이버 401 resultcode 024), 결과 코드 이상, accessToken 형식 오류', ...json(ref('AuthError'), examples(['INVALID_SOCIAL_CREDENTIAL'])) };
   naverLogin.responses['503'] = { description: 'SOCIAL_NOT_CONFIGURED(서버에 NAVER_CLIENT_ID·NAVER_CLIENT_SECRET 없음) / SOCIAL_PROVIDER_UNAVAILABLE(네이버 5xx·네트워크·시간 초과). 잠시 후 다시 시도', ...json(ref('AuthError'), examples(['SOCIAL_NOT_CONFIGURED', 'SOCIAL_PROVIDER_UNAVAILABLE'])) };
   const googleLogin = spec.paths['/api/auth/social/google'].post;
@@ -51,7 +52,7 @@ module.exports = spec => {
   googleLogin.responses['401'] = { description: 'INVALID_SOCIAL_CREDENTIAL: 서명·aud·iss·만료 검증 실패 또는 idToken 형식 오류', ...json(ref('AuthError'), examples(['INVALID_SOCIAL_CREDENTIAL'])) };
   googleLogin.responses['503'] = { description: 'SOCIAL_NOT_CONFIGURED(서버에 클라이언트 ID 없음) / SOCIAL_PROVIDER_UNAVAILABLE(Google 공개키를 받지 못함). 잠시 후 다시 시도', ...json(ref('AuthError'), examples(['SOCIAL_NOT_CONFIGURED', 'SOCIAL_PROVIDER_UNAVAILABLE'])) };
   googleLogin.responses['409'] = { description: 'EMAIL_ALREADY_REGISTERED: 확인된 이메일을 다른 활성 회원이 사용 중. existingLoginMethods로 로그인 후 계정 연결 안내', ...json(ref('EmailConflict')) };
-  spec.paths['/api/auth/social/signup'].post.responses['409'] = { description: 'NICKNAME_UNAVAILABLE(닉네임 중복) 또는 EMAIL_ALREADY_REGISTERED(Google 로그인 후 가입 전에 같은 이메일이 다른 계정에 등록됨, existingLoginMethods 포함)', ...json({ oneOf: [ref('AuthError'), ref('EmailConflict')] }) };
+  spec.paths['/api/auth/social/signup'].post.responses['409'] = { description: 'NICKNAME_UNAVAILABLE(닉네임 중복) 또는 EMAIL_ALREADY_REGISTERED(구글·네이버 로그인 후 가입 전에 같은 이메일이 다른 계정에 등록됨, existingLoginMethods 포함)', ...json({ oneOf: [ref('AuthError'), ref('EmailConflict')] }) };
   spec.paths['/api/auth/social/signup'].post.description = '미가입 소셜 로그인에서 받은 socialSignupToken과 nickname으로 가입합니다(201 Tokens). SMS 인증은 필수가 아닙니다. name/birthDate/gender는 선택 필드이며 null을 허용합니다. grant는 만료·일회성이고 닉네임 중복은 409 NICKNAME_UNAVAILABLE입니다. 가입 직후 온보딩 프로필이 없으므로 GET /api/onboarding은 REQUIRED입니다.';
   const refresh = spec.paths['/api/auth/token/refresh'].post;
   refresh.description = '43자 base64url refreshToken을 보내 새 accessToken/refreshToken으로 교체합니다. 이미 사용한 refreshToken을 다시 보내면 세션을 해지하고 INVALID_REFRESH_TOKEN(401)을 반환합니다. 형식 오류는 INVALID_TOKEN(401)입니다.';
