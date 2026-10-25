@@ -77,6 +77,7 @@ Binge(LITCUT) 영화·드라마 감상 기록 앱의 REST API입니다. **이 �
 
 | 날짜 | 내용 |
 | --- | --- |
+| 2026-10-25 | **구글 로그인**: \`POST /api/auth/social/google\`에 Credential Manager의 \`idToken\` 전송. 흐름은 카카오와 같음(\`requiresSignup\` → \`/social/signup\`). 확인된 이메일이 다른 계정에 있으면 409 \`EMAIL_ALREADY_REGISTERED\` + \`existingLoginMethods\`(자동 연결 안 함). 상세: docs/FRONT_GOOGLE_LOGIN.md |
 | 2026-10-25 | **회차 러닝타임**: 상세 \`content.episodes\` 추가(통산 번호 ↔ 시즌·화, 회차별 \`runtime\` 분). 넷플릭스 남은 시간 → 현재 시간 계산용. 시즌 조회 실패·값 없음은 runtime null(\`episodeRunTime\` 참고). 영화는 기존 \`content.runtime\`. 기존 필드 변경 없음 |
 | 2026-10-21 | **선호 작품 기반 추천**: 홈 추천에 \`INTERESTED_SIMILAR\` 단계 추가(기록 기반 다음, 온보딩 장르·OTT 앞), \`origins\`에 \`INTERESTED_SIMILAR\` 추가. 상세 \`similarContents\`가 TMDB /similar 대신 /recommendations(한국 작품 우선) |
 | 2026-10-21 | **QA 소규모**: \`GET /api/auth/me\`에 \`email\` 추가(카카오 확인 이메일, 없으면 null). 명장면 \`sceneEndTime\` 추가(생성·수정·목록·상세). 회차 기록 목록은 이미 \`emotionIds\`를 내려줌(앱 카드 표시 필요) |
@@ -96,6 +97,7 @@ const notes = {
   'get /api/onboarding/options': '온보딩 설문 화면 진입 시 호출합니다. 장르·OTT는 이름순이므로 화면 순서가 필요하면 앱에서 정렬하고, 분위기는 받은 순서대로 표시합니다. 화면에는 `displayName`을 보여 주고 요청에는 `id`(문자열)를 그대로 보냅니다.',
   'put /api/onboarding': '설문 완료 버튼에서 호출합니다. 5개 필드를 모두 보내 전체 교체하며, 성공(`COMPLETED`)한 뒤에만 홈으로 이동합니다. ID는 options에서 받은 문자열 그대로 보냅니다(숫자형·한글 라벨은 400).',
   'post /api/auth/social/kakao': '카카오 SDK 로그인 직후 호출합니다. 기존 회원이면 토큰이 바로 오고, `requiresSignup: true`이면 닉네임 입력 화면을 거쳐 `POST /api/auth/social/signup`을 호출합니다. 로그인 성공 뒤에는 `GET /api/onboarding`으로 다음 화면을 정합니다.',
+  'post /api/auth/social/google': 'Credential Manager로 Google 로그인 직후 idToken을 보냅니다(serverClientId = 웹 클라이언트 ID). 기존 회원이면 토큰이 바로 오고, `requiresSignup: true`이면 닉네임 입력 후 `POST /api/auth/social/signup`. 409 `EMAIL_ALREADY_REGISTERED`이면 `existingLoginMethods`의 방식(예: 카카오)으로 로그인하라고 안내합니다.',
   'post /api/auth/social/signup': '카카오 로그인에서 `requiresSignup: true`를 받은 뒤 닉네임 입력 화면에서 호출합니다. 가입 직후 온보딩 상태는 `REQUIRED`이므로 온보딩 설문으로 보냅니다.',
   'post /api/auth/token/refresh': '다른 API가 401 `INVALID_ACCESS_TOKEN`을 주거나 앱 재시작으로 accessToken이 없을 때 호출합니다. 받은 refreshToken으로 교체 저장하고 원래 요청을 한 번만 재시도합니다. 이 API도 401이면 로그인 화면으로 보냅니다.',
   'get /api/auth/me': '마이페이지·내 정보 수정 화면 진입 시 초기값을 채울 때 호출합니다. Android `AuthInterceptor`는 `/auth/` 경로에 토큰을 자동으로 붙이지 않으므로 호출부에서 Authorization 헤더를 넣어야 합니다.',

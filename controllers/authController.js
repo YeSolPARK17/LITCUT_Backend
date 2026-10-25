@@ -23,7 +23,10 @@ const createAuthController = getService => ({
   },
   error(error,req,res,next) {
     res.setHeader('Cache-Control','no-store');
-    if (error instanceof AuthError) return errorResponse(res,error.status,error.code,error.code);
+    if (error instanceof AuthError) {
+      if (error.details) return res.status(error.status).json({ success:false,code:error.code,message:error.code,...error.details });
+      return errorResponse(res,error.status,error.code,error.code);
+    }
     if (error.code === 'ER_DUP_ENTRY') return errorResponse(res,409,'ACCOUNT_CONFLICT','Account information is unavailable.');
     return next(error);
   },

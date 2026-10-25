@@ -14,7 +14,7 @@ const dateOnly = value => {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : null;
 };
 // Explicit allow-list for GET /me: never phone, password or status fields.
-// email is the verified social (Kakao) account email, or null (added 2026-10-21).
+// email is the verified social account email (Kakao, Google), or null (added 2026-10-21).
 const profileUser = user => ({
   ...publicUser(user),
   email: user.email || null,
@@ -23,6 +23,11 @@ const profileUser = user => ({
   gender: user.gender ?? null,
   profileImageUrl: user.profile_image_url ?? null,
 });
+// Providers whose verified email may not create a second account: a new identity whose email an
+// active member already uses gets 409 EMAIL_ALREADY_REGISTERED (no automatic linking; the member
+// signs in the existing way and links). Kakao keeps its original behaviour (email left out).
+const EMAIL_CONFLICT_PROVIDERS = new Set(['GOOGLE']);
+const LOGIN_METHOD_ORDER = ['KAKAO','NAVER','GOOGLE','PHONE'];
 const createAuthService = ({ repository: repo, config, sms, verifier, clock = () => new Date() }) => {
   const expiry = seconds => new Date(clock().getTime() + seconds * 1000);
   const otpHash = (phone, purpose, code) => crypto.createHmac('sha256', config.otpSecret).update(`${purpose}:${phone}:${code}`).digest('hex');
@@ -50,6 +55,15 @@ const createAuthService = ({ repository: repo, config, sms, verifier, clock = ()
       return null;
     }
     return email;
+  };
+  // The caller proved ownership of this email through the provider, so the existing account's
+  // login methods are shown to guide sign-in (never the account itself).
+  const emailConflict = async (provider, email, db) => {
+    if (!EMAIL_CONFLICT_PROVIDERS.has(provider) || !email) return;
+    const owner = await repo.userByActiveEmail(email,db);
+    if (!owner) return;
+    const methods = new Set(await repo.loginMethods(owner.user_id,db));
+    fail(409,'EMAIL_ALREADY_REGISTERED',{ existingLoginMethods:LOGIN_METHOD_ORDER.filter(m => methods.has(m)) });
   };
   const tokens = async (user, db, existing) => {
     const sessionId = existing?.session_id || crypto.randomUUID();
@@ -258,6 +272,7 @@ const createAuthService = ({ repository: repo, config, sms, verifier, clock = ()
           }
           return tokens(user,db);
         }
+        await emailConflict(provider,identity.email,db);
         const socialSignupToken = randomToken();
         // The verified email travels with the short-lived grant to POST /social/signup.
         await repo.addGrant(digest(socialSignupToken),provider,identity.providerUserId,expiry(config.proofSeconds),db,identity.email || null);
@@ -269,6 +284,8 @@ const createAuthService = ({ repository: repo, config, sms, verifier, clock = ()
       const profile = v.signupProfile(body,clock());
       return repo.transaction(async db => {
         const identity = await grant(body.socialSignupToken,db);
+        // The email may have been registered since the grant was issued (the grant is not consumed).
+        await emailConflict(identity.provider,identity.email,db);
         if (await repo.userByNickname(profile.nickname,db)) fail(409,'NICKNAME_UNAVAILABLE');
         // Social identities remain separate; an unverified client phone is ignored.
         const email = await availableEmail(identity.email,null,db);

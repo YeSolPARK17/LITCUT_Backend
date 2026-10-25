@@ -20,7 +20,7 @@ const schemas = {
   Delivery:object({accepted:{type:'boolean'},expiresIn:{type:'integer'},resendAfter:{type:'integer'}}),
   Success:object({success:{type:'boolean'}}),Available:object({available:{type:'boolean'}}),
   SignupResult:object({user:ref('User')}),Me:object({user:object({id:{type:'string'},nickname:{type:'string'},
-    email:{type:'string',nullable:true,description:'카카오 계정에서 확인된 이메일(동의·검증된 경우만). 없으면 null. 수정 불가 (2026-10-21 추가)'},
+    email:{type:'string',nullable:true,description:'소셜 계정에서 확인된 이메일(카카오: 동의·검증된 경우, 구글: email_verified=true인 경우). 없으면 null. 수정 불가 (2026-10-21 추가)'},
     name:{type:'string',nullable:true},birthDate:{type:'string',format:'date',nullable:true},
     gender:{type:'string',enum:['MALE','FEMALE','OTHER','UNSPECIFIED'],nullable:true},
     profileImageUrl:{type:'string',nullable:true}},['id','nickname'])}),

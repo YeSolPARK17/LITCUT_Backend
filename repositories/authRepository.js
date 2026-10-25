@@ -41,6 +41,12 @@ const createAuthRepository = (pool, { recentContentEnabled = () => process.env.R
     // Same rule as the active_email unique key, without depending on that generated column
     // (it exists in schema.sql but no migration creates it on older databases).
     userByActiveEmail: (email,db) => one('SELECT user_id FROM `user` WHERE email = ? AND deleted_at IS NULL LIMIT 1',[email],db),
+    // Login methods of a member: linked social providers, plus PHONE when a phone is registered.
+    async loginMethods(uid,db) {
+      const rows = (await db.execute(options('SELECT provider FROM user_social_account WHERE user_id=?'),params([uid])))[0];
+      const user = await one('SELECT phone FROM `user` WHERE user_id=?',[uid],db);
+      return [...rows.map(row => row.provider), ...(user?.phone ? ['PHONE'] : [])];
+    },
     setEmailIfEmpty: (uid,email,db) => execute("UPDATE `user` SET email=? WHERE user_id=? AND (email IS NULL OR email='') AND status='ACTIVE' AND deleted_at IS NULL",[email,uid],db),
     grant: (hash,db) => one('SELECT * FROM auth_social_grant WHERE token_hash=? FOR UPDATE',[hash],db),
     useGrant: (hash,db) => execute('UPDATE auth_social_grant SET consumed=true WHERE token_hash=?',[hash],db),

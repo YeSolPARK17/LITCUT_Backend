@@ -1,5 +1,13 @@
 # 인증 방식 확장 조사 및 설계안
 
+> **진행 상태 (2026-10-25):** 1단계 구글 구현 완료(`feature/qa-1018`). 결정은 다음과 같다.
+> - `aud`는 `GOOGLE_WEB_CLIENT_ID`와 `GOOGLE_ALLOWED_AUDIENCES`(쉼표 구분, 선택).
+> - 이메일은 `email_verified=true`일 때만 쓴다. false면 이메일 없이 가입할 수 있다.
+> - 새 구글 계정의 확인된 이메일을 다른 활성 회원이 쓰면 409 `EMAIL_ALREADY_REGISTERED`와 `existingLoginMethods`를 돌려준다(자동 연결 없음). 카카오는 기존 동작을 유지한다.
+> - Google 공개키를 받지 못하면 503 `SOCIAL_PROVIDER_UNAVAILABLE`.
+> - DB 변경은 없다. 운영 확인 SQL: `SHOW COLUMNS FROM user_social_account LIKE 'provider'`와 `SHOW COLUMNS FROM auth_social_grant LIKE 'provider'`의 enum에 `GOOGLE`이 있는지, `SHOW COLUMNS FROM auth_social_grant LIKE 'email'`이 있는지 본다.
+> - Android 전달: [FRONT_GOOGLE_LOGIN.md](FRONT_GOOGLE_LOGIN.md). 계정 연결 API(3.2)는 아직이다.
+
 ## 0. 작업 범위와 조사 기준
 
 조사 저장소는 `C:\Users\YESOL\LITCUT_Backend_qa`, 브랜치는 `feature/qa-1018`, 조사 기준 HEAD는 `e36336b`이다. 조사 시 작업 트리는 깨끗했다. 라우트, 서비스, repository, auth 설정, schema 및 migration 초안, `.env.example`, 관련 테스트를 읽기 전용으로 확인했다. DB에는 접속하지 않았고 코드·DDL·환경설정은 변경하지 않았다. 이 파일은 검토용 설계 초안이며 구현 승인을 대신하지 않는다.

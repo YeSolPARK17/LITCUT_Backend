@@ -31,6 +31,23 @@ module.exports = spec => {
     }
   }
   spec.paths['/api/auth/social/kakao'].post.description = '카카오 SDK accessToken을 서버에서 검증합니다. 연결된 활성 회원은 Tokens, 미가입 카카오 계정은 requiresSignup=true와 일회용 socialSignupToken을 반환합니다. 클라이언트 userId로 로그인하지 않습니다. 온보딩 상태는 이 응답에 포함되지 않으며 로그인 후 GET /api/onboarding으로 조회합니다.';
+  // Google sign-in (services/social/providerVerifier.js, docs/FRONT_GOOGLE_LOGIN.md).
+  schemas.EmailConflict = {
+    type: 'object', required: ['success', 'code', 'message', 'existingLoginMethods'],
+    properties: {
+      success: { type: 'boolean', enum: [false] },
+      code: { type: 'string', enum: ['EMAIL_ALREADY_REGISTERED'] },
+      message: { type: 'string' },
+      existingLoginMethods: { type: 'array', items: { type: 'string', enum: ['KAKAO', 'NAVER', 'GOOGLE', 'PHONE'] }, description: '그 이메일을 쓰는 기존 계정의 로그인 방식. 이 방식으로 로그인하도록 안내합니다' },
+    },
+    example: { success: false, code: 'EMAIL_ALREADY_REGISTERED', message: 'EMAIL_ALREADY_REGISTERED', existingLoginMethods: ['KAKAO'] },
+  };
+  const googleLogin = spec.paths['/api/auth/social/google'].post;
+  googleLogin.description = 'Android Credential Manager로 받은 Google ID 토큰(idToken)을 서버에서 검증합니다: Google 공개키 서명, aud(GOOGLE_WEB_CLIENT_ID·GOOGLE_ALLOWED_AUDIENCES), iss, exp. 이메일은 email_verified=true일 때만 씁니다. 연결된 활성 회원은 Tokens, 처음이면 requiresSignup=true와 socialSignupToken(이후 POST /api/auth/social/signup, 카카오와 같은 흐름). 새 Google 계정의 확인된 이메일을 다른 활성 회원이 이미 쓰면 자동으로 연결하지 않고 409 EMAIL_ALREADY_REGISTERED와 기존 로그인 방식(existingLoginMethods)을 반환합니다.';
+  googleLogin.responses['401'] = { description: 'INVALID_SOCIAL_CREDENTIAL: 서명·aud·iss·만료 검증 실패 또는 idToken 형식 오류', ...json(ref('AuthError'), examples(['INVALID_SOCIAL_CREDENTIAL'])) };
+  googleLogin.responses['503'] = { description: 'SOCIAL_NOT_CONFIGURED(서버에 클라이언트 ID 없음) / SOCIAL_PROVIDER_UNAVAILABLE(Google 공개키를 받지 못함). 잠시 후 다시 시도', ...json(ref('AuthError'), examples(['SOCIAL_NOT_CONFIGURED', 'SOCIAL_PROVIDER_UNAVAILABLE'])) };
+  googleLogin.responses['409'] = { description: 'EMAIL_ALREADY_REGISTERED: 확인된 이메일을 다른 활성 회원이 사용 중. existingLoginMethods로 로그인 후 계정 연결 안내', ...json(ref('EmailConflict')) };
+  spec.paths['/api/auth/social/signup'].post.responses['409'] = { description: 'NICKNAME_UNAVAILABLE(닉네임 중복) 또는 EMAIL_ALREADY_REGISTERED(Google 로그인 후 가입 전에 같은 이메일이 다른 계정에 등록됨, existingLoginMethods 포함)', ...json({ oneOf: [ref('AuthError'), ref('EmailConflict')] }) };
   spec.paths['/api/auth/social/signup'].post.description = '미가입 소셜 로그인에서 받은 socialSignupToken과 nickname으로 가입합니다(201 Tokens). SMS 인증은 필수가 아닙니다. name/birthDate/gender는 선택 필드이며 null을 허용합니다. grant는 만료·일회성이고 닉네임 중복은 409 NICKNAME_UNAVAILABLE입니다. 가입 직후 온보딩 프로필이 없으므로 GET /api/onboarding은 REQUIRED입니다.';
   const refresh = spec.paths['/api/auth/token/refresh'].post;
   refresh.description = '43자 base64url refreshToken을 보내 새 accessToken/refreshToken으로 교체합니다. 이미 사용한 refreshToken을 다시 보내면 세션을 해지하고 INVALID_REFRESH_TOKEN(401)을 반환합니다. 형식 오류는 INVALID_TOKEN(401)입니다.';

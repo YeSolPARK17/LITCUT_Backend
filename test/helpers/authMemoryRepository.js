@@ -24,6 +24,7 @@ const createMemoryRepository = () => {
     async addSocial(user_id,provider,id) {if(state.social.some(s=>s.provider===provider&&(s.provider_user_id===id||String(s.user_id)===String(user_id))))throw Object.assign(new Error(),{code:'ER_DUP_ENTRY'});state.social.push({user_id,provider,provider_user_id:id});},
     async addGrant(h,provider,provider_user_id,expires_at,db,email=null) {state.grants[h]={provider,provider_user_id,email,expires_at,consumed:false};},
     async userByActiveEmail(email) {return state.users.find(u=>u.email===email&&u.status==='ACTIVE'&&!u.deleted_at)||null;},
+    async loginMethods(uid) {const user=state.users.find(u=>String(u.user_id)===String(uid));return [...state.social.filter(s=>String(s.user_id)===String(uid)).map(s=>s.provider),...(user?.phone?['PHONE']:[])];},
     async setEmailIfEmpty(uid,email) {const u=state.users.find(x=>String(x.user_id)===String(uid)&&x.status==='ACTIVE'&&!x.deleted_at);if(u&&!u.email)u.email=email;},
     async grant(h) {return state.grants[h]||null;},async useGrant(h) {state.grants[h].consumed=true;},
     async addSession(session_id,user_id,expires_at) {state.sessions[session_id]={session_id,user_id,expires_at,revoked:false};},
