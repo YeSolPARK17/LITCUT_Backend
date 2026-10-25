@@ -42,6 +42,10 @@ module.exports = spec => {
     },
     example: { success: false, code: 'EMAIL_ALREADY_REGISTERED', message: 'EMAIL_ALREADY_REGISTERED', existingLoginMethods: ['KAKAO'] },
   };
+  const naverLogin = spec.paths['/api/auth/social/naver'].post;
+  naverLogin.description = '네이버 로그인 SDK가 준 accessToken을 서버에서 네이버 프로필 API(/v1/nid/me)로 검증합니다. 회원 식별은 네이버가 애플리케이션마다 따로 발급하는 response.id입니다. 네이버 이메일은 인증 여부를 알 수 없어 쓰지 않습니다(저장·이메일 충돌 확인 없음). 연결된 활성 회원은 Tokens, 처음이면 requiresSignup=true와 socialSignupToken(이후 POST /api/auth/social/signup, 카카오와 같은 흐름).';
+  naverLogin.responses['401'] = { description: 'INVALID_SOCIAL_CREDENTIAL: 토큰 무효·만료(네이버 401 resultcode 024), 결과 코드 이상, accessToken 형식 오류', ...json(ref('AuthError'), examples(['INVALID_SOCIAL_CREDENTIAL'])) };
+  naverLogin.responses['503'] = { description: 'SOCIAL_NOT_CONFIGURED(서버에 NAVER_CLIENT_ID·NAVER_CLIENT_SECRET 없음) / SOCIAL_PROVIDER_UNAVAILABLE(네이버 5xx·네트워크·시간 초과). 잠시 후 다시 시도', ...json(ref('AuthError'), examples(['SOCIAL_NOT_CONFIGURED', 'SOCIAL_PROVIDER_UNAVAILABLE'])) };
   const googleLogin = spec.paths['/api/auth/social/google'].post;
   googleLogin.description = 'Android Credential Manager로 받은 Google ID 토큰(idToken)을 서버에서 검증합니다: Google 공개키 서명, aud(GOOGLE_WEB_CLIENT_ID·GOOGLE_ALLOWED_AUDIENCES), iss, exp. 이메일은 email_verified=true일 때만 씁니다. 연결된 활성 회원은 Tokens, 처음이면 requiresSignup=true와 socialSignupToken(이후 POST /api/auth/social/signup, 카카오와 같은 흐름). 새 Google 계정의 확인된 이메일을 다른 활성 회원이 이미 쓰면 자동으로 연결하지 않고 409 EMAIL_ALREADY_REGISTERED와 기존 로그인 방식(existingLoginMethods)을 반환합니다.';
   googleLogin.responses['401'] = { description: 'INVALID_SOCIAL_CREDENTIAL: 서명·aud·iss·만료 검증 실패 또는 idToken 형식 오류', ...json(ref('AuthError'), examples(['INVALID_SOCIAL_CREDENTIAL'])) };

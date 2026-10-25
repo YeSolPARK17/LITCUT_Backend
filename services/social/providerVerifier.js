@@ -64,11 +64,14 @@ const createProviderVerifier = ({ env = process.env, http = fetch, google = new 
       }
       if (provider === 'NAVER') {
         if (!env.NAVER_CLIENT_ID || !env.NAVER_CLIENT_SECRET) fail(503, 'SOCIAL_NOT_CONFIGURED');
+        // Profile API: an invalid/expired token is HTTP 401 resultcode 024; 5xx/network is 503.
         const me = await json('https://openapi.naver.com/v1/nid/me', {
           ...headers, 'X-Naver-Client-Id': env.NAVER_CLIENT_ID, 'X-Naver-Client-Secret': env.NAVER_CLIENT_SECRET,
         });
-        if (me.resultcode !== '00' || typeof me.response?.id !== 'string' || !me.response.id) fail(401, 'INVALID_SOCIAL_CREDENTIAL');
-        return { providerUserId: me.response.id };
+        if (me?.resultcode !== '00' || typeof me.response?.id !== 'string' || !me.response.id) fail(401, 'INVALID_SOCIAL_CREDENTIAL');
+        // response.id is unique per Naver application, so a token issued to another app maps to a
+        // different id. Naver gives no verified flag for the email, so it is not used (null).
+        return { providerUserId: me.response.id, email: null };
       }
       fail(400, 'INVALID_PROVIDER');
     },

@@ -6,7 +6,15 @@
 > - 새 구글 계정의 확인된 이메일을 다른 활성 회원이 쓰면 409 `EMAIL_ALREADY_REGISTERED`와 `existingLoginMethods`를 돌려준다(자동 연결 없음). 카카오는 기존 동작을 유지한다.
 > - Google 공개키를 받지 못하면 503 `SOCIAL_PROVIDER_UNAVAILABLE`.
 > - DB 변경은 없다. 운영 확인 SQL: `SHOW COLUMNS FROM user_social_account LIKE 'provider'`와 `SHOW COLUMNS FROM auth_social_grant LIKE 'provider'`의 enum에 `GOOGLE`이 있는지, `SHOW COLUMNS FROM auth_social_grant LIKE 'email'`이 있는지 본다.
-> - Android 전달: [FRONT_GOOGLE_LOGIN.md](FRONT_GOOGLE_LOGIN.md). 계정 연결 API(3.2)는 아직이다.
+> - Android 전달: [FRONT_GOOGLE_LOGIN.md](FRONT_GOOGLE_LOGIN.md).
+>
+> **2단계 네이버 (2026-10-25):** 기존 `/social/naver` 흐름을 쓴다. 정한 것은 다음과 같다.
+> - 회원 식별은 `response.id`다(네이버가 애플리케이션마다 따로 발급).
+> - 네이버 이메일은 인증 여부를 알 수 없어 쓰지 않는다. 저장하지 않고 409도 없다(결정 4-(a)).
+> - 오류 구분: 네이버 401·4xx·결과 코드 이상은 401, 5xx·네트워크·시간 초과·JSON 오류는 503.
+> - 환경 변수는 기존 `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`이다. DB 변경은 없다(provider 목록에 `NAVER` 이미 있음).
+> - Android 전달: [FRONT_NAVER_LOGIN.md](FRONT_NAVER_LOGIN.md).
+> - 계정 연결 API(3.2)는 네이버 다음 단계다.
 
 ## 0. 작업 범위와 조사 기준
 
@@ -126,7 +134,7 @@ SocialCredentialVerifier.verify(provider, credential)
 ### 3.3 Android 작업
 
 - Google: Android Credential Manager 설정, 승인된 OAuth client/server audience 구성, ID token 획득 및 `idToken` 전송. Google email/닉네임은 UI 보조값일 뿐 서버 검증 데이터로 간주하지 않는다.
-- Naver: Naver SDK 로그인, access token을 `accessToken`으로 전달. client secret은 앱에 포함하지 않는다.
+- Naver: Naver SDK 로그인, access token을 `accessToken`으로 전달. 네이버 SDK는 초기화에 client secret을 요구하므로 앱에 포함될 수밖에 없다(2026-10-25 정정). Git·로그에는 넣지 않는다.
 - 카카오: 기존 access token과 API 경로 그대로 유지.
 - 공통 소셜 UI: 기존 계정은 자체 session 저장, 신규 신원은 `requiresSignup`에 따라 nickname 입력 후 `socialSignupToken`으로 가입. 토큰은 서버 목적·만료가 짧으므로 앱에서 로그/analytics에 기록하지 않는다.
 - 이메일 UI: 이메일/password 가입, 인증 메일 재전송/완료, 로그인, 비밀번호 찾기/재설정, 이미 가입된 이메일 안내, 로그인 후 연결 확인 화면을 추가한다. password 및 verification/reset token을 analytics·crash report에 기록하지 않는다.
