@@ -15,7 +15,9 @@ const defaultParts = (mediaPath) => ({
 // parts: sub-resource bodies keyed like TMDB's append_to_response keys; a value of undefined drops the key.
 // enOverview: overview of the en-US request, or an Error to make that request fail.
 // onFetch(url, options): optional hook; return a response to override the default.
-const withTmdbDetail = async (t, { detail = {}, parts = {}, enOverview = '', onFetch } = {}, run) => {
+// seasons: /tv/{id}/season/{n} bodies by season number, or an Error to make that request fail;
+// a season not listed answers { episodes: [] }.
+const withTmdbDetail = async (t, { detail = {}, parts = {}, enOverview = '', onFetch, seasons = {} } = {}, run) => {
   const oldFetch = global.fetch;
   const oldKey = process.env.TMDB_API_KEY;
   const oldNow = Date.now;
@@ -32,6 +34,13 @@ const withTmdbDetail = async (t, { detail = {}, parts = {}, enOverview = '', onF
     calls.push(url);
     const hooked = onFetch && await onFetch(url, options);
     if (hooked) return hooked;
+
+    const season = url.pathname.match(/^\/3\/tv\/\d+\/season\/(\d+)$/);
+    if (season) {
+      const body = seasons[Number(season[1])];
+      if (body instanceof Error) throw body;
+      return ok(body || { episodes: [] });
+    }
 
     const match = url.pathname.match(/^\/3\/(movie|tv)\/(\d+)$/);
     if (!match) throw new Error(`Unexpected synthetic request: ${url.pathname}`);

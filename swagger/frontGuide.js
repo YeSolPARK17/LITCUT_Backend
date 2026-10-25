@@ -77,6 +77,7 @@ Binge(LITCUT) 영화·드라마 감상 기록 앱의 REST API입니다. **이 �
 
 | 날짜 | 내용 |
 | --- | --- |
+| 2026-10-25 | **회차 러닝타임**: 상세 \`content.episodes\` 추가(통산 번호 ↔ 시즌·화, 회차별 \`runtime\` 분). 넷플릭스 남은 시간 → 현재 시간 계산용. 시즌 조회 실패·값 없음은 runtime null(\`episodeRunTime\` 참고). 영화는 기존 \`content.runtime\`. 기존 필드 변경 없음 |
 | 2026-10-21 | **선호 작품 기반 추천**: 홈 추천에 \`INTERESTED_SIMILAR\` 단계 추가(기록 기반 다음, 온보딩 장르·OTT 앞), \`origins\`에 \`INTERESTED_SIMILAR\` 추가. 상세 \`similarContents\`가 TMDB /similar 대신 /recommendations(한국 작품 우선) |
 | 2026-10-21 | **QA 소규모**: \`GET /api/auth/me\`에 \`email\` 추가(카카오 확인 이메일, 없으면 null). 명장면 \`sceneEndTime\` 추가(생성·수정·목록·상세). 회차 기록 목록은 이미 \`emotionIds\`를 내려줌(앱 카드 표시 필요) |
 | 2026-10-21 | **유사 콘텐츠 이동**: \`GET /api/contents/tmdb/{contentType}/{tmdbId}/detail\` 추가(경로 ID는 항상 TMDB ID). \`similarContents\` 항목에 \`tmdbId\`·\`detailPath\` 추가, 항목의 \`contentId\`는 TMDB ID이므로 이동에 쓰지 않음 |
@@ -107,7 +108,7 @@ const notes = {
   'get /api/favorites': '마이페이지 좋아요 목록 화면에서 호출합니다. 페이지 나누기 없이 전체가 오며 `contents: []`만 정상적인 빈 목록입니다(오류를 빈 목록으로 처리하지 않기).',
   'put /api/contents/{contentId}/view-history': '작품 상세 화면에 작품 정보가 **표시된 뒤** 1회, 상세 응답의 `content.contentId`(내부 ID)로 호출합니다. TMDB ID를 넣지 않습니다. 실패해도 상세 화면은 그대로 두고 사용자에게 오류를 보이지 않습니다. 404는 다른 ID로 재시도하지 않습니다. 저장 시 30일이 지난 내 기록과 100개를 넘는 오래된 기록이 함께 정리됩니다.',
   'get /api/recent-contents': '마이페이지 「최근 본 콘텐츠」 화면에서 호출합니다. 최근 본 순서로 최대 `limit`개(기본 20, 최대 50)가 오고 같은 작품은 한 번만 나옵니다. `posterUrl`은 null일 수 있습니다. 503 `RECENT_CONTENT_DISABLED`면 "준비 중" 안내를 보여 줍니다. 계정 전환·로그아웃 시 화면 캐시를 비워 주세요.',
-  'get /api/contents/{contentType}/{contentId}/detail': '작품 상세 화면 진입 시 호출합니다. 미등록 작품이면 서버가 등록한 뒤 응답 `content.contentId`에 내부 ID를 넣어 주므로, 표시가 끝나면 그 ID로 `PUT /api/contents/{contentId}/view-history`를 호출합니다. OTT 로고 영역에는 「시청 제공 정보: JustWatch」 출처 표기가 필요합니다. 예고편은 응답 `videos`를 그대로 쓰면 되며 `GET /api/videos`를 따로 부를 필요가 없습니다. `videos`가 비어 있으면 예고편 영역을 숨깁니다. 영상 열기는 `appUrlAndroid` 실행을 시도하고 실패하면 `webUrl`을 엽니다. OTT 클릭은 `linkUrl`(= `watchUrl`)로 엽니다. 드라마 회차 선택지는 `content.totalEpisodes`(통산 번호)와 `content.seasons`로 만듭니다.',
+  'get /api/contents/{contentType}/{contentId}/detail': '작품 상세 화면 진입 시 호출합니다. 미등록 작품이면 서버가 등록한 뒤 응답 `content.contentId`에 내부 ID를 넣어 주므로, 표시가 끝나면 그 ID로 `PUT /api/contents/{contentId}/view-history`를 호출합니다. OTT 로고 영역에는 「시청 제공 정보: JustWatch」 출처 표기가 필요합니다. 예고편은 응답 `videos`를 그대로 쓰면 되며 `GET /api/videos`를 따로 부를 필요가 없습니다. `videos`가 비어 있으면 예고편 영역을 숨깁니다. 영상 열기는 `appUrlAndroid` 실행을 시도하고 실패하면 `webUrl`을 엽니다. OTT 클릭은 `linkUrl`(= `watchUrl`)로 엽니다. 드라마 회차 선택지는 `content.totalEpisodes`(통산 번호)와 `content.seasons`로 만듭니다. "시즌 2 · 5화"를 통산 번호로 바꾸거나 회차 러닝타임(분)이 필요하면 `content.episodes`(absoluteNumber·seasonNumber·episodeNumber·runtime)를 씁니다. 영화 러닝타임은 `content.runtime`.',
   'delete /api/scene-records/{sceneRecordId}': '명장면 상세(편집) 화면의 삭제 아이콘에서 확인 다이얼로그 후 호출합니다. 성공 후 `archive.inArchive`가 false면 기록 탭 목록으로, true면 기록보기 화면으로 돌아가 새로고침합니다. 404는 이미 삭제된 것으로 보고 목록을 새로고침합니다.',
   'delete /api/overall-reviews/{overallReviewId}': '총평 상세 화면의 삭제 아이콘에서 호출합니다. 남은 총평이 없으면 `archive.archiveStatus`가 IN_PROGRESS(기록 중)로 바뀝니다. 확인·이동·404 처리는 명장면 삭제와 같습니다.',
   'delete /api/episode-records/{episodeRecordId}': '회차 기록 상세 화면의 삭제 아이콘에서 호출합니다. 확인·이동·404 처리는 명장면 삭제와 같습니다.',

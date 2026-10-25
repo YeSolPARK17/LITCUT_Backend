@@ -119,6 +119,59 @@ const mediaPathByContentType = {
   DRAMA: 'tv',
 };
 
+// Episode runtimes (minutes) come from /tv/{id}/season/{n}, one request per regular season, cached
+// like the detail. At most this many seasons are looked up (later seasons keep runtime null), this
+// many at a time.
+const MAX_RUNTIME_SEASONS = 30;
+const SEASON_CONCURRENCY = 4;
+
+const positiveMinutes = (value) => (Number.isInteger(value) && value > 0 ? value : null);
+
+// Map episode_number -> runtime for one season, or null when the request failed (not cached).
+const getSeasonRuntimes = async ({ tvId, seasonNumber }) => {
+  const cacheKey = `tmdb-season-runtimes:v1:${tvId}:${seasonNumber}`;
+  const cached = cache.get(cacheKey);
+  if (cached) return new Map(cached);
+  const season = await requestTmdb(`/tv/${tvId}/season/${seasonNumber}`, {}, { timeoutMs: DETAIL_TIMEOUT_MS });
+  const episodes = requireArray(season?.episodes, 'season_episodes');
+  const entries = episodes
+    .filter((episode) => Number.isInteger(episode?.episode_number) && episode.episode_number > 0)
+    .map((episode) => [episode.episode_number, positiveMinutes(episode.runtime)]);
+  cache.set(cacheKey, entries, CACHE_TTL_MS);
+  return new Map(entries);
+};
+
+// content.episodes: every episode in the running numbering (1..totalEpisodes) with its season,
+// episode number within the season and runtime. Built from seasons[].episodeCount, the same
+// source as totalEpisodes; a season whose lookup failed keeps runtime null (partial = true).
+const toEpisodes = async ({ tvId, seasons, contentType }) => {
+  const looked = seasons.slice(0, MAX_RUNTIME_SEASONS);
+  const runtimes = new Map();
+  let partial = false;
+  for (let i = 0; i < looked.length; i += SEASON_CONCURRENCY) {
+    await Promise.all(looked.slice(i, i + SEASON_CONCURRENCY).map(async ({ seasonNumber }) => {
+      try {
+        runtimes.set(seasonNumber, await getSeasonRuntimes({ tvId, seasonNumber }));
+      } catch (error) {
+        partial = true;
+        logPartFailure({ part: `season_${seasonNumber}`, contentType, contentId: tvId, error });
+      }
+    }));
+  }
+  const episodes = [];
+  for (const { seasonNumber, episodeCount } of seasons) {
+    for (let episodeNumber = 1; episodeNumber <= episodeCount; episodeNumber += 1) {
+      episodes.push({
+        absoluteNumber: episodes.length + 1,
+        seasonNumber,
+        episodeNumber,
+        runtime: runtimes.get(seasonNumber)?.get(episodeNumber) ?? null,
+      });
+    }
+  }
+  return { episodes, partial };
+};
+
 const getContentsFromTmdb = async ({ query, contentType, page, size }) => {
   const tmdbPage = page + 1;
 
@@ -280,7 +333,7 @@ const getContentPageDetailFromTmdb = async ({
     throw new Error('contentType must be MOVIE or DRAMA.');
   }
 
-  const cacheKey = `tmdb-page-detail:v5:${contentType}:${contentId}:${castLimit}:${videoLimit}:${similarLimit}:${watchRegion}`;
+  const cacheKey = `tmdb-page-detail:v6:${contentType}:${contentId}:${castLimit}:${videoLimit}:${similarLimit}:${watchRegion}`;
   const cached = cache.get(cacheKey);
 
   if (cached) {
@@ -319,11 +372,19 @@ const getContentPageDetailFromTmdb = async ({
 
   const providerData = optionalPart('watch_providers', () => validateProviderResponse(detail['watch/providers']), null);
 
+  const detailContent = toDetailContent({ mediaPath, detail, overview });
+  // Dramas only; movies use content.runtime.
+  const runtimeResult = mediaPath === 'tv' && detailContent.seasons.length
+    ? await toEpisodes({ tvId: contentId, seasons: detailContent.seasons, contentType })
+    : { episodes: [], partial: false };
+  if (runtimeResult.partial) partial = true;
+
   const content = {
-    ...toDetailContent({ mediaPath, detail, overview }),
+    ...detailContent,
     // Same field as before; now the raw value of ageRating (KR first, then US).
     watchGrade: ageRating?.raw ?? null,
     ageRating,
+    episodes: runtimeResult.episodes,
   };
 
   const ottProviders = providerData ? toOttProviders(providerData, { title: content.title }) : [];
