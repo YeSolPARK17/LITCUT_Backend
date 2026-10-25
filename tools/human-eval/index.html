@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>STORY 추천 사람 평가</title>
+<!-- Local tool (tools/human-eval). Open this file in a browser; no server, no network.
+     Formats: docs/HUMAN_EVAL_FORMAT.md. Shared logic: evalCore.js. -->
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1b1f24; --muted: #5d6773; --line: #dde2e8;
+    --accent: #1f6feb; --accent-text: #ffffff;
+    --rel: #1a7f37; --rel-bg: #e6f4ea; --uns: #9a6700; --uns-bg: #fff4d6; --not: #b42318; --not-bg: #fde8e7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1216; --panel: #171b21; --text: #e6e9ed; --muted: #9aa4b0; --line: #2a3139;
+      --accent: #4c8dff; --accent-text: #0f1216;
+      --rel: #5bd17a; --rel-bg: #183324; --uns: #e3b341; --uns-bg: #33290f; --not: #ff7b72; --not-bg: #3a1a19;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", "Noto Sans KR", sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 20px 16px 80px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 16px; font-size: 13px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  label.field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+  input[type=text], textarea { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 9px; }
+  input[type=text] { min-width: 200px; }
+  textarea { width: 100%; resize: vertical; min-height: 44px; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 7px 12px; cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  .errors { color: var(--not); white-space: pre-wrap; font-size: 13px; }
+  .progress { flex: 1; min-width: 160px; height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+  .progress > div { height: 100%; background: var(--accent); width: 0; }
+  .anchor h2 { font-size: 18px; margin: 0 0 4px; }
+  .meta { color: var(--muted); font-size: 13px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+  .chip { font-size: 12px; padding: 1px 7px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); }
+  details summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-top: 6px; }
+  .lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+  .list h3 { font-size: 15px; margin: 0 0 8px; }
+  .cand { border-top: 1px solid var(--line); padding: 8px 0; }
+  .cand:first-of-type { border-top: 0; }
+  .cand .title { font-weight: 600; }
+  .rank { color: var(--muted); margin-right: 4px; }
+  .choices { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+  .choices button { padding: 4px 10px; font-size: 13px; }
+  .choices button[aria-pressed=true][data-label=RELEVANT] { background: var(--rel-bg); color: var(--rel); border-color: var(--rel); }
+  .choices button[aria-pressed=true][data-label=UNSURE] { background: var(--uns-bg); color: var(--uns); border-color: var(--uns); }
+  .choices button[aria-pressed=true][data-label=NOT_RELEVANT] { background: var(--not-bg); color: var(--not); border-color: var(--not); }
+  .note { margin-top: 6px; }
+  .dup { font-size: 12px; color: var(--muted); }
+  .nav { position: sticky; bottom: 0; background: var(--panel); border-top: 1px solid var(--line); padding: 10px 16px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .hidden { display: none !important; }
+  select { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px; max-width: 100%; }
+</style>
+</head>
+<body>
+<main>
+  <h1>STORY 추천 사람 평가</h1>
+  <p class="sub">근거 작품과 이야기가 닮은 작품인지 후보마다 판단해 주세요. 목록 A·B·C는 서로 다른 방식의 결과이고, 어느 방식인지는 표시하지 않습니다.</p>
+
+  <section class="panel" id="setup">
+    <div class="row">
+      <label class="field">평가자 이름 <input type="text" id="evaluator" maxlength="40" autocomplete="off" placeholder="예: 평가자1"></label>
+      <label class="field">표본 파일(JSON) <input type="file" id="sampleFile" accept=".json,application/json"></label>
+    </div>
+    <p class="errors" id="setupErrors"></p>
+  </section>
+
+  <section id="work" class="hidden">
+    <div class="panel row">
+      <span id="progressText"></span>
+      <div class="progress" aria-hidden="true"><div id="progressBar"></div></div>
+      <button class="primary" id="download">결과 내려받기</button>
+    </div>
+    <article class="panel anchor" id="anchor"></article>
+    <section class="lists" id="lists"></section>
+    <section class="panel">
+      <label class="field">이 항목 메모(선택) <textarea id="itemNote" maxlength="1000"></textarea></label>
+    </section>
+  </section>
+</main>
+<nav class="nav hidden" id="nav">
+  <button id="prev">← 이전</button>
+  <select id="jump" aria-label="항목 이동"></select>
+  <button id="next">다음 →</button>
+  <span class="meta" id="saveState"></span>
+</nav>
+<script src="evalCore.js"></script>
+<script>
+(() => {
+  const { LABELS, validateSample, assignmentsFor, RESULT_KIND } = window.HumanEval;
+  const LABEL_TEXT = { RELEVANT: '관련 있음', UNSURE: '애매함', NOT_RELEVANT: '관련 없음' };
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, props = {}, children = []) => {
+    const node = document.createElement(tag);
+    for (const [key, value] of Object.entries(props)) {
+      if (key === 'text') node.textContent = value;
+      else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+      else node.setAttribute(key, value);
+    }
+    for (const child of children) if (child) node.append(child);
+    return node;
+  };
+
+  let sample = null;
+  let evaluator = '';
+  let assignments = {};
+  let state = { ratings: {}, notes: {}, itemNotes: {}, index: 0 };
+
+  const storageKey = () => `litcut-human-eval:${sample.sampleId}:${evaluator}`;
+  const save = () => {
+    try {
+      localStorage.setItem(storageKey(), JSON.stringify(state));
+      $('saveState').textContent = '브라우저에 자동 저장됨';
+    } catch {
+      $('saveState').textContent = '자동 저장 불가 — 결과를 자주 내려받아 주세요';
+    }
+  };
+  const load = () => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey()) || 'null');
+      if (saved && typeof saved === 'object') state = { ratings: {}, notes: {}, itemNotes: {}, index: 0, ...saved };
+    } catch { /* start fresh */ }
+  };
+
+  const key = (itemId, contentId) => `${itemId}|${contentId}`;
+  const uniqueCandidates = (item) => {
+    const ids = new Set();
+    for (const policy of sample.policies) for (const c of item.candidatesByPolicy[policy]) ids.add(c.contentId);
+    return [...ids];
+  };
+  const totalUnits = () => sample.items.reduce((sum, item) => sum + uniqueCandidates(item).length, 0);
+  const ratedUnits = () => sample.items.reduce((sum, item) => sum + uniqueCandidates(item).filter((id) => state.ratings[key(item.itemId, id)]).length, 0);
+
+  const updateProgress = () => {
+    const total = totalUnits();
+    const done = ratedUnits();
+    $('progressText').textContent = `항목 ${state.index + 1}/${sample.items.length} · 평가 ${done}/${total}`;
+    $('progressBar').style.width = `${total ? (done / total) * 100 : 0}%`;
+    const options = $('jump').options;
+    sample.items.forEach((item, i) => {
+      const ids = uniqueCandidates(item);
+      const left = ids.filter((id) => !state.ratings[key(item.itemId, id)]).length;
+      options[i].textContent = `${i + 1}. 〈${item.anchor.title}〉 ${left ? `(남음 ${left})` : '✓'}`;
+    });
+  };
+
+  const meta = (c) => [c.contentType === 'MOVIE' ? '영화' : c.contentType === 'DRAMA' ? '드라마' : null, c.releaseYear].filter(Boolean).join(' · ');
+  const chips = (keywords) => (Array.isArray(keywords) && keywords.length
+    ? el('div', { class: 'chips' }, keywords.map((k) => el('span', { class: 'chip', text: `#${k}` }))) : null);
+
+  const render = () => {
+    const item = sample.items[state.index];
+    const anchor = item.anchor;
+    $('anchor').replaceChildren(
+      el('div', { class: 'meta', text: '근거 작품' }),
+      el('h2', { text: `〈${anchor.title}〉` }),
+      el('div', { class: 'meta', text: meta(anchor) }),
+      chips(anchor.keywords),
+      anchor.overview ? el('details', {}, [el('summary', { text: '줄거리' }), el('p', { text: anchor.overview })]) : null,
+    );
+
+    const counts = new Map();
+    for (const policy of sample.policies) for (const c of item.candidatesByPolicy[policy]) counts.set(c.contentId, (counts.get(c.contentId) || 0) + 1);
+
+    const mapping = assignments[item.itemId];
+    const lists = Object.keys(mapping).sort().map((letter) => {
+      const candidates = item.candidatesByPolicy[mapping[letter]];
+      return el('div', { class: 'panel list' }, [
+        el('h3', { text: `목록 ${letter}` }),
+        candidates.length ? null : el('div', { class: 'meta', text: '결과 없음' }),
+        ...candidates.map((c, rank) => {
+          const k = key(item.itemId, c.contentId);
+          const choices = el('div', { class: 'choices', role: 'group', 'aria-label': `${c.title} 평가` }, LABELS.map((label) => el('button', {
+            type: 'button',
+            'data-label': label,
+            'data-key': k,
+            'aria-pressed': String(state.ratings[k] === label),
+            text: LABEL_TEXT[label],
+            onclick: () => {
+              state.ratings[k] = state.ratings[k] === label ? undefined : label;
+              if (!state.ratings[k]) delete state.ratings[k];
+              document.querySelectorAll(`button[data-key="${CSS.escape(k)}"]`).forEach((b) => b.setAttribute('aria-pressed', String(state.ratings[k] === b.dataset.label)));
+              save(); updateProgress();
+            },
+          })));
+          const note = el('input', { type: 'text', class: 'note', maxlength: '500', placeholder: '메모(선택)', 'data-note': k });
+          note.value = state.notes[k] || '';
+          note.addEventListener('input', () => {
+            state.notes[k] = note.value;
+            document.querySelectorAll(`input[data-note="${CSS.escape(k)}"]`).forEach((n) => { if (n !== note) n.value = note.value; });
+            save();
+          });
+          return el('div', { class: 'cand' }, [
+            el('div', {}, [el('span', { class: 'rank', text: `${rank + 1}.` }), el('span', { class: 'title', text: c.title })]),
+            el('div', { class: 'meta', text: meta(c) }),
+            chips(c.keywords),
+            c.overview ? el('details', {}, [el('summary', { text: '줄거리' }), el('p', { text: c.overview })]) : null,
+            counts.get(c.contentId) > 1 ? el('div', { class: 'dup', text: '다른 목록에도 있는 작품입니다. 한 번만 평가하면 같이 반영됩니다.' }) : null,
+            choices,
+            note,
+          ]);
+        }),
+      ]);
+    });
+    $('lists').replaceChildren(...lists);
+    $('itemNote').value = state.itemNotes[item.itemId] || '';
+    $('prev').disabled = state.index === 0;
+    $('next').disabled = state.index === sample.items.length - 1;
+    $('jump').value = String(state.index);
+    updateProgress();
+    window.scrollTo({ top: 0 });
+  };
+
+  const go = (index) => { state.index = Math.max(0, Math.min(sample.items.length - 1, index)); save(); render(); };
+
+  const start = () => {
+    const errors = [];
+    evaluator = $('evaluator').value.trim();
+    if (!evaluator) errors.push('평가자 이름을 입력해 주세요.');
+    if (!sample) errors.push('표본 파일을 선택해 주세요.');
+    $('setupErrors').textContent = errors.join('\n');
+    if (errors.length) return;
+    assignments = assignmentsFor(sample, evaluator);
+    state = { ratings: {}, notes: {}, itemNotes: {}, index: 0 };
+    load();
+    $('jump').replaceChildren(...sample.items.map((item, i) => el('option', { value: String(i), text: `${i + 1}` })));
+    $('evaluator').disabled = true;
+    $('sampleFile').disabled = true;
+    $('work').classList.remove('hidden');
+    $('nav').classList.remove('hidden');
+    render();
+  };
+
+  $('sampleFile').addEventListener('change', async (event) => {
+    const file = event.target.files[0];
+    sample = null;
+    if (!file) return;
+    try {
+      const parsed = JSON.parse((await file.text()).replace(/^﻿/, ''));
+      const errors = validateSample(parsed);
+      if (errors.length) { $('setupErrors').textContent = `표본 파일 오류:\n- ${errors.slice(0, 20).join('\n- ')}`; return; }
+      sample = parsed;
+      start();
+    } catch {
+      $('setupErrors').textContent = 'JSON 파일을 읽을 수 없습니다.';
+    }
+  });
+  $('evaluator').addEventListener('keydown', (event) => { if (event.key === 'Enter' && sample) start(); });
+  $('prev').addEventListener('click', () => go(state.index - 1));
+  $('next').addEventListener('click', () => go(state.index + 1));
+  $('jump').addEventListener('change', (event) => go(Number(event.target.value)));
+  $('itemNote').addEventListener('input', (event) => { state.itemNotes[sample.items[state.index].itemId] = event.target.value; save(); });
+
+  $('download').addEventListener('click', () => {
+    const ratings = [];
+    for (const item of sample.items) {
+      for (const contentId of uniqueCandidates(item)) {
+        const k = key(item.itemId, contentId);
+        if (state.ratings[k]) ratings.push({ itemId: item.itemId, contentId, label: state.ratings[k], note: (state.notes[k] || '').slice(0, 500) });
+      }
+    }
+    const itemNotes = Object.fromEntries(Object.entries(state.itemNotes).filter(([, v]) => v && v.trim()).map(([k, v]) => [k, v.slice(0, 1000)]));
+    const result = { kind: RESULT_KIND, formatVersion: 1, sampleId: sample.sampleId, evaluator, savedAt: new Date().toISOString(), assignments, ratings, itemNotes };
+    const blob = new Blob([JSON.stringify(result, null, 2)], { type: 'application/json' });
+    const link = el('a', { href: URL.createObjectURL(blob), download: `human_eval_${sample.sampleId}_${evaluator.replace(/[^\p{L}\p{N}_-]+/gu, '_')}.json` });
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  });
+})();
+</script>
+</body>
+</html>
