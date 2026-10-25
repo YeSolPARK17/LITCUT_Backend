@@ -1,0 +1,229 @@
+# Chat API Spec
+
+> **하이브리드 추천(`feat/hybrid-recommendation`) 통합 전 버전** (2026-10-25, `feature/qa-1018` 코드 기준).
+> 통합 때 바뀔 수 있는 부분은 **[통합 시 변경 가능]** 으로 표시했다. 설계·보안 경계 메모는 [docs/CHAT_API.md](docs/CHAT_API.md).
+
+Base URL:
+
+```text
+http://localhost:3000
+```
+
+Swagger UI:
+
+```text
+GET /api-docs   (태그: 챗봇)
+```
+
+## 1. Overview
+
+자연어 메시지로 영화·드라마를 추천받는 API.
+
+| 단계 | 하는 일 | 구현 |
+| --- | --- | --- |
+| 1. 요청 해석 | 메시지에서 작품 유형(MOVIE/DRAMA/ANY), 장르, 제목 키워드를 뽑는다 | OpenAI 호출 1회 (`services/openaiChatClient.js` `understand`) |
+| 2. 후보 선택 | 기존 추천 결과에서 후보를 고르고 해석 결과로 거른다 | DB·CSV만 사용, OpenAI 없음 (`services/chatRecommendationService.js`) |
+| 3. 설명 | 고른 후보만 대상으로 한국어 답변과 작품별 이유를 만든다 | OpenAI 호출 1회 (`explain`). 후보가 없으면 호출하지 않음 |
+
+- 순위와 후보는 코드가 정한다. OpenAI는 후보를 추가하거나 순서를 바꿀 수 없다(응답의 contentId를 후보와 대조해 검증).
+- **대화 세션 없음.** 요청마다 독립이며 이전 메시지·해석 결과를 기억하지 않는다. 대화 내용·추천 결과를 DB에 저장하지 않는다. **[통합 시 변경 가능]** 하이브리드 모듈은 `conversationId`, 이전 의도(`previousIntent`)와 대화 이력(`conversationHistory`) 저장을 전제로 한다.
+
+## 2. Endpoint
+
+```http
+POST /api/chat
+POST /chat          (같은 동작, 별칭)
+```
+
+### Authentication
+
+```http
+Authorization: Bearer {accessToken}
+```
+
+- LITCUT 로그인 access token(JWT). 추천 대상 사용자는 **토큰의 사용자**다.
+- 본문·쿼리의 `userId`는 쓰지 않는다. 보내면 형식 검사 후 토큰 사용자와 같아야 한다(다르면 403). 보낼 필요 없음.
+- 응답에 `Cache-Control: no-store`가 붙는다.
+
+### Request Body
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `message` | string | Yes | 사용자 메시지. 공백만 있으면 안 되고 **2000자 이하**(앞뒤 공백 제거 전 길이 기준) |
+| `limit` | integer | No | 추천 개수. 기본 `5`, `1`~`10` 정수 |
+
+### Request Example
+
+```http
+POST /api/chat
+Authorization: Bearer eyJhbGciOi...
+Content-Type: application/json
+```
+
+```json
+{
+  "message": "오늘은 가볍게 웃을 수 있는 드라마 보고 싶어",
+  "limit": 5
+}
+```
+
+## 3. Success Response
+
+```http
+200 OK
+```
+
+```json
+{
+  "success": true,
+  "reply": "가볍게 웃으면서 보기 좋은 드라마를 골라봤어요.",
+  "intent": {
+    "contentType": "DRAMA",
+    "genres": ["코미디"],
+    "keywords": []
+  },
+  "recommendations": [
+    {
+      "contentId": "137",
+      "title": "논스톱",
+      "contentType": "DRAMA",
+      "genres": "코미디",
+      "posterUrl": "https://image.tmdb.org/t/p/w500/....jpg",
+      "detailPath": "/api/contents/DRAMA/137/detail",
+      "source": "POPULAR_FALLBACK",
+      "reason": "대학 생활을 그린 시트콤이라 부담 없이 웃으며 보기 좋아요."
+    }
+  ]
+}
+```
+
+조건에 맞는 후보가 없을 때(OpenAI 설명 호출 없음):
+
+```json
+{
+  "success": true,
+  "reply": "조건에 맞는 추천 콘텐츠가 없습니다. 조건을 조금 바꿔 주세요.",
+  "intent": { "contentType": "DRAMA", "genres": ["코미디"], "keywords": [] },
+  "recommendations": []
+}
+```
+
+- 이 API의 응답은 다른 API와 달리 `data`로 감싸지 않는다(`success`와 같은 단계에 `reply`·`intent`·`recommendations`).
+- `reply`와 `reason`은 서버에서 비밀값 패턴을 가린 뒤 내려간다(`utils/redact`).
+
+## 4. Field Rules
+
+### `intent`
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `contentType` | `ANY` \| `MOVIE` \| `DRAMA` | 메시지에서 해석한 유형. 지정이 없으면 `ANY` |
+| `genres` | string[] | 최대 5개, 각 80자 이하 |
+| `keywords` | string[] | 메시지에 **명시된** 제목 단어만. 최대 5개, 각 80자 이하 |
+
+해석 결과가 이 형식을 벗어나면 502 `OPENAI_INVALID_RESPONSE`.
+
+### `recommendations[]`
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `contentId` | **string** | 내부 `content.content_id`(TMDB ID 아님). 큰 정수 손실을 막으려고 문자열 |
+| `title` | string | DB 제목(최대 300자) |
+| `contentType` | `MOVIE` \| `DRAMA` | |
+| `genres` | string | 장르 이름을 쉼표로 이은 문자열. 없으면 `""` |
+| `posterUrl` | string \| null | |
+| `detailPath` | string | `/api/contents/{contentType}/{contentId}/detail`. 상세 화면은 이 경로(내부 contentId)로 이동한다 |
+| `source` | string | 후보 출처(아래 5절). `TFIDF_PROFILE` \| `STORED_RECOMMENDATION` \| `POPULAR_FALLBACK` |
+| `reason` | string | OpenAI가 쓴 작품별 이유(500자 이하) |
+
+- 같은 `contentId`는 한 번만 나온다. 순서는 5절의 후보 순서 그대로다.
+- **[통합 시 변경 가능]** 하이브리드 모듈은 `type`(예: 확인 질문 `CLARIFICATION`), 점수(취향·상황·조건), 다른 출처 값을 내린다. 필드 추가·`source` 값 변경 가능.
+
+## 5. Recommendation Logic (통합 전)
+
+작품 유형별(`ANY`면 MOVIE 다음 DRAMA)로 아래 순서 중 **처음 결과가 있는 단계**만 쓴다.
+
+| 순서 | `source` | 후보 | 정렬 |
+| --- | --- | --- | --- |
+| 1 | `TFIDF_PROFILE` | `CHAT_RECOMMENDATIONS_CSV`(기본 `recommendation/output/user_personalized_recommendations.csv`)에서 `user_source=REAL_DB`이고 `user_id`가 토큰 사용자인 행. TMDB ID로 삭제되지 않은 `content`를 찾은 것만 | CSV `rank` 순, 유형별 최대 30개 |
+| 2 | `STORED_RECOMMENDATION` | `recommendation` 테이블의 그 사용자 행(삭제 제외) | 최근 수정·생성 순, 최대 30개 |
+| 3 | `POPULAR_FALLBACK` | 삭제되지 않은 전체 작품 | 시청 상태(`user_content_status`, 삭제 제외) 행이 많은 순 → 개봉 연도 최신 → content_id 큰 순, 최대 30개 |
+
+그다음:
+
+1. 유형별 결과를 이어 붙이고(ANY는 영화가 먼저. 영화·드라마 점수를 다시 비교하지 않음) 중복 contentId를 뺀다.
+2. `intent.genres`가 있으면 작품 `genres` 문자열에 그중 하나가 들어 있는 것만, `intent.keywords`가 있으면 제목·장르에 그중 하나가 들어 있는 것만 남긴다(대소문자 무시, 부분 일치).
+3. 앞에서 `limit`개.
+
+- CSV 파일이 없으면 1단계를 건너뛴다. 파일이 5MB를 넘거나 읽기·파싱에 실패하면 503 `RECOMMENDATIONS_UNAVAILABLE`.
+- `recommendation` 테이블·컬럼이 없으면 3단계로 넘어간다. 그 밖의 DB 오류는 503 `RECOMMENDATIONS_UNAVAILABLE`.
+- 현재 저장소의 CSV는 시험용 합성 사용자 행이라 실제 사용자에게는 1단계 결과가 없다. 실제로는 2·3단계가 쓰인다.
+- **알려진 문제:** 요청 해석 프롬프트가 장르를 **영어**(`Comedy` 등)로 받는데 DB 장르 이름은 **한국어**(`코미디`, `스릴러` 등)라서, 장르를 말한 요청은 `SF`처럼 표기가 같은 장르 말고는 2단계 필터에서 거의 다 빠져 "조건에 맞는 추천 콘텐츠가 없습니다"가 될 수 있다. 위 성공 예시의 `"genres": ["코미디"]`는 필터가 맞는 경우를 보인 것이다. 수정은 통합 방향이 정해진 뒤 결정한다.
+- **[통합 시 변경 가능]** 하이브리드 모듈은 기록 기반 취향 점수 × 0.5 + 메시지·줄거리 임베딩 유사도 × 0.3 + 조건 충족 × 0.2로 순위를 매기고, 기록이 없으면 추천 대신 확인 질문을 돌려준다. 위 1~3단계와 필터는 대체될 수 있다.
+
+## 6. `OPENAI_CHAT_ENABLED` Switch
+
+| 설정 | 동작 |
+| --- | --- |
+| `OPENAI_CHAT_ENABLED`가 정확히 `true`가 아님(기본 `false`) | 모든 요청이 503 `CHAT_DISABLED`. OpenAI 클라이언트를 만들지도, 호출하지도 않는다. 횟수 제한에도 세지 않는다 |
+| `true`인데 `OPENAI_API_KEY` 또는 `OPENAI_TEXT_MODEL`이 비어 있음 | 503 `OPENAI_NOT_CONFIGURED` |
+| `true` + 키·모델 있음 | 정상 처리. 요청당 OpenAI 호출 보통 2회(후보 없으면 1회) |
+
+- 검사 순서: 본문 검사(400) → 스위치·설정(503) → 횟수 제한 → 처리. 그래서 꺼져 있어도 잘못된 본문은 400이다.
+- OpenAI 호출: Responses API(JSON 스키마 출력), `store: false`, 호출당 제한 시간 20초, 재시도 0회, 출력 최대 1200 토큰. 모델은 환경변수로만 정한다(기본값 없음).
+- OpenAI에는 가린 메시지, 해석 결과, 후보의 공개 메타데이터(contentId·제목·유형·장르·추천 이유)만 보낸다. 사용자 ID·토큰·기록 원문은 보내지 않는다.
+- 운영에서 켜려면 별도 승인이 필요하다. 이 문서는 스위치 동작만 설명한다.
+
+## 7. Rate Limit
+
+- 사용자(토큰 사용자 ID)당 **60초에 10회**. 11번째 요청은 429 `CHAT_RATE_LIMITED`.
+- 60초 창은 그 사용자의 첫 요청 시점부터 고정이다(밀려가는 창 아님). 창이 끝나면 다시 0부터 센다.
+- 횟수는 스위치·설정 검사를 통과한 요청부터 센다. 그 뒤 502·503으로 끝난 요청도 1회로 센다.
+- 동시에 제한 기록을 가진 사용자가 5000명이면 새 사용자는 503 `CHAT_BUSY`.
+- 서버 프로세스 메모리에 저장한다. 재시작하면 초기화되고, 서버가 여러 대(또는 여러 워커)면 서버마다 따로 센다. `Retry-After` 헤더는 없다.
+- **[통합 시 변경 가능]** 분산 제한(공유 저장소) 도입 시 기준이 바뀔 수 있다.
+
+## 8. Error Responses
+
+형식은 다른 API와 같다. 챗봇 쪽 오류는 `message`에 `code`와 같은 값이 들어간다.
+
+```json
+{
+  "success": false,
+  "code": "CHAT_DISABLED",
+  "message": "CHAT_DISABLED"
+}
+```
+
+| HTTP | code | 상황 |
+| --- | --- | --- |
+| 400 | `INVALID_CHAT_MESSAGE` | `message`가 문자열이 아님, 공백뿐, 2000자 초과 |
+| 400 | `INVALID_CHAT_LIMIT` | `limit`가 1~10 정수가 아님 |
+| 400 | `INVALID_USER_ID` | 보낸 `userId` 형식 오류 (message: `Legacy userId must be a valid identifier.`) |
+| 400 | `INVALID_JSON` | 본문이 올바른 JSON이 아님 (앱 공통 처리) |
+| 401 | `AUTHENTICATION_REQUIRED` | `Authorization` 헤더 없음·형식 오류 |
+| 401 | `INVALID_ACCESS_TOKEN` | 토큰 서명·만료·세션 무효, 탈퇴·비활성 계정 |
+| 403 | `USER_ID_MISMATCH` | 보낸 `userId`가 토큰 사용자와 다름 |
+| 413 | `PAYLOAD_TOO_LARGE` | 본문이 너무 큼(express 기본 100kb, 앱 공통 처리) |
+| 429 | `CHAT_RATE_LIMITED` | 60초 10회 초과 |
+| 500 | `CHAT_INTERNAL_ERROR` | 예상하지 못한 서버 오류 (message: `Chat request failed.`) |
+| 502 | `OPENAI_INVALID_RESPONSE` | OpenAI 응답이 완료되지 않았거나 형식·후보 대조 검증 실패 |
+| 502 | `OPENAI_UNAVAILABLE` | OpenAI 호출 실패(네트워크, 시간 초과, 5xx 등) |
+| 503 | `CHAT_DISABLED` | `OPENAI_CHAT_ENABLED`가 `true`가 아님 |
+| 503 | `OPENAI_NOT_CONFIGURED` | API 키 또는 모델 미설정 |
+| 503 | `OPENAI_RATE_LIMITED` | OpenAI가 429를 반환 |
+| 503 | `CHAT_BUSY` | 횟수 제한 대상 사용자 수 5000명 초과 |
+| 503 | `RECOMMENDATIONS_UNAVAILABLE` | 추천 후보 조회 실패(CSV 읽기 실패·5MB 초과, DB 오류) |
+
+OpenAI·DB 오류 원문은 응답·로그에 남기지 않는다.
+
+## 9. Configuration
+
+| 환경변수 | 기본 | 설명 |
+| --- | --- | --- |
+| `OPENAI_CHAT_ENABLED` | `false` | 6절 |
+| `OPENAI_API_KEY` | (없음) | 서버 전용 비밀값. 앱·Git에 넣지 않는다 |
+| `OPENAI_TEXT_MODEL` | (없음) | Responses JSON 스키마 출력을 지원하는 모델 |
+| `CHAT_RECOMMENDATIONS_CSV` | `recommendation/output/user_personalized_recommendations.csv` | 5절 1단계 CSV 경로 |
+
+**[통합 시 변경 가능]** 하이브리드 모듈은 임베딩 모델(기본 `text-embedding-3-small`) 등 설정을 추가한다.

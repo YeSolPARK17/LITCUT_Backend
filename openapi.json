@@ -6883,7 +6883,7 @@
           "챗봇"
         ],
         "summary": "JWT 인증 기반 영화·드라마 추천 대화",
-        "description": "OpenAI로 자연어 요청을 해석하고 추천 이유를 설명하며, 추천 후보는 기존 추천 시스템에서 가져옵니다. OPENAI_CHAT_ENABLED=true일 때만 실제 요청을 처리합니다. 대화 이력은 저장하지 않습니다.",
+        "description": "OpenAI로 자연어 요청을 해석하고 추천 이유를 설명하며, 추천 후보는 기존 추천 결과(개인화 CSV → recommendation 테이블 → 시청 상태 많은 순)에서 가져옵니다. OPENAI_CHAT_ENABLED=true일 때만 실제 요청을 처리합니다. 대화 이력은 저장하지 않습니다(요청마다 독립). 사용자당 60초에 10회(서버 메모리 기준). 응답은 data로 감싸지 않습니다. 상세: CHAT_API_SPEC.md(하이브리드 추천 통합 전 버전).",
         "security": [
           {
             "bearerAuth": []
@@ -6928,25 +6928,84 @@
             }
           },
           "400": {
-            "description": "message 또는 limit 값 오류"
+            "description": "INVALID_CHAT_MESSAGE(message 없음·공백뿐·2000자 초과), INVALID_CHAT_LIMIT(limit가 1~10 정수 아님), INVALID_USER_ID(보낸 userId 형식 오류), INVALID_JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "401": {
-            "description": "JWT 인증 필요"
+            "description": "AUTHENTICATION_REQUIRED(헤더 없음·형식 오류), INVALID_ACCESS_TOKEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "403": {
-            "description": "기존 userId가 JWT 인증 사용자와 다름"
+            "description": "USER_ID_MISMATCH(보낸 userId가 JWT 사용자와 다름)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "429": {
-            "description": "챗봇 요청 횟수 제한 초과"
+            "description": "CHAT_RATE_LIMITED(사용자당 60초 10회 초과)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "500": {
-            "description": "서버 내부 오류"
+            "description": "CHAT_INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "502": {
-            "description": "OpenAI 응답이 유효하지 않거나 서비스를 사용할 수 없음"
+            "description": "OPENAI_INVALID_RESPONSE(응답 형식·후보 검증 실패), OPENAI_UNAVAILABLE(호출 실패·시간 초과)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "503": {
-            "description": "챗봇 비활성화·설정 누락 또는 추천 데이터 조회 불가"
+            "description": "CHAT_DISABLED(OPENAI_CHAT_ENABLED가 true 아님), OPENAI_NOT_CONFIGURED(키·모델 없음), OPENAI_RATE_LIMITED(OpenAI 429), CHAT_BUSY(제한 대상 사용자 5000명 초과), RECOMMENDATIONS_UNAVAILABLE(추천 후보 조회 실패)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         }
       }
@@ -6957,7 +7016,7 @@
           "챗봇"
         ],
         "summary": "JWT 인증 기반 영화·드라마 추천 대화",
-        "description": "OpenAI로 자연어 요청을 해석하고 추천 이유를 설명하며, 추천 후보는 기존 추천 시스템에서 가져옵니다. OPENAI_CHAT_ENABLED=true일 때만 실제 요청을 처리합니다. 대화 이력은 저장하지 않습니다.",
+        "description": "OpenAI로 자연어 요청을 해석하고 추천 이유를 설명하며, 추천 후보는 기존 추천 결과(개인화 CSV → recommendation 테이블 → 시청 상태 많은 순)에서 가져옵니다. OPENAI_CHAT_ENABLED=true일 때만 실제 요청을 처리합니다. 대화 이력은 저장하지 않습니다(요청마다 독립). 사용자당 60초에 10회(서버 메모리 기준). 응답은 data로 감싸지 않습니다. 상세: CHAT_API_SPEC.md(하이브리드 추천 통합 전 버전).",
         "security": [
           {
             "bearerAuth": []
@@ -7002,25 +7061,84 @@
             }
           },
           "400": {
-            "description": "message 또는 limit 값 오류"
+            "description": "INVALID_CHAT_MESSAGE(message 없음·공백뿐·2000자 초과), INVALID_CHAT_LIMIT(limit가 1~10 정수 아님), INVALID_USER_ID(보낸 userId 형식 오류), INVALID_JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "401": {
-            "description": "JWT 인증 필요"
+            "description": "AUTHENTICATION_REQUIRED(헤더 없음·형식 오류), INVALID_ACCESS_TOKEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "403": {
-            "description": "기존 userId가 JWT 인증 사용자와 다름"
+            "description": "USER_ID_MISMATCH(보낸 userId가 JWT 사용자와 다름)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "429": {
-            "description": "챗봇 요청 횟수 제한 초과"
+            "description": "CHAT_RATE_LIMITED(사용자당 60초 10회 초과)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "500": {
-            "description": "서버 내부 오류"
+            "description": "CHAT_INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "502": {
-            "description": "OpenAI 응답이 유효하지 않거나 서비스를 사용할 수 없음"
+            "description": "OPENAI_INVALID_RESPONSE(응답 형식·후보 검증 실패), OPENAI_UNAVAILABLE(호출 실패·시간 초과)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "503": {
-            "description": "챗봇 비활성화·설정 누락 또는 추천 데이터 조회 불가"
+            "description": "CHAT_DISABLED(OPENAI_CHAT_ENABLED가 true 아님), OPENAI_NOT_CONFIGURED(키·모델 없음), OPENAI_RATE_LIMITED(OpenAI 429), CHAT_BUSY(제한 대상 사용자 5000명 초과), RECOMMENDATIONS_UNAVAILABLE(추천 후보 조회 실패)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         }
       }
