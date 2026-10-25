@@ -6851,7 +6851,7 @@
           "챗봇"
         ],
         "summary": "JWT 인증 기반 영화·드라마 추천 대화",
-        "description": "OpenAI로 자연어 요청을 해석하고 추천 이유를 설명하며, 추천 후보는 기존 추천 시스템에서 가져옵니다. OPENAI_CHAT_ENABLED=true일 때만 실제 요청을 처리합니다. 대화 이력은 저장하지 않습니다.",
+        "description": "OpenAI로 자연어 요청을 해석하고 추천 이유를 설명하며, 추천 후보는 기존 추천 시스템에서 가져옵니다. OPENAI_CHAT_ENABLED=true일 때만 실제 요청을 처리합니다. 대화 이력은 저장하지 않습니다. CHAT_RECOMMENDATION_MODE=hybrid일 때 사용자 기록 기반 TF-IDF 점수, 상황 임베딩, TMDB 조건 점수를 50/30/20으로 합산합니다. 기본값 legacy는 기존 추천을 유지합니다. hybrid 응답에는 type과 scoreBreakdown이 추가됩니다. 기록이 없으면 CLARIFICATION, 조건에 맞는 후보가 없으면 NO_RESULTS입니다. conversationId/대화 저장은 이번 버전에서 지원하지 않습니다.",
         "security": [
           {
             "bearerAuth": []
@@ -6903,6 +6903,9 @@
           },
           "403": {
             "description": "기존 userId가 JWT 인증 사용자와 다름"
+          },
+          "409": {
+            "description": "동일 사용자의 이전 하이브리드 추천 요청이 처리 중 (CHAT_IN_PROGRESS)"
           },
           "429": {
             "description": "챗봇 요청 횟수 제한 초과"
@@ -6925,7 +6928,7 @@
           "챗봇"
         ],
         "summary": "JWT 인증 기반 영화·드라마 추천 대화",
-        "description": "OpenAI로 자연어 요청을 해석하고 추천 이유를 설명하며, 추천 후보는 기존 추천 시스템에서 가져옵니다. OPENAI_CHAT_ENABLED=true일 때만 실제 요청을 처리합니다. 대화 이력은 저장하지 않습니다.",
+        "description": "OpenAI로 자연어 요청을 해석하고 추천 이유를 설명하며, 추천 후보는 기존 추천 시스템에서 가져옵니다. OPENAI_CHAT_ENABLED=true일 때만 실제 요청을 처리합니다. 대화 이력은 저장하지 않습니다. CHAT_RECOMMENDATION_MODE=hybrid일 때 사용자 기록 기반 TF-IDF 점수, 상황 임베딩, TMDB 조건 점수를 50/30/20으로 합산합니다. 기본값 legacy는 기존 추천을 유지합니다. hybrid 응답에는 type과 scoreBreakdown이 추가됩니다. 기록이 없으면 CLARIFICATION, 조건에 맞는 후보가 없으면 NO_RESULTS입니다. conversationId/대화 저장은 이번 버전에서 지원하지 않습니다.",
         "security": [
           {
             "bearerAuth": []
@@ -6977,6 +6980,9 @@
           },
           "403": {
             "description": "기존 userId가 JWT 인증 사용자와 다름"
+          },
+          "409": {
+            "description": "동일 사용자의 이전 하이브리드 추천 요청이 처리 중 (CHAT_IN_PROGRESS)"
           },
           "429": {
             "description": "챗봇 요청 횟수 제한 초과"
@@ -9598,7 +9604,8 @@
                   "type": "string"
                 }
               }
-            }
+            },
+            "description": "legacy의 contentType/genres/keywords를 유지. hybrid는 conditions, moodPreferences, situationSummary 등 추가 필드 반환."
           },
           "recommendations": {
             "type": "array",
@@ -9638,9 +9645,92 @@
                 },
                 "reason": {
                   "type": "string"
+                },
+                "tmdbId": {
+                  "type": "string",
+                  "description": "TMDB ID. contentId는 내부 DB PK"
+                },
+                "scoreBreakdown": {
+                  "$ref": "#/components/schemas/ChatScoreBreakdown"
+                },
+                "evidence": {
+                  "type": "object",
+                  "description": "기존 점수, 모델 및 조건별 계산 근거"
                 }
               }
             }
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "RECOMMENDATION",
+              "CLARIFICATION",
+              "NO_RESULTS"
+            ],
+            "description": "hybrid 모드에서 반환"
+          },
+          "code": {
+            "type": "string",
+            "description": "hybrid 확인 질문/결과 없음의 원인"
+          },
+          "scoring": {
+            "type": "object",
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "HYBRID"
+                ]
+              },
+              "candidateLimit": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
+      "ChatScoreBreakdown": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "example": "hybrid-v1"
+          },
+          "weights": {
+            "type": "object",
+            "properties": {
+              "preference": {
+                "type": "number",
+                "example": 0.5
+              },
+              "situation": {
+                "type": "number",
+                "example": 0.3
+              },
+              "conditions": {
+                "type": "number",
+                "example": 0.2
+              }
+            }
+          },
+          "scores": {
+            "type": "object",
+            "description": "각 성분 0~100점. 만족 확률이 아님",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "contributions": {
+            "type": "object",
+            "description": "가중치가 반영된 점수",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "finalScore": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
           }
         }
       },

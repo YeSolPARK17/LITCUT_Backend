@@ -116,7 +116,7 @@ const requestResponse = async ({ body, fetchImpl = global.fetch, env = process.e
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({ model, ...body }),
+      body: JSON.stringify({ model, ...body, store: false }),
       signal: controller.signal,
     });
 

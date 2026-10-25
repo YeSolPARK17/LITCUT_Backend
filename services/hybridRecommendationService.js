@@ -72,12 +72,12 @@ function validateCatalog(catalog) {
 
 function createHybridRecommender({ env = process.env, fetchImpl = global.fetch,
   recommend = recommendForUser, extract = extractWatchIntent, reply = generateGroundedReply,
-  embed = embedTexts } = {}) {
+  embed = embedTexts, loadCatalog = null } = {}) {
   // Public work descriptions only. User messages/vectors are never cached here.
   const cache = new Map();
   const options = { env, fetchImpl };
   const clarify = (code, text, intent) => ({ type: 'CLARIFICATION', code, reply: text, recommendations: [], intent });
-  return async function generateRecommendation({ userId, message, interactions, catalog,
+  return async function generateRecommendation({ userId, message, interactions, catalog = [],
     previousIntent = null, conversationHistory = [], limit = 5 }) {
     if (typeof message !== 'string' || !message.trim() || message.length > 4000
         || typeof userId !== 'string' || !userId || !Array.isArray(interactions)
@@ -93,6 +93,10 @@ function createHybridRecommender({ env = process.env, fetchImpl = global.fetch,
     const rows = await recommend({ userId, interactions }, { env });
     if (!Array.isArray(rows)) invalid('Invalid model results.');
     if (!rows.length) return clarify('PREFERENCE_PROFILE_REQUIRED', '취향 점수를 계산하려면 먼저 좋아하거나 본 작품을 기록해 주세요.', intent);
+    if (loadCatalog) {
+      catalog = await loadCatalog({ userId, rows, intent });
+      validateCatalog(catalog);
+    }
     const byKey = new Map(catalog.map((c) => [keyOf(c), c]));
     const seen = new Set();
     const excluded = new Set(interactions.map((r) => `${r.content_type}:${r.tmdb_id}`));
@@ -132,7 +136,7 @@ function createHybridRecommender({ env = process.env, fetchImpl = global.fetch,
     const recommendations = candidates.map(({ c, row, condition, hash }) => {
       const similarity = cosineSimilarity(queryVector, vectors.get(hash));
       return { contentId: c.contentId, tmdbId: c.tmdbId, contentType: c.contentType,
-        title: c.title, overview: c.overview, posterUrl: c.posterUrl || null,
+        title: c.title, overview: c.overview, posterUrl: c.posterUrl || null, genres: c.genres || '',
         reason: row.recommendation_reason,
         scoreBreakdown: combineScores(row.personalized_score * 100, Math.max(0, similarity) * 100, condition.score),
         evidence: { personalizedScore: row.personalized_score, rawProfileSimilarity: row.raw_profile_similarity,

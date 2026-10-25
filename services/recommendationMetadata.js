@@ -10,6 +10,7 @@ function withTmdbDetails(dbContent, result) {
   }
   const runtimes = (d.episodeRunTime || []).filter((n) => Number.isFinite(n) && n > 0);
   return { ...dbContent, overview: d.overview || dbContent.overview || '',
+    genres: Array.isArray(d.genres) ? d.genres.map(g => g.name).filter(n => typeof n === 'string').join(', ') : '',
     tmdbMetadata: { source: 'TMDB', tmdbId: dbContent.tmdbId, contentType: dbContent.contentType,
       genreIds: Array.isArray(d.genres) ? d.genres.map((g) => g.id) : null,
       countryCodes: Array.isArray(d.productionCountries) ? d.productionCountries.map((c) => c.iso_3166_1) : null,

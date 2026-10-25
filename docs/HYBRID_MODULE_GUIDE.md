@@ -1,5 +1,7 @@
 # 추천·LLM 모듈: 팀원 및 AI 에이전트 인수인계
 
+> 백엔드 저장소에서 `/api/chat`에 연결한 후속 변경과 배포 전 확인은 [CHAT_HYBRID_INTEGRATION.md](CHAT_HYBRID_INTEGRATION.md)를 먼저 참고한다. 아래는 원래 독립 모듈의 범위/준비 안내이며 이 저장소에서는 `cd binge-backend` 단계를 생략한다.
+
 > 백엔드 저장소로 옮긴 문서입니다(원본: Android 저장소 `login-app-team/login-app` 커밋 `cc83b42`, `binge-backend/`). 본문의 `binge-backend/` 경로와 `cd binge-backend`는 이 저장소의 루트를 뜻합니다. 이 모듈은 아직 어떤 API에도 연결되지 않았습니다.
 
 ## 목적과 현재 상태
