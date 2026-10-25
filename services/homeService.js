@@ -2,11 +2,14 @@ const homeRepository = require('../repositories/homeRepository');
 const homeOnboardingAdapter = require('./homeOnboardingAdapter');
 const { ONBOARDING_STATUS } = require('./homeOnboardingAdapter');
 const koreanPopularContents = require('./koreanPopularContents');
+const interestedSimilarContents = require('./interestedSimilarContents');
 const { logWarning } = require('../utils/logger');
 const { errorCode } = require('../utils/redact');
+const { withParticle } = require('../utils/koreanParticle');
+const { toHomeContent, toRecommendedContent, truncateText } = require('./homeCards');
+const homeRows = require('./homeRows');
 
 const HOME_RECOMMENDATION_LIMIT = 10;
-const DESCRIPTION_LIMIT = 80;
 const SCHEMA_ERRORS = new Set(['ER_NO_SUCH_TABLE', 'ER_BAD_FIELD_ERROR']);
 
 // Values Android may receive. ALGORITHM is reserved for stored algorithm results, which plug
@@ -17,51 +20,16 @@ const RECOMMENDATION_SOURCE = Object.freeze({
   POPULAR_FALLBACK: 'POPULAR_FALLBACK',
   EMPTY: 'EMPTY',
   RECORD: 'RECORD',
+  INTERESTED_SIMILAR: 'INTERESTED_SIMILAR',
 });
 
 // Finer than source: which tier filled the items (recommendationSections[].origins).
 const RECOMMENDATION_ORIGIN = Object.freeze({
   RECORD: 'RECORD',
+  INTERESTED_SIMILAR: 'INTERESTED_SIMILAR',
   ONBOARDING: 'ONBOARDING',
   TMDB_KR_POPULAR: 'TMDB_KR_POPULAR',
   DB_POPULAR: 'DB_POPULAR',
-});
-
-const truncateText = (value) => {
-  if (!value) {
-    return '';
-  }
-
-  const text = String(value).trim();
-  return text.length > DESCRIPTION_LIMIT ? `${text.slice(0, DESCRIPTION_LIMIT)}...` : text;
-};
-
-const toNumberOrNull = (value) => {
-  if (value === null || value === undefined || value === '') return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
-};
-
-const toHomeContent = (row) => ({
-  contentId: row.content_id,
-  title: row.title,
-  posterUrl: row.poster_url,
-  contentType: row.content_type,
-  releaseYear: row.release_year,
-  genre: row.genres || row.genre || null,
-  genres: row.genres || row.genre || null,
-  detailPath: `/api/contents/${row.content_type}/${row.content_id}/detail`,
-});
-
-const toRecommendedContent = (row, recommendationSource, reason) => ({
-  ...toHomeContent(row),
-  tmdbId: toNumberOrNull(row.tmdb_id),
-  releaseDate: row.release_date || null,
-  overview: row.overview ? truncateText(row.overview) : null,
-  popularity: toNumberOrNull(row.popularity),
-  voteAverage: toNumberOrNull(row.vote_average),
-  recommendationSource,
-  reason,
 });
 
 const toRecentRecord = (row) => {
@@ -94,6 +62,24 @@ const recordTier = {
   appliesTo: () => true,
   fetch: async () => [],
   reason: () => null,
+};
+
+// Titles recommended by TMDB for the onboarding interested contents (liked titles), Korean first.
+const interestedTier = {
+  source: RECOMMENDATION_SOURCE.INTERESTED_SIMILAR,
+  origin: RECOMMENDATION_ORIGIN.INTERESTED_SIMILAR,
+  appliesTo: ({ onboarding }) => onboarding.interestedContentIds.length > 0,
+  async fetch({ repository, interestedSimilar, userId, contentType, onboarding, excludeIds, limit }) {
+    const candidates = await interestedSimilar.getCandidates({ contentType, interestedContentIds: onboarding.interestedContentIds });
+    if (!candidates.length) return [];
+    const sourceTitle = new Map(candidates.map((candidate) => [String(candidate.contentId), candidate.sourceTitle]));
+    const rows = await repository.getContentsByIds({
+      userId, contentType, ids: candidates.map((candidate) => candidate.contentId), excludeIds, limit,
+    });
+    return rows.map((row) => ({ ...row, interested_source_title: sourceTitle.get(String(row.content_id)) || null }));
+  },
+  // "좋아하신 기생충과 비슷해요"
+  reason: (row) => (row.interested_source_title ? `좋아하신 ${withParticle(row.interested_source_title, '과와')} 비슷해요` : null),
 };
 
 const onboardingTier = {
@@ -152,7 +138,7 @@ const popularTier = {
   reason: () => null,
 };
 
-const DEFAULT_RECOMMENDATION_TIERS = Object.freeze([recordTier, onboardingTier, koreanPopularTier, popularTier]);
+const DEFAULT_RECOMMENDATION_TIERS = Object.freeze([recordTier, interestedTier, onboardingTier, koreanPopularTier, popularTier]);
 
 const logHomeFailure = (part, error, details = {}) => {
   logWarning('home_part_failed', { part, ...details, code: errorCode(error), reason: error?.name || null });
@@ -160,7 +146,7 @@ const logHomeFailure = (part, error, details = {}) => {
 
 // Fills one section tier by tier; later tiers only top up what earlier tiers left empty.
 // A failing tier is logged and skipped, so the section is filled by the next tiers instead of a 500.
-const buildRecommendationSection = async ({ repository, koreanPopular, tiers, userId, contentType, onboarding, limit }) => {
+const buildRecommendationSection = async ({ repository, koreanPopular, interestedSimilar, tiers, userId, contentType, onboarding, limit }) => {
   const excluded = new Set(onboarding.interestedContentIds.map(String));
   const items = [];
   const origins = [];
@@ -174,6 +160,7 @@ const buildRecommendationSection = async ({ repository, koreanPopular, tiers, us
       rows = await tier.fetch({
         repository,
         koreanPopular,
+        interestedSimilar,
         userId,
         contentType,
         onboarding,
@@ -236,7 +223,13 @@ const getHomeView = async ({
   repository = homeRepository,
   onboardingAdapter = homeOnboardingAdapter,
   koreanPopular = koreanPopularContents,
+  interestedSimilar = interestedSimilarContents,
   tiers = DEFAULT_RECOMMENDATION_TIERS,
+  // 'rows' adds the five home rows; the existing fields stay for older apps.
+  layout = null,
+  commonRows,
+  // prevTitleIds from the app (rows only).
+  excludeTitleIds = [],
 }) => {
   const [user, recentRecord, onboarding, newContents] = await Promise.all([
     settle('user', () => repository.getUserById(userId), () => null),
@@ -246,10 +239,13 @@ const getHomeView = async ({
     settle('new_contents', () => repository.getNewContents(HOME_RECOMMENDATION_LIMIT), () => []),
   ]);
 
-  const sectionOptions = { repository, koreanPopular, tiers, userId, onboarding, limit: HOME_RECOMMENDATION_LIMIT };
-  const [recommendedMovies, recommendedDramas] = await Promise.all([
+  const sectionOptions = { repository, koreanPopular, interestedSimilar, tiers, userId, onboarding, limit: HOME_RECOMMENDATION_LIMIT };
+  const [recommendedMovies, recommendedDramas, rows] = await Promise.all([
     buildRecommendationSection({ ...sectionOptions, contentType: 'MOVIE' }),
     buildRecommendationSection({ ...sectionOptions, contentType: 'DRAMA' }),
+    layout === 'rows'
+      ? settle('rows', () => homeRows.buildHomeRows({ userId, user, onboarding, repository, interestedSimilar, excludeTitleIds, ...(commonRows && { commonRows }) }), () => [])
+      : null,
   ]);
 
   return {
@@ -273,6 +269,7 @@ const getHomeView = async ({
     },
     onboardingStatus: onboarding.status,
     newContents: newContents.map(toHomeContent),
+    ...(rows && { rows }),
   };
 };
 

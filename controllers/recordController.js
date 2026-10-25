@@ -1,4 +1,9 @@
 const pool = require('../config/db');
+const { createContentSchema } = require('../repositories/contentSchema');
+const { firstGenre, genreListSql } = require('../repositories/genreListSql');
+
+// Optional genre columns for the archive list (repositories/contentSchema.js).
+const recordSchema = createContentSchema({ db: pool });
 const errorResponse = require('../utils/errorResponse');
 const databaseError = require('../utils/databaseError');
 const { getCurrentUserId } = require('../utils/currentUser');
@@ -72,6 +77,15 @@ const validateContentId = (res, contentId) => {
   }
 
   return true;
+};
+
+// sceneEndTime (seconds) is optional; omitted, null or '' means no end time. It may not be
+// earlier than sceneTime. Column: scripts/migrations/20261021-social-email-and-scene-end-time.sql
+const SCENE_END_TIME_MESSAGE = 'sceneEndTime must be a number greater than or equal to sceneTime.';
+const parseSceneEndTime = (value) => {
+  if (isBlank(value)) return { value: null };
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? { value: parsed } : { error: true };
 };
 
 const validateRecordId = (res, idName, id) => {
@@ -289,6 +303,7 @@ const getContentRecords = async (req, res) => {
         episode_number AS episodeNumber,
         scene_title AS sceneTitle,
         scene_time AS sceneTime,
+        scene_end_time AS sceneEndTime,
         image_url AS imageUrl,
         one_line_review AS oneLineReview,
         created_at AS createdAt,
@@ -407,6 +422,7 @@ const getRecordContents = async (req, res) => {
         c.release_year AS releaseYear,
         c.overview,
         c.poster_url AS posterUrl,
+        ${genreListSql(await recordSchema.get())} AS genres,
         ucs.watch_status AS watchStatus,
         COUNT(*) AS totalRecordCount,
         SUM(CASE WHEN r.record_type = 'OVERALL' THEN 1 ELSE 0 END) AS overallReviewCount,
@@ -460,6 +476,9 @@ const getRecordContents = async (req, res) => {
       userId,
       contents: rows.map((row) => ({
         ...row,
+        // Same as GET /api/contents: genre = representative genre, genres = ordered list.
+        genre: firstGenre(row.genres),
+        genres: row.genres || null,
         overview: row.overview || '',
         archiveStatus: Number(row.overallReviewCount) > 0 ? 'COMPLETED' : 'IN_PROGRESS',
         totalRecordCount: Number(row.totalRecordCount),
@@ -484,6 +503,7 @@ const createSceneRecord = async (req, res) => {
     episodeNumber,
     sceneTitle,
     sceneTime,
+    sceneEndTime,
     imageUrl,
     oneLineReview,
   } = req.body;
@@ -494,6 +514,11 @@ const createSceneRecord = async (req, res) => {
 
   if (isBlank(sceneTitle) || isBlank(sceneTime)) {
     return errorResponse(res, 400, 'INVALID_REQUEST', 'sceneTitle and sceneTime are required.');
+  }
+
+  const endTime = parseSceneEndTime(sceneEndTime);
+  if (endTime.error || (endTime.value !== null && endTime.value < Number(sceneTime))) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', SCENE_END_TIME_MESSAGE);
   }
 
   const parsedEpisodeNumber = isBlank(episodeNumber) ? null : toPositiveInteger(episodeNumber);
@@ -509,10 +534,11 @@ const createSceneRecord = async (req, res) => {
         episode_number,
         scene_title,
         scene_time,
+        scene_end_time,
         image_url,
         one_line_review
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `;
 
     const [result] = await pool.execute(sql, [
@@ -521,6 +547,7 @@ const createSceneRecord = async (req, res) => {
       parsedEpisodeNumber,
       sceneTitle,
       Number(sceneTime),
+      endTime.value,
       imageUrl || null,
       oneLineReview || null,
     ]);
@@ -563,6 +590,7 @@ const getSceneRecords = async (req, res) => {
         episode_number AS episodeNumber,
         scene_title AS sceneTitle,
         scene_time AS sceneTime,
+        scene_end_time AS sceneEndTime,
         image_url AS imageUrl,
         one_line_review AS oneLineReview,
         created_at AS createdAt,
@@ -638,6 +666,16 @@ const updateSceneRecord = async (req, res) => {
     params.push(Number(req.body.sceneTime));
   }
 
+  const hasEndTime = hasOwn(req.body, 'sceneEndTime');
+  const endTime = hasEndTime ? parseSceneEndTime(req.body.sceneEndTime) : null;
+  if (hasEndTime) {
+    if (endTime.error) {
+      return errorResponse(res, 400, 'INVALID_REQUEST', SCENE_END_TIME_MESSAGE);
+    }
+    updates.push('scene_end_time = ?');
+    params.push(endTime.value);
+  }
+
   if (hasOwn(req.body, 'imageUrl')) {
     updates.push('image_url = ?');
     params.push(isBlank(req.body.imageUrl) ? null : req.body.imageUrl);
@@ -653,6 +691,27 @@ const updateSceneRecord = async (req, res) => {
   }
 
   try {
+    // When only one of start/end is sent, compare it with the stored other one.
+    const hasStartTime = hasOwn(req.body, 'sceneTime');
+    if (hasStartTime || hasEndTime) {
+      let start = hasStartTime ? Number(req.body.sceneTime) : null;
+      let end = hasEndTime ? endTime.value : null;
+      if (!hasStartTime || !hasEndTime) {
+        const [[stored]] = await pool.execute(
+          'SELECT scene_time, scene_end_time FROM scene_record WHERE scene_record_id = ? AND user_id = ? AND deleted_at IS NULL',
+          [sceneRecordId, userId],
+        );
+        if (!stored) {
+          return errorResponse(res, 404, 'NOT_FOUND', 'Scene record was not found.');
+        }
+        if (!hasStartTime) start = Number(stored.scene_time);
+        if (!hasEndTime) end = stored.scene_end_time === null ? null : Number(stored.scene_end_time);
+      }
+      if (end !== null && end < start) {
+        return errorResponse(res, 400, 'INVALID_REQUEST', SCENE_END_TIME_MESSAGE);
+      }
+    }
+
     const [result] = await pool.execute(
       `
         UPDATE scene_record
@@ -1330,7 +1389,7 @@ const ownedRecord = ({table,id,param,fields,emotions=false,overallEmotions=false
   }
 };
 const getSceneRecord = ownedRecord({table:'scene_record',id:'scene_record_id',param:'sceneRecordId',
-  fields:'r.episode_number AS episodeNumber, r.scene_title AS sceneTitle, r.scene_time AS sceneTime, r.image_url AS imageUrl, r.one_line_review AS oneLineReview'});
+  fields:'r.episode_number AS episodeNumber, r.scene_title AS sceneTitle, r.scene_time AS sceneTime, r.scene_end_time AS sceneEndTime, r.image_url AS imageUrl, r.one_line_review AS oneLineReview'});
 const getOverallReview = ownedRecord({table:'overall_review',id:'overall_review_id',param:'overallReviewId',overallEmotions:true,fields:'r.review_text AS reviewText'});
 const getEpisodeRecord = ownedRecord({table:'episode_record',id:'episode_record_id',param:'episodeRecordId',emotions:true,
   fields:'r.episode_number AS episodeNumber, r.review_text AS reviewText, GROUP_CONCAT(DISTINCT ere.emotion_id ORDER BY ere.emotion_id) AS emotionIds'});

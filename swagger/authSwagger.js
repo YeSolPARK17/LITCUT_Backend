@@ -20,6 +20,7 @@ const schemas = {
   Delivery:object({accepted:{type:'boolean'},expiresIn:{type:'integer'},resendAfter:{type:'integer'}}),
   Success:object({success:{type:'boolean'}}),Available:object({available:{type:'boolean'}}),
   SignupResult:object({user:ref('User')}),Me:object({user:object({id:{type:'string'},nickname:{type:'string'},
+    email:{type:'string',nullable:true,description:'카카오 계정에서 확인된 이메일(동의·검증된 경우만). 없으면 null. 수정 불가 (2026-10-21 추가)'},
     name:{type:'string',nullable:true},birthDate:{type:'string',format:'date',nullable:true},
     gender:{type:'string',enum:['MALE','FEMALE','OTHER','UNSPECIFIED'],nullable:true},
     profileImageUrl:{type:'string',nullable:true}},['id','nickname'])}),
@@ -68,7 +69,7 @@ schemas.ProfileUpdate = {
   },
   example:{nickname:'litcut',name:null,birthDate:'2000-01-31',gender:'FEMALE',profileImageUrl:'https://cdn.example.com/profile.png'},
 };
-const meExample = {user:{id:'1',nickname:'litcut',name:null,birthDate:'2000-01-31',gender:'FEMALE',profileImageUrl:'https://cdn.example.com/profile.png'}};
+const meExample = {user:{id:'1',nickname:'litcut',email:'user@kakao.example',name:null,birthDate:'2000-01-31',gender:'FEMALE',profileImageUrl:'https://cdn.example.com/profile.png'}};
 const authError = (description,examples) => ({description,content:{'application/json':{schema:ref('AuthError'),
   examples:Object.fromEntries(examples.map(code=>[code,{value:{success:false,code,message:code}}]))}}});
 const unauthenticated = authError('Bearer 토큰이 없거나 유효하지 않음, 또는 탈퇴·비활성 계정',['AUTHENTICATION_REQUIRED','INVALID_ACCESS_TOKEN']);

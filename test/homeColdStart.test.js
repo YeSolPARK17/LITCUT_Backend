@@ -255,7 +255,7 @@ test('getKoreanPopularFromTmdb asks discover for Korean originals first, then an
 
 test('getContentsByIds keeps the ranked order and applies the user/status exclusions', async () => {
   const calls = [];
-  const repository = createHomeRepository({ query: async (sql, params) => { calls.push({ sql, params }); return [[]]; } });
+  const repository = createHomeRepository({ query: async (sql, params) => { if (String(sql?.sql ?? sql).includes('information_schema')) return [[]]; calls.push({ sql, params }); return [[]]; } });
   await repository.getContentsByIds({ userId: '7', contentType: 'DRAMA', ids: ['30', '10'], excludeIds: ['10'], limit: 5 });
   const [{ sql, params }] = calls;
   assert.match(sql, /c\.content_id IN \(\?, \?\)/);

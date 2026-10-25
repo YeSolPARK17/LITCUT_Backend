@@ -8,6 +8,18 @@ const insertPairs = async (db, table, valueColumns, rows) => {
   const values = rows.flatMap(row => row);
   await execute(db, `INSERT INTO \`${table}\` (${valueColumns.map(column => `\`${column}\``).join(', ')}) VALUES ${rows.map(() => tuple).join(', ')}`, values);
 };
+// Genres hidden from onboarding (genre.is_onboarding_visible = 0) are used only for classification.
+// Without that column (migration not applied yet) every genre is offered, as before.
+const VISIBLE_GENRE_CONDITION = 'is_onboarding_visible = 1';
+const withoutMissingColumn = async (run, fallback) => {
+  try {
+    return await run();
+  } catch (error) {
+    if (error?.code !== 'ER_BAD_FIELD_ERROR') throw error;
+    return fallback();
+  }
+};
+
 const referenceError = () => Object.assign(new Error('Unknown or unavailable onboarding option.'), {
   status: 400,
   code: 'UNKNOWN_REFERENCE_ID',
@@ -61,7 +73,9 @@ const createOnboardingRepository = (dbPool = pool) => {
     };
   };
 
-  const getOptions = async ({ contentQuery = '', contentType = null, page = 0, size = 20 } = {}) => {
+  // contentIds: a ranked list (already filtered by contentType) to page through instead of the DB
+  // popularity order; used for the curated list when there is no search query.
+  const getOptions = async ({ contentQuery = '', contentType = null, page = 0, size = 20, contentIds = null } = {}) => {
     const contentWhere = ['deleted_at IS NULL'];
     const contentParams = [];
     if (contentQuery) {
@@ -74,15 +88,33 @@ const createOnboardingRepository = (dbPool = pool) => {
     }
     const whereSql = contentWhere.join(' AND ');
     const offset = page * size;
+    const pageIds = contentIds ? contentIds.slice(offset, offset + size) : null;
+    const contentQueries = contentIds
+      ? [
+        pageIds.length
+          ? execute(dbPool,
+            `SELECT content_id, title, content_type, release_year, poster_url
+             FROM content WHERE deleted_at IS NULL AND content_id IN (${pageIds.map(() => '?').join(', ')})
+             ORDER BY FIELD(content_id, ${pageIds.map(() => '?').join(', ')})`,
+            [...pageIds, ...pageIds])
+          : Promise.resolve([[]]),
+        Promise.resolve([[{ totalElements: contentIds.length }]]),
+      ]
+      : [
+        execute(dbPool,
+          `SELECT content_id, title, content_type, release_year, poster_url
+           FROM content WHERE ${whereSql} ORDER BY popularity DESC, content_id DESC LIMIT ? OFFSET ?`,
+          [...contentParams, size, offset]),
+        execute(dbPool, `SELECT COUNT(*) AS totalElements FROM content WHERE ${whereSql}`, contentParams),
+      ];
     const [genres, moods, ottProviders, contents, contentCounts] = await Promise.all([
-      execute(dbPool, 'SELECT genre_id, genre_name FROM genre ORDER BY genre_name, genre_id'),
+      withoutMissingColumn(
+        () => execute(dbPool, `SELECT genre_id, genre_name FROM genre WHERE ${VISIBLE_GENRE_CONDITION} ORDER BY genre_name, genre_id`),
+        () => execute(dbPool, 'SELECT genre_id, genre_name FROM genre ORDER BY genre_name, genre_id'),
+      ),
       execute(dbPool, 'SELECT mood_code, display_name FROM onboarding_mood WHERE is_active = TRUE ORDER BY sort_order'),
       execute(dbPool, 'SELECT ott_id, ott_name FROM ott_provider ORDER BY ott_name, ott_id'),
-      execute(dbPool,
-        `SELECT content_id, title, content_type, release_year, poster_url
-         FROM content WHERE ${whereSql} ORDER BY popularity DESC, content_id DESC LIMIT ? OFFSET ?`,
-        [...contentParams, size, offset]),
-      execute(dbPool, `SELECT COUNT(*) AS totalElements FROM content WHERE ${whereSql}`, contentParams),
+      ...contentQueries,
     ]);
     const totalElements = Number(contentCounts[0][0]?.totalElements || 0);
     return {
@@ -100,7 +132,8 @@ const createOnboardingRepository = (dbPool = pool) => {
   const validateReferences = async (connection, preferences) => {
     const checks = [
       ['content_id', 'content', preferences.interestedContentIds, 'deleted_at IS NULL'],
-      ['genre_id', 'genre', preferences.genreIds, null],
+      // A hidden genre id is rejected like an unknown one (400). Saved preferences are not touched.
+      ['genre_id', 'genre', preferences.genreIds, VISIBLE_GENRE_CONDITION],
       ['ott_id', 'ott_provider', preferences.ottIds, null],
       ['mood_code', 'onboarding_mood', preferences.moodCodes, 'is_active = TRUE'],
     ];
@@ -108,9 +141,12 @@ const createOnboardingRepository = (dbPool = pool) => {
       const placeholders = expected.map(() => '?').join(', ');
       const filter = condition ? ` AND ${condition}` : '';
       const lock = table === 'content' ? ' FOR UPDATE' : '';
-      const [rows] = await execute(connection,
-        `SELECT \`${column}\` AS selected_id FROM \`${table}\` WHERE \`${column}\` IN (${placeholders})${filter}${lock}`,
+      const select = (where) => execute(connection,
+        `SELECT \`${column}\` AS selected_id FROM \`${table}\` WHERE \`${column}\` IN (${placeholders})${where}${lock}`,
         expected);
+      const [rows] = table === 'genre'
+        ? await withoutMissingColumn(() => select(filter), () => select(''))
+        : await select(filter);
       const found = new Set(rows.map(row => String(row.selected_id)));
       if (expected.some(value => !found.has(value))) throw referenceError();
     }

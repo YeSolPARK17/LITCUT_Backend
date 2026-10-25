@@ -40,7 +40,7 @@ test('TF-IDF output scopes REAL_DB user, excludes synthetic users and binds cont
   const calls=[],rows=[{user_id:'1',user_source:'REAL_DB',rank:'1',recommended_tmdb_id:'100',recommended_type:'MOVIE'},
     {user_id:'2',user_source:'REAL_DB',rank:'1',recommended_tmdb_id:'200',recommended_type:'MOVIE'},
     {user_id:'1',user_source:'SYNTHETIC_TEST',rank:'1',recommended_tmdb_id:'300',recommended_type:'MOVIE'}];
-  const service=createChatRecommendationService({readRows:async()=>rows,db:{async query(options,args){calls.push({options,args});return [[{content_id:'25',title:'Movie',content_type:'MOVIE',genres:'Drama'}]];}},repository:{async getRecommendedContents(){throw Error('unexpected');}}});
+  const service=createChatRecommendationService({readRows:async()=>rows,db:{async query(options,args){if(String(options?.sql??options).includes('information_schema'))return [[]];calls.push({options,args});return [[{content_id:'25',title:'Movie',content_type:'MOVIE',genres:'Drama'}]];}},repository:{async getRecommendedContents(){throw Error('unexpected');}}});
   const result=await service.recommend({userId:'1',intent,limit:5});assert.equal(result.length,1);assert.equal(result[0].source,'TFIDF_PROFILE');assert.equal(calls.length,1);assert.deepEqual(calls[0].args,['100','MOVIE']);assert.match(calls[0].options.sql,/deleted_at IS NULL/);
 });
 test('CSV parses BOM/quoted fields and handles absent output without writes',async()=>{

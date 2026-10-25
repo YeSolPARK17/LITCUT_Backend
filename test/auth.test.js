@@ -114,7 +114,7 @@ test('provider verifier rejects Kakao app mismatch, Naver errors and Google forg
 });
 test('provider verifier validates official responses and configured audience',async()=>{
   const verifier=createProviderVerifier({env:{KAKAO_APP_ID:'42',NAVER_CLIENT_ID:'test',NAVER_CLIENT_SECRET:'test',GOOGLE_WEB_CLIENT_ID:'audience'},http:async url=>({ok:true,json:async()=>url.includes('access_token_info')?{app_id:42,id:19,expires_in:30}:url.includes('kakao')?{id:19}:{resultcode:'00',response:{id:'naver-sub'}}}),google:{async verifyIdToken(options){assert.equal(options.audience,'audience');return {getPayload:()=>({sub:'google-sub',iss:'https://accounts.google.com'})};}}});
-  assert.deepEqual(await verifier.verify('KAKAO',{accessToken:'fake'}),{providerUserId:'19'});assert.deepEqual(await verifier.verify('NAVER',{accessToken:'fake'}),{providerUserId:'naver-sub'});assert.deepEqual(await verifier.verify('GOOGLE',{idToken:'fake'}),{providerUserId:'google-sub'});
+  assert.deepEqual(await verifier.verify('KAKAO',{accessToken:'fake'}),{providerUserId:'19',email:null});assert.deepEqual(await verifier.verify('NAVER',{accessToken:'fake'}),{providerUserId:'naver-sub'});assert.deepEqual(await verifier.verify('GOOGLE',{idToken:'fake'}),{providerUserId:'google-sub'});
 });
 test('missing config fails closed; mock SMS forbidden in production',()=>{
   assert.throws(()=>getAuthConfig({}),e=>e.code==='AUTH_NOT_CONFIGURED');assert.throws(()=>getSmsProvider({NODE_ENV:'production',SMS_PROVIDER:'mock'}),e=>e.code==='SMS_NOT_CONFIGURED');
@@ -163,12 +163,13 @@ test('GET /me returns allow-listed profile fields, nulls for missing ones, 401 w
     const login=await f.service.login({phone,password:pw});
     const full=await me(login.accessToken);
     assert.equal(full.status,200);assert.equal(full.cache,'no-store');
-    assert.deepEqual(full.body,{user:{id:'1',nickname:'test-user',name:'테스트',birthDate:'2000-01-01',gender:'FEMALE',profileImageUrl:'https://img.example/p.png'}});
-    for(const hidden of ['email','phone','password','status','phone_verified_at','deleted_at'])assert.equal(hidden in full.body.user,false,hidden);
+    // email was hidden until 2026-10-21; it is now part of the profile (verified social email or null).
+    assert.deepEqual(full.body,{user:{id:'1',nickname:'test-user',email:'synthetic@example.test',name:'테스트',birthDate:'2000-01-01',gender:'FEMALE',profileImageUrl:'https://img.example/p.png'}});
+    for(const hidden of ['phone','password','status','phone_verified_at','deleted_at','active_email'])assert.equal(hidden in full.body.user,false,hidden);
     // Social-only signup shape: nickname only, every optional field null (not undefined/omitted).
-    Object.assign(f.repo.state.users[0],{name:null,birth_date:null,gender:null,profile_image_url:null});
+    Object.assign(f.repo.state.users[0],{email:null,name:null,birth_date:null,gender:null,profile_image_url:null});
     const sparse=await me(login.accessToken);
-    assert.deepEqual(sparse.body,{user:{id:'1',nickname:'test-user',name:null,birthDate:null,gender:null,profileImageUrl:null}});
+    assert.deepEqual(sparse.body,{user:{id:'1',nickname:'test-user',email:null,name:null,birthDate:null,gender:null,profileImageUrl:null}});
     f.repo.state.users[0].deleted_at=new Date('2026-10-04T00:00:00Z');
     const deleted=await me(login.accessToken);assert.equal(deleted.status,401);assert.equal(deleted.body.code,'INVALID_ACCESS_TOKEN');
   }finally{await new Promise(resolve=>server.close(resolve));}

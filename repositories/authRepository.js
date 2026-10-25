@@ -17,8 +17,8 @@ const createAuthRepository = (pool, { recentContentEnabled = () => process.env.R
     userById: (id, db, lock = false) => one('SELECT * FROM `user` WHERE user_id = ?' + (lock ? ' FOR UPDATE' : ''), [id], db),
     userByNickname: (nick, db) => one('SELECT user_id FROM `user` WHERE nickname = ?', [nick], db),
     async createUser(profile, hash, db) {
-      const r = await execute('INSERT INTO `user` (name,nickname,phone,phone_verified_at,password,birth_date,gender) VALUES (?,?,?,CASE WHEN ? IS NULL THEN NULL ELSE UTC_TIMESTAMP(3) END,?,?,?)',
-        [profile.name,profile.nickname,profile.phone,profile.phone,hash,profile.birthDate,profile.gender], db);
+      const r = await execute('INSERT INTO `user` (name,nickname,email,phone,phone_verified_at,password,birth_date,gender) VALUES (?,?,?,?,CASE WHEN ? IS NULL THEN NULL ELSE UTC_TIMESTAMP(3) END,?,?,?)',
+        [profile.name,profile.nickname,profile.email ?? null,profile.phone,profile.phone,hash,profile.birthDate,profile.gender], db);
       return { user_id: String(r.insertId), nickname: profile.nickname, status: 'ACTIVE' };
     },
     password: (id, hash, db) => execute('UPDATE `user` SET password=? WHERE user_id=?', [hash,id], db),
@@ -36,7 +36,12 @@ const createAuthRepository = (pool, { recentContentEnabled = () => process.env.R
     useProof: (hash,db) => execute('UPDATE auth_proof SET consumed=true WHERE token_hash=?',[hash],db),
     social: (provider,id,db) => one('SELECT user_id FROM user_social_account WHERE provider=? AND provider_user_id=?',[provider,id],db),
     addSocial: (uid,provider,id,db) => execute('INSERT INTO user_social_account(user_id,provider,provider_user_id) VALUES (?,?,?)',[uid,provider,id],db),
-    addGrant: (hash,provider,id,expiry,db) => execute('INSERT INTO auth_social_grant(token_hash,provider,provider_user_id,expires_at) VALUES (?,?,?,?)',[hash,provider,id,expiry],db),
+    // email column: scripts/migrations/20261021-social-email-and-scene-end-time.sql
+    addGrant: (hash,provider,id,expiry,db,email=null) => execute('INSERT INTO auth_social_grant(token_hash,provider,provider_user_id,email,expires_at) VALUES (?,?,?,?,?)',[hash,provider,id,email,expiry],db),
+    // Same rule as the active_email unique key, without depending on that generated column
+    // (it exists in schema.sql but no migration creates it on older databases).
+    userByActiveEmail: (email,db) => one('SELECT user_id FROM `user` WHERE email = ? AND deleted_at IS NULL LIMIT 1',[email],db),
+    setEmailIfEmpty: (uid,email,db) => execute("UPDATE `user` SET email=? WHERE user_id=? AND (email IS NULL OR email='') AND status='ACTIVE' AND deleted_at IS NULL",[email,uid],db),
     grant: (hash,db) => one('SELECT * FROM auth_social_grant WHERE token_hash=? FOR UPDATE',[hash],db),
     useGrant: (hash,db) => execute('UPDATE auth_social_grant SET consumed=true WHERE token_hash=?',[hash],db),
     addSession: (sid,uid,expiry,db) => execute('INSERT INTO auth_session(session_id,user_id,expires_at) VALUES (?,?,?)',[sid,uid,expiry],db),
@@ -58,7 +63,7 @@ const createAuthRepository = (pool, { recentContentEnabled = () => process.env.R
       // Enabled only after the history migration/privacy policy has been approved.
       // Runs in withdrawal's existing transaction while the user row is locked.
       if (recentContentEnabled()) await execute('DELETE FROM user_content_view_history WHERE user_id=?',[uid],db);
-      return execute("UPDATE `user` SET status='DELETED',deleted_at=UTC_TIMESTAMP(),nickname=CONCAT('deleted_',user_id),name=NULL,phone=NULL,phone_verified_at=NULL,birth_date=NULL,gender=NULL,profile_image_url=NULL WHERE user_id=? AND status='ACTIVE' AND deleted_at IS NULL",[uid],db);
+      return execute("UPDATE `user` SET status='DELETED',deleted_at=UTC_TIMESTAMP(),nickname=CONCAT('deleted_',user_id),name=NULL,email=NULL,phone=NULL,phone_verified_at=NULL,birth_date=NULL,gender=NULL,profile_image_url=NULL WHERE user_id=? AND status='ACTIVE' AND deleted_at IS NULL",[uid],db);
     },
     addRefresh: (hash,sid,expiry,db) => execute('INSERT INTO auth_refresh_token(token_hash,session_id,expires_at) VALUES (?,?,?)',[hash,sid,expiry],db),
     refresh: (hash,db,lock=false) => one('SELECT * FROM auth_refresh_token WHERE token_hash=?'+(lock?' FOR UPDATE':''),[hash],db),

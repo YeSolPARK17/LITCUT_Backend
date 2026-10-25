@@ -35,7 +35,7 @@ const unavailableOnboarding = {
 };
 
 const noKoreanPopular = { getContentIds: async () => [] };
-const view = (repository, onboardingAdapter = unavailableOnboarding) => getHomeView({ userId: '7', repository, onboardingAdapter, koreanPopular: noKoreanPopular });
+const view = (repository, onboardingAdapter = unavailableOnboarding) => getHomeView({ userId: '7', repository, onboardingAdapter, koreanPopular: noKoreanPopular, interestedSimilar: { getCandidates: async () => [] } });
 
 test('recent record maps record IDs as strings and preserves all legacy fields and dates', async (t) => {
   for (const [type, id] of [['OVERALL', '11'], ['SCENE', '22'], ['EPISODE', '33']]) {

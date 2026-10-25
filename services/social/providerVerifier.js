@@ -1,5 +1,13 @@
 const { OAuth2Client } = require('google-auth-library');
 const { fail, AuthError } = require('../../utils/authError');
+
+// kakao_account.email only when Kakao says it is valid and verified; otherwise (no consent,
+// no email, unverified) null. The address is never taken from the client.
+const verifiedKakaoEmail = (account) => {
+  if (!account || account.is_email_valid !== true || account.is_email_verified !== true || typeof account.email !== 'string') return null;
+  const email = account.email.trim();
+  return email.length <= 255 && /^[^\s@]+@[^\s@]+$/.test(email) ? email : null;
+};
 const createProviderVerifier = ({ env = process.env, http = fetch, google = new OAuth2Client() } = {}) => {
   const json = async (url, headers) => {
     try {
@@ -31,7 +39,7 @@ const createProviderVerifier = ({ env = process.env, http = fetch, google = new 
         if (String(info.app_id) !== env.KAKAO_APP_ID || !(info.expires_in > 0) || !info.id) fail(401, 'INVALID_SOCIAL_CREDENTIAL');
         const me = await json('https://kapi.kakao.com/v2/user/me', headers);
         if (String(me.id) !== String(info.id)) fail(401, 'INVALID_SOCIAL_CREDENTIAL');
-        return { providerUserId: String(me.id) };
+        return { providerUserId: String(me.id), email: verifiedKakaoEmail(me.kakao_account) };
       }
       if (provider === 'NAVER') {
         if (!env.NAVER_CLIENT_ID || !env.NAVER_CLIENT_SECRET) fail(503, 'SOCIAL_NOT_CONFIGURED');

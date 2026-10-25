@@ -7,9 +7,10 @@
 - 기록이 없거나 온보딩 정보가 없어도 **추천 영화·드라마가 각각 최대 10개까지 채워진다.** 지금까지는 DB에 저장된 콘텐츠에서만 골라서 줄이 비거나 몇 개만 나올 수 있었다.
 - 추천 채우는 순서(줄마다):
   1. 기록 기반 (`RECORD`): 기준 확정 전이라 **현재 0개**
-  2. 온보딩 선호 장르·OTT (`ONBOARDING_PREFERENCE`)
-  3. **국내 인기작** (`POPULAR_FALLBACK`): TMDB 한국 인기순, 한국어 원작 우선
-  4. DB 인기순 (`POPULAR_FALLBACK`): TMDB가 실패하거나 모자랄 때만
+  2. **선호 작품 기반** (`INTERESTED_SIMILAR`, 2026-10-21 추가): 온보딩에서 고른 좋아하는 작품(그 줄의 종류, 최대 5개)마다 TMDB 추천을 받아 한국 작품부터 채운다. 카드 `reason`은 "좋아하신 OO와 비슷해요"
+  3. 온보딩 선호 장르·OTT (`ONBOARDING_PREFERENCE`)
+  4. **국내 인기작** (`POPULAR_FALLBACK`): TMDB 한국 인기순, 한국어 원작 우선
+  5. DB 인기순 (`POPULAR_FALLBACK`): TMDB가 실패하거나 모자랄 때만
 - 추천 조회 일부가 실패해도 홈은 **항상 200**이다. 실패한 부분은 다음 단계로 채우거나 빈 값이 된다.
 - 온보딩 조회 실패는 `onboardingStatus: "UNAVAILABLE"`이다(`REQUIRED`가 아니므로 온보딩 화면으로 보내지 않는다).
 
@@ -38,16 +39,17 @@
 | --- | --- |
 | `source` | 기존 `recommendationSources`와 같은 값(첫 카드 출처, 비면 `EMPTY`) |
 | `sources` | 줄에 들어간 출처를 채운 순서대로 |
-| `origins` | 실제로 채운 단계. `RECORD` / `ONBOARDING` / `TMDB_KR_POPULAR`(국내 인기작) / `DB_POPULAR` |
+| `origins` | 실제로 채운 단계. `RECORD` / `INTERESTED_SIMILAR`(좋아한 작품과 비슷한 작품) / `ONBOARDING` / `TMDB_KR_POPULAR`(국내 인기작) / `DB_POPULAR` |
 | `count`, `limit` | 들어간 개수 / 최대 개수(10) |
 
-- 출처 값에 `RECORD`가 추가됐다(현재는 오지 않음). 모르는 값은 지금처럼 인기 추천으로 처리한다.
+- 출처 값에 `RECORD`(현재는 오지 않음)와 `INTERESTED_SIMILAR`가 추가됐다. 선호 작품 자신은 지금처럼 추천에서 빠진다. 모르는 값은 지금처럼 인기 추천으로 처리한다.
 - 기존 필드(`recommendedMovies`, `recommendedDramas`, `recommendationSources`, 카드의 `recommendationSource`·`reason` 등)는 그대로다.
 
 ## 줄별 안내 문구용 매핑 (제안, 확정 아님)
 
 | 조건 | 예시 문구 |
 | --- | --- |
+| `origins`에 `INTERESTED_SIMILAR` 포함 | "좋아하신 작품과 비슷한 작품" (카드별로는 `reason` 표시) |
 | `origins`에 `ONBOARDING` 포함 | "취향에 맞는 작품" |
 | `origins`가 `TMDB_KR_POPULAR` / `DB_POPULAR`만 | "지금 인기 있는 작품" |
 | `count == 0` (`source: EMPTY`) | 추천 영역 숨김 또는 엠티뷰 |

@@ -5,6 +5,8 @@ const homeRepository = require('../repositories/homeRepository');
 const pool = require('../config/db');
 const { fail } = require('../utils/authError');
 const { matchesGenres } = require('./chatGenres');
+const { createContentSchema } = require('../repositories/contentSchema');
+const { genreListSql } = require('../repositories/genreListSql');
 const defaultCsv = path.join(__dirname,'../recommendation/output/user_personalized_recommendations.csv');
 
 const readAlgorithmRows = async (filename) => {
@@ -21,7 +23,7 @@ const toItem = (row,source,reason=null) => ({
   genres:row.genres || row.genre || '',posterUrl:row.poster_url || null,
   detailPath:`/api/contents/${row.content_type}/${row.content_id}/detail`,source,algorithmReason:reason,
 });
-const createChatRecommendationService = ({repository=homeRepository,db=pool,readRows=readAlgorithmRows,env=process.env}={}) => ({
+const createChatRecommendationService = ({repository=homeRepository,db=pool,readRows=readAlgorithmRows,env=process.env,schema=createContentSchema({db})}={}) => ({
   async recommend({userId,intent,limit}) {
     const rows = await readRows(env.CHAT_RECOMMENDATIONS_CSV || defaultCsv);
     const types = intent.contentType === 'ANY' ? ['MOVIE','DRAMA'] : [intent.contentType];
@@ -33,7 +35,7 @@ const createChatRecommendationService = ({repository=homeRepository,db=pool,read
       const mapped=[];
       for (const candidate of ranked) {
         const [found]=await db.query({sql:`SELECT c.content_id,c.title,c.content_type,c.poster_url,
-          (SELECT GROUP_CONCAT(g.genre_name SEPARATOR ', ') FROM content_genre cg INNER JOIN genre g ON g.genre_id=cg.genre_id WHERE cg.content_id=c.content_id) AS genres
+          ${genreListSql(await schema.get())} AS genres
           FROM content c WHERE c.tmdb_id=? AND c.content_type=? AND c.deleted_at IS NULL LIMIT 1`,supportBigNumbers:true,bigNumberStrings:true},[candidate.recommended_tmdb_id,contentType]);
         if (found[0]) mapped.push(toItem(found[0],'TFIDF_PROFILE',String(candidate.recommendation_reason || '').slice(0,300)));
       }

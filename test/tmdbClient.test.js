@@ -28,7 +28,10 @@ test('page detail uses one TMDB request with append_to_response and maps drama f
     parts: {
       content_ratings: { results: [{ iso_3166_1: 'US', rating: 'TV-MA' }, { iso_3166_1: 'KR', rating: '15' }] },
       credits: { cast: [{ name: 'Actor', character: 'Lead', profile_path: '/actor.jpg' }] },
-      similar: { results: [{ id: 22, name: 'Similar', overview: '', first_air_date: '2023-01-01' }] },
+      recommendations: { results: [
+        { id: 33, name: 'Foreign', overview: 'x', original_language: 'th' },
+        { id: 22, name: 'Similar', overview: '', first_air_date: '2023-01-01', original_language: 'ko' },
+      ] },
     },
   }, async (client, calls) => {
     const result = await client.getContentPageDetailFromTmdb({ contentId: 11, contentType: 'DRAMA', similarLimit: 5 });
@@ -37,7 +40,7 @@ test('page detail uses one TMDB request with append_to_response and maps drama f
     assert.equal(calls[0].pathname, '/3/tv/11');
     assert.equal(calls[0].searchParams.get('language'), 'ko-KR');
     assert.deepEqual(calls[0].searchParams.get('append_to_response').split(',').sort(),
-      ['content_ratings', 'credits', 'similar', 'videos', 'watch/providers']);
+      ['content_ratings', 'credits', 'recommendations', 'videos', 'watch/providers']);
     assert.equal(calls[0].searchParams.get('include_video_language'), 'ko,en');
 
     const { content } = result;
@@ -55,6 +58,7 @@ test('page detail uses one TMDB request with append_to_response and maps drama f
     assert.equal(content.watchGrade, '15');
     assert.equal(content.tagline, null);
     assert.equal(result.casts[0].actorName, 'Actor');
+    assert.deepEqual(result.similarContents.map((s) => s.contentId), [22, 33], 'Korean titles first');
     assert.equal(result.similarContents[0].contentType, 'DRAMA');
     assert.equal(result.similarContents[0].overview, null);
     assert.deepEqual(result.videos, []);
@@ -130,7 +134,7 @@ const partialCases = {
     assert.deepEqual(r.watchProviders, []);
   } },
   'missing credits': { parts: { credits: undefined }, check: (r) => assert.deepEqual(r.casts, []) },
-  'missing similar': { parts: { similar: undefined }, check: (r) => assert.deepEqual(r.similarContents, []) },
+  'missing recommendations': { parts: { recommendations: undefined }, check: (r) => assert.deepEqual(r.similarContents, []) },
   'English overview request failure': { detail: { overview: '' }, enOverview: new Error('en down'), check: (r) => {
     assert.equal(r.content.overview, null);
     assert.equal(r.content.overviewLanguage, null);

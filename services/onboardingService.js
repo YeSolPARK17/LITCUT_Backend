@@ -108,7 +108,12 @@ const normalizeOptionFilters = filters => {
   };
 };
 
-const createOnboardingService = ({ repository = createOnboardingRepository() } = {}) => ({
+// Without a search query the list is the curated Korean popular list (services/onboardingPopularContents.js);
+// when that is unavailable, or with a query, the DB is used as before.
+const createOnboardingService = ({
+  repository = createOnboardingRepository(),
+  popularContents = require('./onboardingPopularContents'),
+} = {}) => ({
   async get(userId) {
     const id = normalizeUserId(userId);
     const result = await repository.getOnboarding(id);
@@ -123,7 +128,17 @@ const createOnboardingService = ({ repository = createOnboardingRepository() } =
 
   async options(userId, filters) {
     normalizeUserId(userId);
-    const result = await repository.getOptions(normalizeOptionFilters(filters));
+    const normalized = normalizeOptionFilters(filters);
+    let contentIds = null;
+    if (!normalized.contentQuery && popularContents) {
+      const candidates = await popularContents.getCandidates();
+      if (candidates.length) {
+        contentIds = candidates
+          .filter((item) => !normalized.contentType || item.contentType === normalized.contentType)
+          .map((item) => item.contentId);
+      }
+    }
+    const result = await repository.getOptions(contentIds ? { ...normalized, contentIds } : normalized);
     return {
       preferredContentTypes: CONTENT_TYPES,
       genres: result.genres.map(row => idLabel(row.genre_id, row.genre_name, GENRE_LABELS)),

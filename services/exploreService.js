@@ -1,0 +1,509 @@
+// GET /api/recommendations/explore: the five explore sections for one user.
+// Every section leaves out recorded contents, liked titles and earlier sections, keeps only
+// contents on the user's onboarding OTTs (UNKNOWN tops up when short), and avoids what home just
+// showed when that still leaves enough. A failing section is ERROR; the others are still served.
+// Design: docs/HOME_ROWS_EXPLORE_DESIGN.md section 3.
+const memoryCache = require('./memoryCache');
+const tmdbClient = require('./tmdbClient');
+const homeRepository = require('../repositories/homeRepository');
+const exploreRepository = require('../repositories/exploreRepository');
+const homeOnboardingAdapter = require('./homeOnboardingAdapter');
+const { ONBOARDING_STATUS } = require('./homeOnboardingAdapter');
+const exploreOtt = require('./exploreOtt');
+const { OTT_STATUS } = require('./exploreOtt');
+const similarByGroup = require('./similarByGroup');
+const recommendationCopy = require('./recommendationCopy');
+const homeRows = require('./homeRows');
+const { createRecommendationFilter } = require('./recommendationFilter');
+const contentFacts = require('./contentFacts');
+const { TMDB_ANIMATION_GENRE } = require('./contentFacts');
+const { createDiscoverCards } = require('./discoverCards');
+const { dramaKeywordDiscovers } = require('./genreKeywords');
+const { toCardContent, toNumberOrNull } = require('./homeCards');
+const emotionMapping = require('../config/emotionMapping.json');
+const { logWarning } = require('../utils/logger');
+const { hasHangul } = require('../utils/contentTitle');
+const { errorCode } = require('../utils/redact');
+
+const SECTION_STATUS = Object.freeze({
+  OK: 'OK',
+  RECORD_REQUIRED: 'RECORD_REQUIRED',
+  ONBOARDING_REQUIRED: 'ONBOARDING_REQUIRED',
+  INSUFFICIENT: 'INSUFFICIENT',
+  EMPTY: 'EMPTY',
+  ERROR: 'ERROR',
+});
+
+const MIN_SECTION_ITEMS = 3;
+// Candidates per section that go through the OTT filter.
+const POOL_SIZE = 20;
+// Results asked from getSimilarByGroup per content type.
+const SIMILAR_LIMIT = 30;
+// RECORD_PEOPLE asks for the provider maximum: the section is one (anchor, person) group, and a
+// group of 3 or more is often found below the first results.
+const PEOPLE_LIMIT = 50;
+// At most this many PEOPLE groups are tried when the OTT/title filter leaves a group short.
+const MAX_PEOPLE_GROUPS = 3;
+// Anchor reuse, RECORD_STORY only and off by default: with EXPLORE_ANCHOR_REUSE_RATIO set (0..1),
+// STORY moves to an anchor not used by an earlier section only while its top score stays at or
+// above that share of the best top score (any anchor); below it, the earlier anchor is reused.
+// Off (unset): an unused anchor whenever one has results, as before. Turn it on only after the
+// common STORY keyword problem is fixed; it compares the top scores of two calls, so the value is
+// to be set from a trial. An invalid value keeps it off, with a warning.
+const ANCHOR_REUSE_SECTIONS = new Set(['RECORD_STORY']);
+const anchorReuseRatioFrom = (value, warn) => {
+  if (value === undefined || value === null || String(value).trim() === '') return null;
+  const ratio = Number(value);
+  if (Number.isFinite(ratio) && ratio >= 0 && ratio <= 1) return ratio;
+  warn('explore_anchor_reuse_ratio_invalid', { fallback: 'off' });
+  return null;
+};
+// Preferred genres tried for the genre section.
+const MAX_GENRES_TRIED = 3;
+const MAX_HEADER_OTTS = 3;
+const DEFAULT_NICKNAME = '회원';
+const CONTENT_TYPES = ['MOVIE', 'DRAMA'];
+
+// Same rows as scripts/migrations/proposed_apply_onboarding_tmdb_genre_mappings.sql, keyed by the
+// internal genre name. Used only while tmdb_genre_mapping does not exist.
+const FALLBACK_TMDB_GENRES = Object.freeze({
+  액션: { MOVIE: [28], DRAMA: [10759] },
+  로맨스: { MOVIE: [10749], DRAMA: [] },
+  SF: { MOVIE: [878], DRAMA: [10765] },
+  코미디: { MOVIE: [35], DRAMA: [35] },
+  애니메이션: { MOVIE: [16], DRAMA: [16] },
+  스릴러: { MOVIE: [53], DRAMA: [9648, 80] },
+  공포: { MOVIE: [27], DRAMA: [] },
+  판타지: { MOVIE: [14], DRAMA: [10765] },
+});
+
+const RECORD_SECTIONS = Object.freeze([
+  ['RECORD_PEOPLE', 'PEOPLE'],
+  ['RECORD_STORY', 'STORY'],
+  ['RECORD_GENRE', 'GENRE'],
+]);
+
+const section = ({ key, status, title = null, titleId = null, anchor = null, items = [], emptyMessage = null }) => ({
+  key, title, titleId, status, anchor, items, emptyMessage,
+});
+
+const contentTypesFor = (preferredContentType) => (CONTENT_TYPES.includes(preferredContentType) ? [preferredContentType] : CONTENT_TYPES);
+
+const byPopularity = (a, b) => (toNumberOrNull(b.popularity) ?? -1) - (toNumberOrNull(a.popularity) ?? -1)
+  || Number(a.content_id) - Number(b.content_id);
+
+const uniqueRows = (rows) => {
+  const seen = new Set();
+  return rows.filter((row) => {
+    const id = String(row.content_id);
+    return !seen.has(id) && seen.add(id);
+  });
+};
+
+const interleave = (lists) => {
+  const merged = [];
+  for (let index = 0; lists.some((list) => index < list.length); index += 1) {
+    for (const list of lists) if (index < list.length) merged.push(list[index]);
+  }
+  return merged;
+};
+
+// TV discover leaves out variety/kids/news, except a genre the filter asks for (e.g. Animation).
+// Movies leave out Animation when the user did not pick it.
+const withoutGenresFor = (contentType, genreIds, excludeAnimation) => {
+  const asked = genreIds.map(String);
+  if (contentType === 'DRAMA') return tmdbClient.NON_DRAMA_TV_GENRES.split(',').filter((id) => !asked.includes(id)).join(',');
+  return excludeAnimation && !asked.includes(String(TMDB_ANIMATION_GENRE)) ? String(TMDB_ANIMATION_GENRE) : undefined;
+};
+
+// PEOPLE results (score order) grouped by (anchor, person); groups of at least MIN_SECTION_ITEMS,
+// highest score sum first, ties by the earlier first result. Each group keeps score order.
+const peopleGroups = (results) => {
+  const byKey = new Map();
+  results.forEach((row, index) => {
+    const key = `${row.anchorContentId}|${row.reasonDetail?.personId ?? row.reasonDetail?.personName}`;
+    if (!byKey.has(key)) byKey.set(key, { rows: [], sum: 0, first: index });
+    const entry = byKey.get(key);
+    entry.rows.push(row);
+    entry.sum += row.score;
+  });
+  return [...byKey.values()]
+    .filter((entry) => entry.rows.length >= MIN_SECTION_ITEMS)
+    .sort((a, b) => b.sum - a.sum || a.first - b.first)
+    .map((entry) => entry.rows);
+};
+
+// "휴먼·드라마"/"드라마" is too broad for a title ("〈X〉처럼 드라마가 끌린다면"); another genre is used
+// when there is one.
+const BROAD_GENRES = new Set(['휴먼·드라마', '드라마', 'drama']);
+const titleGenre = (genreNames = []) => {
+  const names = (Array.isArray(genreNames) ? genreNames : []).filter((name) => typeof name === 'string' && name.trim());
+  return names.find((name) => !BROAD_GENRES.has(name.trim().toLowerCase())) || names[0];
+};
+const STORY_DEFAULT_REASON = '비슷한 이야기';
+const SIMILARITY_SECTION_TIMEOUT_MS = 1000 * 3;
+
+const parseIdList = (value) => String(value ?? '').split(',').map((id) => Number(id.trim())).filter((id) => Number.isSafeInteger(id) && id > 0);
+const mergeIdLists = (list, ids) => [...new Set([...parseIdList(list), ...ids])].join(',');
+
+const headerOttNames = (names) => (names.length > MAX_HEADER_OTTS
+  ? `${names.slice(0, MAX_HEADER_OTTS).join(', ')} 외 ${names.length - MAX_HEADER_OTTS}곳`
+  : names.join(', '));
+
+const logSectionFailure = (part, error) => {
+  logWarning('explore_part_failed', { part, code: errorCode(error), reason: error?.name || null });
+};
+
+const createExploreService = ({
+  repository = homeRepository,
+  explore = exploreRepository,
+  onboardingAdapter = homeOnboardingAdapter,
+  ott = exploreOtt,
+  getSimilarByGroup = similarByGroup.getSimilarByGroup,
+  discover = (args) => tmdbClient.discoverFromTmdb(args),
+  copy = recommendationCopy,
+  cache = memoryCache,
+  getHomeShownIds = (userId) => homeRows.getRecentlyShownContentIds(userId),
+  facts = contentFacts,
+  // Provider phase per record section (getSimilarByGroup calls, including the retry).
+  similarityTimeoutMs = SIMILARITY_SECTION_TIMEOUT_MS,
+  anchorReuseRatio = process.env.EXPLORE_ANCHOR_REUSE_RATIO,
+  warn = logWarning,
+} = {}) => {
+  anchorReuseRatio = anchorReuseRatioFrom(anchorReuseRatio, warn);
+  const filter = createRecommendationFilter({ repository, facts });
+  const discoverCards = createDiscoverCards({ repository, discover, cache, facts });
+
+  const providerParams = (ctx) => (ctx.userOtt.applied && ctx.userOtt.tmdbProviderIds.length ? {
+    with_watch_providers: ctx.userOtt.tmdbProviderIds.join('|'),
+    watch_region: 'KR',
+    with_watch_monetization_types: 'flatrate',
+  } : null);
+
+  // Common filter for every section. rows are card rows in rank order.
+  const finalize = async (ctx, rows, { reasonOf = () => null, knownAvailable } = {}) => {
+    const pool = (await ctx.cardFilter.apply(uniqueRows(rows)
+      .filter((row) => !ctx.excluded.has(String(row.content_id)) && !ctx.used.has(String(row.content_id)))))
+      .slice(0, POOL_SIZE);
+
+    let items;
+    if (ctx.userOtt.applied) {
+      const statuses = await ott.classify(pool, ctx.userOtt, { budget: ctx.budget, knownAvailable });
+      const withStatus = pool.map((row) => ({ row, ...statuses.get(String(row.content_id)) }));
+      const available = withStatus.filter((item) => item.status === OTT_STATUS.AVAILABLE);
+      const unknown = withStatus.filter((item) => item.status === OTT_STATUS.UNKNOWN);
+      items = available.length >= MIN_SECTION_ITEMS ? available : [...available, ...unknown];
+    } else {
+      items = pool.map((row) => ({ row, status: null, ottNames: [] }));
+    }
+
+    // Avoid repeating home only when enough is left.
+    const notOnHome = items.filter((item) => !ctx.homeShown.has(String(item.row.content_id)));
+    if (notOnHome.length >= MIN_SECTION_ITEMS) items = notOnHome;
+    items = items.slice(0, copy.candidateLimit);
+    if (items.length < MIN_SECTION_ITEMS) return null;
+
+    const shown = copy.selectItems(items);
+    shown.forEach((item) => ctx.used.add(String(item.row.content_id)));
+    return shown.map((item) => ({
+      ...toCardContent(item.row),
+      reason: reasonOf(item.row),
+      ottStatus: item.status,
+      ottNames: item.ottNames || [],
+    }));
+  };
+
+  const onboardingBlocked = (ctx) => {
+    if (ctx.onboarding.status === ONBOARDING_STATUS.UNAVAILABLE) return SECTION_STATUS.ERROR;
+    if (ctx.onboarding.status !== ONBOARDING_STATUS.COMPLETED || !ctx.onboarding.genreIds.length) return SECTION_STATUS.ONBOARDING_REQUIRED;
+    return null;
+  };
+
+  // 1. Onboarding genre: provider-filtered TMDB discover (already on the user's OTTs) first, then
+  // DB candidates of that genre, movie and drama lists alternating. Dramas of a genre TMDB TV
+  // lacks (로맨스) come from a keyword discover instead, with or without the OTT filter.
+  // The first preferred genre that fills the section is used.
+  const buildOnboardingGenre = async (ctx) => {
+    const key = 'ONBOARDING_GENRE';
+    const blocked = onboardingBlocked(ctx);
+    if (blocked) return section({ key, status: blocked });
+
+    const genreIds = ctx.onboarding.genreIds.slice(0, MAX_GENRES_TRIED);
+    const names = new Map((await explore.getGenres(genreIds)).map((row) => [String(row.genre_id), row.genre_name]));
+    const mappingRows = await explore.getTmdbGenreMapping(genreIds);
+    // [{ tmdbGenreId, skip: [TMDB genre IDs that make the row unused] }]
+    const tmdbRulesOf = (genreId, contentType) => (mappingRows
+      ? mappingRows.filter((row) => String(row.genre_id) === String(genreId) && row.content_type === contentType)
+        .map((row) => ({ tmdbGenreId: Number(row.tmdb_genre_id), skip: parseIdList(row.skip_if_tmdb_genre_ids) }))
+      : (FALLBACK_TMDB_GENRES[names.get(String(genreId))]?.[contentType] || []).map((tmdbGenreId) => ({ tmdbGenreId, skip: [] })));
+    const types = contentTypesFor(ctx.onboarding.preferredContentType);
+
+    for (const genreId of genreIds) {
+      const genre = names.get(String(genreId));
+      if (!genre) continue;
+
+      const providers = providerParams(ctx);
+      const knownAvailable = new Set();
+      const byKeyword = new Set();
+      const lists = [];
+      for (const contentType of types) {
+        const rules = tmdbRulesOf(genreId, contentType);
+        const keywordFilters = contentType === 'DRAMA' && !rules.length ? dramaKeywordDiscovers(genre) : [];
+        // Unconditional TMDB genres in one request; a conditional one (Adventure -> 액션 without
+        // Family/Animation) in its own request that leaves those genres out.
+        const plain = rules.filter((rule) => !rule.skip.length).map((rule) => rule.tmdbGenreId);
+        const genreFilters = [
+          ...(plain.length ? [{ with_genres: plain.join('|'), without_genres: withoutGenresFor(contentType, plain, ctx.cardFilter.excludeAnimation) }] : []),
+          ...rules.filter((rule) => rule.skip.length).map((rule) => ({
+            with_genres: String(rule.tmdbGenreId),
+            without_genres: mergeIdLists(withoutGenresFor(contentType, [rule.tmdbGenreId], ctx.cardFilter.excludeAnimation), rule.skip),
+          })),
+        ];
+        const filters = keywordFilters.length ? keywordFilters : (providers ? genreFilters : []);
+        const discovered = [];
+        for (const params of filters) {
+          try {
+            const rows = await discoverCards(contentType, { ...params, ...(providers || {}) });
+            for (const row of rows) {
+              if (providers) knownAvailable.add(String(row.content_id));
+              if (keywordFilters.length) byKeyword.add(String(row.content_id));
+            }
+            discovered.push(...rows);
+          } catch (error) {
+            logSectionFailure('onboarding_genre_discover', error);
+          }
+        }
+        const fromDb = (await repository.getOnboardingCandidates({
+          userId: ctx.userId, contentType, genreIds: [genreId], ottIds: [], excludeIds: [...ctx.excluded, ...ctx.used], limit: POOL_SIZE,
+        })).sort(byPopularity);
+        lists.push([...discovered, ...fromDb]);
+      }
+
+      const items = await finalize(ctx, interleave(lists), {
+        // Keyword-found dramas have no content_genre yet; the genre they were found for is the reason.
+        reasonOf: (row) => row.genres || row.genre || (byKeyword.has(String(row.content_id)) ? genre : null),
+        knownAvailable,
+      });
+      if (items) return section({ key, status: SECTION_STATUS.OK, items, ...ctx.copy.title('explore', key, { nickname: ctx.nickname, genre }) });
+    }
+    return section({ key, status: SECTION_STATUS.INSUFFICIENT });
+  };
+
+  const similarReason = {
+    PEOPLE: (detail) => (detail?.personName ? `${detail.personName} 출연` : null),
+    // Only Korean keywords are shown (the provider may return TMDB's English ones).
+    STORY: (detail) => {
+      const keywords = (Array.isArray(detail?.keywords) ? detail.keywords : []).filter((keyword) => hasHangul(keyword));
+      return keywords.length ? keywords.slice(0, 3).map((keyword) => `#${keyword}`).join(' ') : STORY_DEFAULT_REASON;
+    },
+    GENRE: (detail) => (Array.isArray(detail?.genreNames) && detail.genreNames.length ? detail.genreNames.join(' · ') : null),
+  };
+
+  // The provider phase of one section, bounded: past the limit the section is ERROR (the provider
+  // call itself cannot be cancelled and finishes in the background).
+  const withSectionTimeout = (promise) => {
+    let timer;
+    const timeout = new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(Object.assign(new Error('SIMILARITY_SECTION_TIMEOUT'), { code: 'SIMILARITY_SECTION_TIMEOUT' })), similarityTimeoutMs);
+      timer.unref?.();
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+  };
+
+  // 2-4. getSimilarByGroup (Codex TF-IDF; stub returns []). One anchor per section, so the title can
+  // name it. STORY/GENRE: the anchor of the best result. PEOPLE: results grouped by (anchor, person);
+  // among the groups of 3 or more, the one with the highest score sum (ties: the one with the
+  // better first result); no such group -> INSUFFICIENT. Anchors used by earlier sections are
+  // avoided when another anchor has results; with anchorReuseRatio on, RECORD_STORY also reuses
+  // the earlier anchor when the other one's top score falls below that share of the best.
+  const buildRecordGroup = async (ctx, key, group) => {
+    if (!ctx.hasRecords) return section({ key, status: SECTION_STATUS.RECORD_REQUIRED, emptyMessage: ctx.recordRequiredMessage });
+
+    const ask = async (excludeAnchorContentIds) => {
+      const lists = await Promise.all(CONTENT_TYPES.map((contentType) => getSimilarByGroup({
+        userId: ctx.userId,
+        contentType,
+        group,
+        limit: group === 'PEOPLE' ? PEOPLE_LIMIT : SIMILAR_LIMIT,
+        excludeContentIds: [...ctx.excluded, ...ctx.used],
+        excludeAnchorContentIds,
+      })));
+      return lists.flat().map((row, index) => ({ row, index }))
+        .sort((a, b) => b.row.score - a.row.score || a.index - b.index)
+        .map(({ row }) => row)
+        // PEOPLE titles need the person, GENRE titles the genre.
+        .filter((row) => (group === 'PEOPLE' ? row.reasonDetail?.personName : true)
+          && (group === 'GENRE' ? row.reasonDetail?.genreNames?.[0] : true));
+    };
+
+    const results = await withSectionTimeout((async () => {
+      if (!ctx.usedAnchors.size) return ask([]);
+      if (anchorReuseRatio === null || !ANCHOR_REUSE_SECTIONS.has(key)) {
+        const fresh = await ask([...ctx.usedAnchors]);
+        return fresh.length ? fresh : ask([]);
+      }
+      const [fresh, any] = await Promise.all([ask([...ctx.usedAnchors]), ask([])]);
+      if (!fresh.length) return any;
+      return any.length && fresh[0].score < anchorReuseRatio * any[0].score ? any : fresh;
+    })());
+    if (!results.length) return section({ key, status: SECTION_STATUS.EMPTY });
+
+    const groups = group === 'PEOPLE'
+      ? peopleGroups(results).slice(0, MAX_PEOPLE_GROUPS)
+      : [results.filter((row) => row.anchorContentId === results[0].anchorContentId)];
+    let top;
+    let items = null;
+    for (const chosen of groups) {
+      // getSimilarByGroup returns numeric IDs; DB rows may carry them as strings.
+      const detailById = new Map(chosen.map((row) => [String(row.contentId), row.reasonDetail]));
+      const cards = await repository.getCardsByIds(chosen.map((row) => row.contentId));
+      items = await finalize(ctx, cards, { reasonOf: (row) => similarReason[group](detailById.get(String(row.content_id))) });
+      [top] = chosen;
+      if (items) break;
+    }
+    if (!items) return section({ key, status: SECTION_STATUS.INSUFFICIENT });
+
+    if (ctx.usedAnchors.has(String(top.anchorContentId))) ctx.anchorReused += 1;
+    ctx.usedAnchors.add(String(top.anchorContentId));
+    const vars = { work: top.anchorTitle, person: top.reasonDetail?.personName, genre: titleGenre(top.reasonDetail?.genreNames) };
+    return section({
+      key,
+      status: SECTION_STATUS.OK,
+      anchor: { contentId: Number(top.anchorContentId), title: top.anchorTitle },
+      items,
+      ...ctx.copy.title('explore', key, vars),
+    });
+  };
+
+  // 5. Emotion: the newest record with a mapped emotion (an anchor not used above when possible),
+  // TMDB discover by the emotion's genres on the user's OTTs.
+  const buildEmotion = async (ctx) => {
+    const key = 'RECORD_EMOTION';
+    if (!ctx.hasRecords) return section({ key, status: SECTION_STATUS.RECORD_REQUIRED, emptyMessage: ctx.recordRequiredMessage });
+
+    const records = (await explore.getEmotionRecords(ctx.userId))
+      .filter((record) => emotionMapping.emotions[String(record.emotion_id)]);
+    const anchor = records.find((record) => !ctx.usedAnchors.has(String(record.content_id))) || records[0];
+    if (!anchor) return section({ key, status: SECTION_STATUS.EMPTY });
+
+    const emotion = emotionMapping.emotions[String(anchor.emotion_id)];
+    const providers = providerParams(ctx) || {};
+    // Korean-language titles first, then any language (without it, foreign soap operas lead).
+    const groups = [];
+    for (const language of [{ with_original_language: 'ko' }, {}]) {
+      const lists = [];
+      for (const contentType of CONTENT_TYPES) {
+        const genres = emotion.genres[contentType] || [];
+        if (!genres.length) continue;
+        const keywordIds = emotion.keywordIds?.[contentType] || [];
+        try {
+          lists.push(await discoverCards(contentType, {
+            with_genres: genres.join('|'),
+            without_genres: withoutGenresFor(contentType, genres, ctx.cardFilter.excludeAnimation),
+            ...(keywordIds.length && { with_keywords: keywordIds.join('|') }),
+            ...(emotion.minVoteAverage && { 'vote_average.gte': emotion.minVoteAverage }),
+            ...(emotion.minVoteCount?.[contentType] && { 'vote_count.gte': emotion.minVoteCount[contentType] }),
+            ...language,
+            ...providers,
+          }));
+        } catch (error) {
+          logSectionFailure('emotion_discover', error);
+        }
+      }
+      groups.push(interleave(lists));
+    }
+    const rows = groups.flat();
+    const items = await finalize(ctx, rows, {
+      knownAvailable: providers.with_watch_providers ? new Set(rows.map((row) => String(row.content_id))) : undefined,
+    });
+    if (!items) return section({ key, status: SECTION_STATUS.INSUFFICIENT });
+
+    ctx.usedAnchors.add(String(anchor.content_id));
+    return section({
+      key,
+      status: SECTION_STATUS.OK,
+      anchor: { contentId: Number(anchor.content_id), title: anchor.title },
+      items,
+      ...ctx.copy.title('explore', key, { work: anchor.title, emotion: emotion.noun }, { emotionId: anchor.emotion_id }),
+    });
+  };
+
+  const settle = async (part, load, fallback) => {
+    try {
+      return await load();
+    } catch (error) {
+      logSectionFailure(part, error);
+      return fallback();
+    }
+  };
+
+  const getExploreView = async ({ userId, excludeTitleIds = [] }) => {
+    const [user, onboarding, recorded] = await Promise.all([
+      settle('user', () => repository.getUserById(userId), () => null),
+      settle('onboarding', () => onboardingAdapter.getOnboardingPreferences(userId), () => ({
+        status: ONBOARDING_STATUS.UNAVAILABLE, preferredContentType: null, genreIds: [], ottIds: [], interestedContentIds: [],
+      })),
+      settle('recorded_contents', () => repository.getRecordedContentIds(userId), () => null),
+    ]);
+    const nickname = user?.nickname?.trim() || DEFAULT_NICKNAME;
+    // Without the OTT lookup the sections are served unfiltered rather than empty.
+    const userOtt = await settle('user_otts', () => ott.resolveUserOtts(onboarding.ottIds), () => ({ applied: false, ottIds: [], names: [], tmdbProviderIds: [], mapping: null }));
+
+    // Titles and shown items rotate per request (config/recommendationCopy.json titleRotation).
+    const userCopy = copy.forRequest ? copy.forRequest({ excludeTitleIds }) : copy;
+    const ctx = {
+      cardFilter: await filter.forUser(onboarding),
+      userId,
+      nickname,
+      onboarding,
+      userOtt,
+      hasRecords: Array.isArray(recorded) && recorded.length > 0,
+      copy: userCopy,
+      recordRequiredMessage: userCopy.title('explore', 'recordRequired', { nickname }).title,
+      excluded: new Set([...(recorded || []), ...onboarding.interestedContentIds.map(String)]),
+      used: new Set(),
+      usedAnchors: new Set(),
+      anchorReused: 0,
+      homeShown: new Set(getHomeShownIds(userId)),
+      budget: ott.createBudget(),
+    };
+
+    const builders = [
+      ['ONBOARDING_GENRE', () => buildOnboardingGenre(ctx)],
+      ...RECORD_SECTIONS.map(([key, group]) => [key, () => buildRecordGroup(ctx, key, group)]),
+      ['RECORD_EMOTION', () => buildEmotion(ctx)],
+    ];
+    const sections = [];
+    // In order: later sections leave out what earlier ones showed.
+    for (const [key, build] of builders) {
+      if (recorded === null && key !== 'ONBOARDING_GENRE') {
+        sections.push(section({ key, status: SECTION_STATUS.ERROR }));
+        continue;
+      }
+      try {
+        sections.push(await build());
+      } catch (error) {
+        logSectionFailure(key, error);
+        sections.push(section({ key, status: SECTION_STATUS.ERROR }));
+      }
+    }
+
+    // Count only: how many record sections reused an earlier section's anchor.
+    if (ctx.anchorReused) warn('explore_anchor_reused', { count: ctx.anchorReused });
+
+    const header = userOtt.applied && userOtt.names.length
+      ? { ottFilterApplied: true, ottNames: userOtt.names, ...userCopy.title('explore', 'header', { ottNames: headerOttNames(userOtt.names) }) }
+      : { ottFilterApplied: false, ottNames: [], ...userCopy.title('explore', 'headerNoOtt', { nickname }) };
+
+    return {
+      header,
+      // UNKNOWN: the record lookup failed (record sections are ERROR).
+      recordStatus: recorded === null ? 'UNKNOWN' : (ctx.hasRecords ? 'HAS_RECORDS' : 'RECORD_REQUIRED'),
+      sections,
+    };
+  };
+
+  return { getExploreView };
+};
+
+module.exports = { SECTION_STATUS, createExploreService, ...createExploreService() };

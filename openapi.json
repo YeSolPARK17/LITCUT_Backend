@@ -3,7 +3,7 @@
   "info": {
     "title": "Binge API",
     "version": "1.0.0",
-    "description": "Binge(LITCUT) 영화·드라마 감상 기록 앱의 REST API입니다. **이 페이지 하나로 요청·응답 형식과 화면 흐름을 확인할 수 있습니다.** 각 API 설명의 「프론트 안내」에 호출 시점과 부수 효과를 적었습니다.\n\n### 1. 시작하기\n\n| 항목 | 내용 |\n| --- | --- |\n| 서버 주소 | QA 배포 `http://52.53.12.26:3000` · API는 `/api/...` · 이 문서는 `/api-docs`, JSON은 `/api-docs.json` |\n| 로그인 | ① 카카오 SDK accessToken으로 `POST /api/auth/social/kakao` → ② 기존 회원이면 `accessToken`·`refreshToken` 바로 발급, 처음이면 `requiresSignup: true`와 `socialSignupToken` → ③ `POST /api/auth/social/signup`(socialSignupToken + nickname) → 토큰 발급(201) |\n| 인증 헤더 | `Authorization: Bearer <accessToken>`. 이 페이지에서는 오른쪽 위 **Authorize** 버튼에 accessToken 값만 넣습니다(`Bearer ` 접두어 없이) |\n| 토큰 만료 | accessToken 만료는 응답의 `expiresIn`(초) 참고. 401 `INVALID_ACCESS_TOKEN`이면 `POST /api/auth/token/refresh`로 새 토큰 쌍을 받고 **한 번만** 재시도. refreshToken은 1회용이라 새로 받은 값으로 바꿔 저장합니다. refresh도 401이면 로그인 화면으로 |\n| 사용자 식별 | 서버는 토큰으로만 사용자를 식별합니다. `userId`를 보내지 않습니다(보내면 토큰 사용자와 같아야 하며 다르면 403 `USER_ID_MISMATCH`) |\n| ID 형식 | 온보딩·최근 본 콘텐츠·회원 `id`는 문자열입니다. `contentId`는 **내부 DB ID**, `tmdbId`는 TMDB ID로 서로 다릅니다 |\n\n### 2. 화면 흐름\n\n| 시점 | 호출 | 다음 화면 |\n| --- | --- | --- |\n| 로그인·가입 직후, 앱 재시작 시 | `GET /api/onboarding` → 응답 `status` | `REQUIRED` → 온보딩 설문 · `COMPLETED`·`LEGACY_SKIPPED`(기존 회원) → 홈 |\n| 온보딩 설문 | `GET /api/onboarding/options` → `PUT /api/onboarding` | PUT 성공(`COMPLETED`) 후에만 홈으로 |\n| 홈 | `GET /api/home` | 응답 `onboardingStatus`는 참고용(`UNAVAILABLE` = 온보딩 정보를 읽지 못함, 인기 추천으로 대체) |\n| 작품 상세 | `GET /api/contents/{contentType}/{contentId}/detail` → 표시 후 `PUT /api/contents/{contentId}/view-history` | — |\n| 탈퇴 후 | 같은 카카오 계정으로 로그인 | 새 회원 가입 → 온보딩 `REQUIRED`로 **다시 표시** |\n\n**홈 추천 출처** (`recommendationSources`는 섹션 첫 카드의 출처, 섹션 채움 정보는 `recommendationSections`, 카드별 출처는 `recommendationSource`)\n\n| 값 | 의미 |\n| --- | --- |\n| `RECORD` | 기록 기반 추천. 기준 확정 전이라 현재는 오지 않음 |\n| `ONBOARDING_PREFERENCE` | 온보딩 완료 사용자의 선호 장르·OTT와 맞는 작품. 카드 `reason`에 이유 문자열 |\n| `POPULAR_FALLBACK` | 국내 인기작(TMDB, 한국어 원작 우선) 또는 DB 인기순(`reason`은 null). 어느 쪽인지는 `recommendationSections.*.origins` |\n| `EMPTY` | 그 섹션에 보여 줄 추천이 없음(TMDB·DB 모두 실패한 경우 등) |\n| `ALGORITHM` | 예약 값. 현재는 오지 않음. 모르는 값은 인기 추천처럼 처리 |\n\n### 3. 기능별 호출 시점\n\n| 기능 | 호출 | 언제 / 부수 효과 |\n| --- | --- | --- |\n| 최근 본 콘텐츠 저장 | `PUT /api/contents/{contentId}/view-history` | 상세 화면 표시 성공 후 1회, 상세 응답의 `content.contentId`(내부 ID)로. 실패해도 상세 화면은 유지 |\n| 최근 본 콘텐츠 목록 | `GET /api/recent-contents?limit=20` | 마이페이지. 좋아요 목록과 별개 |\n| 좋아요 | `PUT /api/contents/{contentId}/user-state` `{\"isFavorite\": true}` | 하트 탭. 그 작품에 상태가 없으면 **`WANT_TO_WATCH`(보고싶어요) 상태가 함께 생깁니다**. 좋아요를 취소해도 그 상태는 남습니다 |\n| 좋아요(TMDB ID만 있을 때) | `PUT /api/contents/tmdb/{contentType}/{tmdbId}/user-state` | 미등록 작품을 등록한 뒤 저장. 응답 `contentId`가 내부 ID |\n| 좋아요 목록 | `GET /api/favorites` | 마이페이지. 페이지 나누기 없음 |\n| 내 정보 수정 | `PATCH /api/auth/me` | 바뀐 필드만 전송. 응답으로 화면 갱신 |\n| 탈퇴 | `DELETE /api/auth/me` | 이후 기존 토큰 모두 401. 기기 저장 데이터 삭제 후 시작 화면으로 |\n\n### 4. 정책\n\n- **최근 본 콘텐츠**: 최근 30일만 표시, 계정당 최대 100개(넘으면 오래된 것부터 삭제), 같은 작품은 한 줄(다시 보면 맨 위로), 탈퇴 시 삭제, 30일이 지난 기록은 매일 서버에서 삭제. 서버에서 기능이 꺼져 있으면 503 `RECENT_CONTENT_DISABLED`\n- **온보딩 장르·OTT 목록**: 서버가 **이름순**으로 보냅니다. 화면 순서가 필요하면 앱에서 정렬하세요. 분위기는 서버가 화면 순서로 보냅니다\n- 이미 기록·좋아요(상태 있음)한 작품과 온보딩 관심 작품은 홈 추천에서 빠집니다\n\n### 5. 공통 오류 형식\n\n`{ \"success\": false, \"code\": \"AUTHENTICATION_REQUIRED\", \"message\": \"...\" }` — 분기는 `code`로 하고 `message`는 화면에 그대로 쓰지 않습니다.\n\n| code | HTTP | 뜻 / 처리 |\n| --- | --- | --- |\n| `AUTHENTICATION_REQUIRED` | 401 | 토큰 없음·형식 오류 → 로그인 |\n| `INVALID_ACCESS_TOKEN` | 401 | 만료·폐기·탈퇴 계정 → refresh 후 1회 재시도 |\n| `INVALID_REFRESH_TOKEN` | 401 | refresh 실패 → 로그인 화면 |\n| `USER_ID_MISMATCH` | 403 | 보낸 userId가 토큰과 다름 → userId를 보내지 않기 |\n| `INVALID_REQUEST`, `INVALID_JSON` | 400 | 요청 형식 오류(앱 버그) |\n| `NOT_FOUND` | 404 | 없거나 삭제된 리소스 |\n| `RESOURCE_CONFLICT`, `NICKNAME_UNAVAILABLE` | 409 | 중복·충돌 |\n| `RATE_LIMITED` | 429 | 잠시 후 재시도 |\n| `RECENT_CONTENT_DISABLED` | 503 | 최근 본 콘텐츠 기능 꺼짐 → \"준비 중\" |\n| `UPSTREAM_API_ERROR` | 502 | TMDB 등 외부 조회 실패 → 재시도 |\n| `DATABASE_ERROR`, `INTERNAL_SERVER_ERROR` | 500 | 서버 오류 → 재시도 안내 |\n\n### 6. 변경 이력\n\n| 날짜 | 내용 |\n| --- | --- |\n| 2026-10-21 | **유사 콘텐츠 이동**: `GET /api/contents/tmdb/{contentType}/{tmdbId}/detail` 추가(경로 ID는 항상 TMDB ID). `similarContents` 항목에 `tmdbId`·`detailPath` 추가, 항목의 `contentId`는 TMDB ID이므로 이동에 쓰지 않음 |\n| 2026-10-21 | **홈 콜드스타트**: 기록·온보딩이 없어도 TMDB 국내 인기작으로 추천을 채움, `recommendationSections`(섹션별 source·sources·origins·count·limit) 추가, 출처 값 `RECORD` 추가(현재 미사용), 추천·최근 기록·온보딩 조회 실패 시에도 200 |\n| 2026-10-21 | **기록 삭제**: 명장면·총평·회차 기록 단건 삭제 응답에 `contentId`·`archive`(바뀐 기록 상태) 추가, 작품 기록 전체 삭제 `DELETE /api/contents/{contentId}/records` 추가 |\n| 2026-10-20 | **작품 상세 TMDB 개선**: `content.ageRating`·`overviewLanguage`·`totalEpisodes` 추가, `seasons`에서 스페셜(0) 제외, 빈 `overview`는 null. 영상은 공식 YouTube 영상만(`key`·`webUrl`·`appUrlAndroid`·`appUrlIos` 추가, YouTube 검색 대체 제거, `source`는 TMDB/NONE). OTT에 `linkUrl`·`type` 추가, `watchUrl`에 같은 값이 채워짐 |\n| 2026-10-17 | **`GET /api/videos` 계약 변경**: `contentId`는 내부 ID(이전엔 TMDB ID로 잘못 처리), 이전 방식은 `tmdbId`+`contentType`. TMDB 영상이 없으면 서버가 YouTube 검색으로 자동 대체. 응답 항목 형식 통일(`Video`), 상세 응답에 `videosSource` 추가 |\n| 2026-10-17 | 최근 본 콘텐츠 API 추가(`/api/recent-contents`, `view-history`), 좋아요 호출 안내, Swagger 설명 한글화, 이 안내 섹션 추가 |\n| 2026-10-16 | 온보딩 API 3종, 내 정보 수정(`PATCH /api/auth/me`)·탈퇴(`DELETE /api/auth/me`), 홈 추천 출처 변경(`STORED_RECOMMENDATION` 제거 → `ONBOARDING_PREFERENCE`·`POPULAR_FALLBACK`), 홈 `onboardingStatus` 추가, 홈·온보딩·회원 API Bearer 필수 |"
+    "description": "Binge(LITCUT) 영화·드라마 감상 기록 앱의 REST API입니다. **이 페이지 하나로 요청·응답 형식과 화면 흐름을 확인할 수 있습니다.** 각 API 설명의 「프론트 안내」에 호출 시점과 부수 효과를 적었습니다.\n\n### 1. 시작하기\n\n| 항목 | 내용 |\n| --- | --- |\n| 서버 주소 | QA 배포 `http://52.53.12.26:3000` · API는 `/api/...` · 이 문서는 `/api-docs`, JSON은 `/api-docs.json` |\n| 로그인 | ① 카카오 SDK accessToken으로 `POST /api/auth/social/kakao` → ② 기존 회원이면 `accessToken`·`refreshToken` 바로 발급, 처음이면 `requiresSignup: true`와 `socialSignupToken` → ③ `POST /api/auth/social/signup`(socialSignupToken + nickname) → 토큰 발급(201) |\n| 인증 헤더 | `Authorization: Bearer <accessToken>`. 이 페이지에서는 오른쪽 위 **Authorize** 버튼에 accessToken 값만 넣습니다(`Bearer ` 접두어 없이) |\n| 토큰 만료 | accessToken 만료는 응답의 `expiresIn`(초) 참고. 401 `INVALID_ACCESS_TOKEN`이면 `POST /api/auth/token/refresh`로 새 토큰 쌍을 받고 **한 번만** 재시도. refreshToken은 1회용이라 새로 받은 값으로 바꿔 저장합니다. refresh도 401이면 로그인 화면으로 |\n| 사용자 식별 | 서버는 토큰으로만 사용자를 식별합니다. `userId`를 보내지 않습니다(보내면 토큰 사용자와 같아야 하며 다르면 403 `USER_ID_MISMATCH`) |\n| ID 형식 | 온보딩·최근 본 콘텐츠·회원 `id`는 문자열입니다. `contentId`는 **내부 DB ID**, `tmdbId`는 TMDB ID로 서로 다릅니다 |\n\n### 2. 화면 흐름\n\n| 시점 | 호출 | 다음 화면 |\n| --- | --- | --- |\n| 로그인·가입 직후, 앱 재시작 시 | `GET /api/onboarding` → 응답 `status` | `REQUIRED` → 온보딩 설문 · `COMPLETED`·`LEGACY_SKIPPED`(기존 회원) → 홈 |\n| 온보딩 설문 | `GET /api/onboarding/options` → `PUT /api/onboarding` | PUT 성공(`COMPLETED`) 후에만 홈으로 |\n| 홈 | `GET /api/home` | 응답 `onboardingStatus`는 참고용(`UNAVAILABLE` = 온보딩 정보를 읽지 못함, 인기 추천으로 대체) |\n| 작품 상세 | `GET /api/contents/{contentType}/{contentId}/detail` → 표시 후 `PUT /api/contents/{contentId}/view-history` | — |\n| 탈퇴 후 | 같은 카카오 계정으로 로그인 | 새 회원 가입 → 온보딩 `REQUIRED`로 **다시 표시** |\n\n**홈 추천 출처** (`recommendationSources`는 섹션 첫 카드의 출처, 섹션 채움 정보는 `recommendationSections`, 카드별 출처는 `recommendationSource`)\n\n| 값 | 의미 |\n| --- | --- |\n| `RECORD` | 기록 기반 추천. 기준 확정 전이라 현재는 오지 않음 |\n| `INTERESTED_SIMILAR` | 온보딩에서 좋아한 작품과 비슷한 작품(TMDB 추천, 한국 작품 우선). 카드 `reason`은 \"좋아하신 OO와 비슷해요\" |\n| `ONBOARDING_PREFERENCE` | 온보딩 완료 사용자의 선호 장르·OTT와 맞는 작품. 카드 `reason`에 이유 문자열 |\n| `POPULAR_FALLBACK` | 국내 인기작(TMDB, 한국어 원작 우선) 또는 DB 인기순(`reason`은 null). 어느 쪽인지는 `recommendationSections.*.origins` |\n| `EMPTY` | 그 섹션에 보여 줄 추천이 없음(TMDB·DB 모두 실패한 경우 등) |\n| `ALGORITHM` | 예약 값. 현재는 오지 않음. 모르는 값은 인기 추천처럼 처리 |\n\n### 3. 기능별 호출 시점\n\n| 기능 | 호출 | 언제 / 부수 효과 |\n| --- | --- | --- |\n| 최근 본 콘텐츠 저장 | `PUT /api/contents/{contentId}/view-history` | 상세 화면 표시 성공 후 1회, 상세 응답의 `content.contentId`(내부 ID)로. 실패해도 상세 화면은 유지 |\n| 최근 본 콘텐츠 목록 | `GET /api/recent-contents?limit=20` | 마이페이지. 좋아요 목록과 별개 |\n| 좋아요 | `PUT /api/contents/{contentId}/user-state` `{\"isFavorite\": true}` | 하트 탭. 그 작품에 상태가 없으면 **`WANT_TO_WATCH`(보고싶어요) 상태가 함께 생깁니다**. 좋아요를 취소해도 그 상태는 남습니다 |\n| 좋아요(TMDB ID만 있을 때) | `PUT /api/contents/tmdb/{contentType}/{tmdbId}/user-state` | 미등록 작품을 등록한 뒤 저장. 응답 `contentId`가 내부 ID |\n| 좋아요 목록 | `GET /api/favorites` | 마이페이지. 페이지 나누기 없음 |\n| 내 정보 수정 | `PATCH /api/auth/me` | 바뀐 필드만 전송. 응답으로 화면 갱신 |\n| 탈퇴 | `DELETE /api/auth/me` | 이후 기존 토큰 모두 401. 기기 저장 데이터 삭제 후 시작 화면으로 |\n\n### 4. 정책\n\n- **최근 본 콘텐츠**: 최근 30일만 표시, 계정당 최대 100개(넘으면 오래된 것부터 삭제), 같은 작품은 한 줄(다시 보면 맨 위로), 탈퇴 시 삭제, 30일이 지난 기록은 매일 서버에서 삭제. 서버에서 기능이 꺼져 있으면 503 `RECENT_CONTENT_DISABLED`\n- **온보딩 장르·OTT 목록**: 서버가 **이름순**으로 보냅니다. 화면 순서가 필요하면 앱에서 정렬하세요. 분위기는 서버가 화면 순서로 보냅니다\n- 이미 기록·좋아요(상태 있음)한 작품과 온보딩 관심 작품은 홈 추천에서 빠집니다\n\n### 5. 공통 오류 형식\n\n`{ \"success\": false, \"code\": \"AUTHENTICATION_REQUIRED\", \"message\": \"...\" }` — 분기는 `code`로 하고 `message`는 화면에 그대로 쓰지 않습니다.\n\n| code | HTTP | 뜻 / 처리 |\n| --- | --- | --- |\n| `AUTHENTICATION_REQUIRED` | 401 | 토큰 없음·형식 오류 → 로그인 |\n| `INVALID_ACCESS_TOKEN` | 401 | 만료·폐기·탈퇴 계정 → refresh 후 1회 재시도 |\n| `INVALID_REFRESH_TOKEN` | 401 | refresh 실패 → 로그인 화면 |\n| `USER_ID_MISMATCH` | 403 | 보낸 userId가 토큰과 다름 → userId를 보내지 않기 |\n| `INVALID_REQUEST`, `INVALID_JSON` | 400 | 요청 형식 오류(앱 버그) |\n| `NOT_FOUND` | 404 | 없거나 삭제된 리소스 |\n| `RESOURCE_CONFLICT`, `NICKNAME_UNAVAILABLE` | 409 | 중복·충돌 |\n| `RATE_LIMITED` | 429 | 잠시 후 재시도 |\n| `RECENT_CONTENT_DISABLED` | 503 | 최근 본 콘텐츠 기능 꺼짐 → \"준비 중\" |\n| `UPSTREAM_API_ERROR` | 502 | TMDB 등 외부 조회 실패 → 재시도 |\n| `DATABASE_ERROR`, `INTERNAL_SERVER_ERROR` | 500 | 서버 오류 → 재시도 안내 |\n\n### 6. 변경 이력\n\n| 날짜 | 내용 |\n| --- | --- |\n| 2026-10-21 | **선호 작품 기반 추천**: 홈 추천에 `INTERESTED_SIMILAR` 단계 추가(기록 기반 다음, 온보딩 장르·OTT 앞), `origins`에 `INTERESTED_SIMILAR` 추가. 상세 `similarContents`가 TMDB /similar 대신 /recommendations(한국 작품 우선) |\n| 2026-10-21 | **QA 소규모**: `GET /api/auth/me`에 `email` 추가(카카오 확인 이메일, 없으면 null). 명장면 `sceneEndTime` 추가(생성·수정·목록·상세). 회차 기록 목록은 이미 `emotionIds`를 내려줌(앱 카드 표시 필요) |\n| 2026-10-21 | **유사 콘텐츠 이동**: `GET /api/contents/tmdb/{contentType}/{tmdbId}/detail` 추가(경로 ID는 항상 TMDB ID). `similarContents` 항목에 `tmdbId`·`detailPath` 추가, 항목의 `contentId`는 TMDB ID이므로 이동에 쓰지 않음 |\n| 2026-10-21 | **홈 콜드스타트**: 기록·온보딩이 없어도 TMDB 국내 인기작으로 추천을 채움, `recommendationSections`(섹션별 source·sources·origins·count·limit) 추가, 출처 값 `RECORD` 추가(현재 미사용), 추천·최근 기록·온보딩 조회 실패 시에도 200 |\n| 2026-10-21 | **기록 삭제**: 명장면·총평·회차 기록 단건 삭제 응답에 `contentId`·`archive`(바뀐 기록 상태) 추가, 작품 기록 전체 삭제 `DELETE /api/contents/{contentId}/records` 추가 |\n| 2026-10-20 | **작품 상세 TMDB 개선**: `content.ageRating`·`overviewLanguage`·`totalEpisodes` 추가, `seasons`에서 스페셜(0) 제외, 빈 `overview`는 null. 영상은 공식 YouTube 영상만(`key`·`webUrl`·`appUrlAndroid`·`appUrlIos` 추가, YouTube 검색 대체 제거, `source`는 TMDB/NONE). OTT에 `linkUrl`·`type` 추가, `watchUrl`에 같은 값이 채워짐 |\n| 2026-10-17 | **`GET /api/videos` 계약 변경**: `contentId`는 내부 ID(이전엔 TMDB ID로 잘못 처리), 이전 방식은 `tmdbId`+`contentType`. TMDB 영상이 없으면 서버가 YouTube 검색으로 자동 대체. 응답 항목 형식 통일(`Video`), 상세 응답에 `videosSource` 추가 |\n| 2026-10-17 | 최근 본 콘텐츠 API 추가(`/api/recent-contents`, `view-history`), 좋아요 호출 안내, Swagger 설명 한글화, 이 안내 섹션 추가 |\n| 2026-10-16 | 온보딩 API 3종, 내 정보 수정(`PATCH /api/auth/me`)·탈퇴(`DELETE /api/auth/me`), 홈 추천 출처 변경(`STORED_RECOMMENDATION` 제거 → `ONBOARDING_PREFERENCE`·`POPULAR_FALLBACK`), 홈 `onboardingStatus` 추가, 홈·온보딩·회원 API Bearer 필수 |"
   },
   "servers": [
     {
@@ -82,7 +82,30 @@
             "bearerAuth": []
           }
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "layout",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "rows"
+              ]
+            },
+            "description": "rows면 기존 필드에 rows(홈 5줄)를 추가합니다. 없거나 다른 값이면 기존 응답 그대로입니다."
+          },
+          {
+            "name": "prevTitleIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "home.popular.1,home.onAir.1"
+            },
+            "description": "직전 응답에서 표시한 titleId들(쉼표 구분, 선택). 다른 후보 문구가 있으면 이 문구는 고르지 않습니다. 형식이 맞지 않는 값은 무시하며(400 아님) 최대 30개까지 씁니다."
+          }
+        ],
         "responses": {
           "200": {
             "description": "홈 화면 데이터 반환 성공",
@@ -178,6 +201,13 @@
                               "$ref": "#/components/schemas/HomeRecommendationSection"
                             }
                           }
+                        },
+                        "rows": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/HomeRow"
+                          },
+                          "description": "layout=rows일 때만 포함. POPULAR, NOW_PLAYING, ON_AIR, ONBOARDING_GENRE, INTERESTED_SIMILAR 순서 고정"
                         }
                       }
                     }
@@ -400,7 +430,7 @@
             "name": "sort",
             "in": "query",
             "required": false,
-            "description": "정렬 기준 (latest: 최신순, title: 제목순, popularity: 인기순, rating: 평점순, releaseYear: 출시연도순)",
+            "description": "정렬 기준 (latest: 최신순, title: 제목순, popularity: 인기순, rating: 평점순, releaseYear: 출시연도순). rating은 TMDB 투표 수 50표 이상인 작품만 포함합니다(투표 수를 모르는 작품 제외, content.vote_count 컬럼 적용 후). 다른 정렬과 검색어 조회에는 영향이 없습니다.",
             "schema": {
               "type": "string",
               "default": "latest",
@@ -5674,6 +5704,7 @@
                   "user": {
                     "id": "1",
                     "nickname": "litcut",
+                    "email": "user@kakao.example",
                     "name": null,
                     "birthDate": "2000-01-31",
                     "gender": "FEMALE",
@@ -5819,6 +5850,7 @@
                   "user": {
                     "id": "1",
                     "nickname": "litcut",
+                    "email": "user@kakao.example",
                     "name": null,
                     "birthDate": "2000-01-31",
                     "gender": "FEMALE",
@@ -6495,7 +6527,7 @@
                         "bestScene": {
                           "type": "object",
                           "nullable": true,
-                          "description": "삭제되지 않은 최신 명장면 요약: sceneRecordId, episodeNumber, sceneTitle, sceneTime, imageUrl, oneLineReview, updatedAt."
+                          "description": "삭제되지 않은 최신 명장면 요약: sceneRecordId, episodeNumber, sceneTitle, sceneTime, sceneEndTime(없으면 null), imageUrl, oneLineReview, updatedAt."
                         },
                         "latestEpisodeReview": {
                           "type": "object",
@@ -6896,28 +6928,87 @@
             }
           },
           "400": {
-            "description": "message 또는 limit 값 오류"
+            "description": "INVALID_CHAT_MESSAGE(message 없음·공백뿐·2000자 초과), INVALID_CHAT_LIMIT(limit가 1~10 정수 아님), INVALID_USER_ID(보낸 userId 형식 오류), INVALID_JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "401": {
-            "description": "JWT 인증 필요"
+            "description": "AUTHENTICATION_REQUIRED(헤더 없음·형식 오류), INVALID_ACCESS_TOKEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "403": {
-            "description": "기존 userId가 JWT 인증 사용자와 다름"
+            "description": "USER_ID_MISMATCH(보낸 userId가 JWT 사용자와 다름)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "409": {
             "description": "동일 사용자의 이전 하이브리드 추천 요청이 처리 중 (CHAT_IN_PROGRESS)"
           },
           "429": {
-            "description": "챗봇 요청 횟수 제한 초과"
+            "description": "CHAT_RATE_LIMITED(사용자당 60초 10회 초과)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "500": {
-            "description": "서버 내부 오류"
+            "description": "CHAT_INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "502": {
-            "description": "OpenAI 응답이 유효하지 않거나 서비스를 사용할 수 없음"
+            "description": "OPENAI_INVALID_RESPONSE(응답 형식·후보 검증 실패), OPENAI_UNAVAILABLE(호출 실패·시간 초과)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "503": {
-            "description": "챗봇 비활성화·설정 누락 또는 추천 데이터 조회 불가"
+            "description": "CHAT_DISABLED(OPENAI_CHAT_ENABLED가 true 아님), OPENAI_NOT_CONFIGURED(키·모델 없음), OPENAI_RATE_LIMITED(OpenAI 429), CHAT_BUSY(제한 대상 사용자 5000명 초과), RECOMMENDATIONS_UNAVAILABLE(추천 후보 조회 실패)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         }
       }
@@ -6973,28 +7064,87 @@
             }
           },
           "400": {
-            "description": "message 또는 limit 값 오류"
+            "description": "INVALID_CHAT_MESSAGE(message 없음·공백뿐·2000자 초과), INVALID_CHAT_LIMIT(limit가 1~10 정수 아님), INVALID_USER_ID(보낸 userId 형식 오류), INVALID_JSON",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "401": {
-            "description": "JWT 인증 필요"
+            "description": "AUTHENTICATION_REQUIRED(헤더 없음·형식 오류), INVALID_ACCESS_TOKEN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "403": {
-            "description": "기존 userId가 JWT 인증 사용자와 다름"
+            "description": "USER_ID_MISMATCH(보낸 userId가 JWT 사용자와 다름)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "409": {
             "description": "동일 사용자의 이전 하이브리드 추천 요청이 처리 중 (CHAT_IN_PROGRESS)"
           },
           "429": {
-            "description": "챗봇 요청 횟수 제한 초과"
+            "description": "CHAT_RATE_LIMITED(사용자당 60초 10회 초과)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "500": {
-            "description": "서버 내부 오류"
+            "description": "CHAT_INTERNAL_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "502": {
-            "description": "OpenAI 응답이 유효하지 않거나 서비스를 사용할 수 없음"
+            "description": "OPENAI_INVALID_RESPONSE(응답 형식·후보 검증 실패), OPENAI_UNAVAILABLE(호출 실패·시간 초과)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           },
           "503": {
-            "description": "챗봇 비활성화·설정 누락 또는 추천 데이터 조회 불가"
+            "description": "CHAT_DISABLED(OPENAI_CHAT_ENABLED가 true 아님), OPENAI_NOT_CONFIGURED(키·모델 없음), OPENAI_RATE_LIMITED(OpenAI 429), CHAT_BUSY(제한 대상 사용자 5000명 초과), RECOMMENDATIONS_UNAVAILABLE(추천 후보 조회 실패)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         }
       }
@@ -7216,7 +7366,7 @@
             }
           },
           "400": {
-            "description": "INVALID_REQUEST: 누락·추가 필드, 빈 배열, 중복, 잘못된 타입·값, 개수 초과(작품 50·장르 20·분위기 12·OTT 20). UNKNOWN_REFERENCE_ID: 없거나 삭제된 작품·장르·OTT 또는 비활성 분위기. INVALID_JSON: JSON 구문 오류(전역 body parser).",
+            "description": "INVALID_REQUEST: 누락·추가 필드, 빈 배열, 중복, 잘못된 타입·값, 개수 초과(작품 50·장르 20·분위기 12·OTT 20). UNKNOWN_REFERENCE_ID: 없거나 삭제된 작품·장르·OTT 또는 비활성 분위기. INVALID_JSON: JSON 구문 오류(전역 body parser). 온보딩 비노출 장르 id도 UNKNOWN_REFERENCE_ID입니다. 이미 저장된 선호 장르는 바뀌지 않습니다.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7567,7 +7717,230 @@
           }
         },
         "operationId": "getOnboardingOptions",
-        "description": "Authorization: Bearer <accessToken> 필수. 사용자는 검증된 JWT로만 식별하며 userId를 보내지 않습니다. 장르·OTT·분위기·작품은 현재 DB 옵션이며 빈 목록일 수 있습니다. 작품 검색은 DB만 조회하고 TMDB 저장을 일으키지 않습니다. 알 수 없는 query 키는 400입니다. 장르·OTT는 이름순으로 정렬됩니다.\n\n**프론트 안내** 온보딩 설문 화면 진입 시 호출합니다. 장르·OTT는 이름순이므로 화면 순서가 필요하면 앱에서 정렬하고, 분위기는 받은 순서대로 표시합니다. 화면에는 `displayName`을 보여 주고 요청에는 `id`(문자열)를 그대로 보냅니다."
+        "description": "Authorization: Bearer <accessToken> 필수. 사용자는 검증된 JWT로만 식별하며 userId를 보내지 않습니다. 장르·OTT·분위기·작품은 현재 DB 옵션이며 빈 목록일 수 있습니다. contentQuery가 있으면 DB 제목 검색만 하고 TMDB 저장을 일으키지 않습니다. contentQuery가 없으면 작품 목록은 TMDB 한국 인기작 상위권에서 장르를 섞어 영화·드라마를 번갈아 고른 공통 목록(24시간 캐시, DB에 저장된 내부 contentId)이고, contentType이 있으면 그 타입만 냅니다. TMDB를 쓸 수 없으면 DB 인기순입니다. 응답 필드는 같습니다. 알 수 없는 query 키는 400입니다. 장르·OTT는 이름순으로 정렬됩니다. genres에는 온보딩 노출 장르만 들어갑니다(분류 전용 장르인 휴먼·드라마, 가족, 역사·시대극, 전쟁, 다큐, 음악은 제외). 마이페이지 장르 선택도 같은 목록입니다.\n\n**프론트 안내** 온보딩 설문 화면 진입 시 호출합니다. 장르·OTT는 이름순이므로 화면 순서가 필요하면 앱에서 정렬하고, 분위기는 받은 순서대로 표시합니다. 화면에는 `displayName`을 보여 주고 요청에는 `id`(문자열)를 그대로 보냅니다."
+      }
+    },
+    "/api/recommendations/explore": {
+      "get": {
+        "tags": [
+          "홈"
+        ],
+        "summary": "추천 탭(나를 위한 추천) 조회",
+        "description": "JWT 사용자의 추천 탭 5개 섹션을 순서대로 반환합니다: ONBOARDING_GENRE(온보딩 장르), RECORD_PEOPLE(기록 작품 출연진), RECORD_STORY(줄거리·키워드 유사), RECORD_GENRE(장르 유사), RECORD_EMOTION(기록 감정).\n\n모든 섹션은 기록·상태·좋아요가 있는 작품, 온보딩 관심 작품, 앞 섹션에 나온 작품을 제외하고, 온보딩에서 고른 OTT에서 볼 수 있는 작품만 담습니다. 홈(layout=rows)에 방금 나온 작품은 빼도 3개 이상 남을 때만 뺍니다.\n\n기록이 없으면 RECORD_* 섹션은 items=[], status=RECORD_REQUIRED, emptyMessage를 내립니다. 섹션 하나가 실패해도 나머지는 200으로 응답합니다.\n\nRECORD_PEOPLE·RECORD_STORY·RECORD_GENRE는 TF-IDF 연결 전까지 EMPTY입니다.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-access-policy": "AUTH_REQUIRED",
+        "parameters": [
+          {
+            "name": "prevTitleIds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "example": "explore.header.1,explore.recordStory.1"
+            },
+            "description": "직전 응답에서 표시한 titleId들(쉼표 구분, 선택). 다른 후보 문구가 있으면 이 문구는 고르지 않습니다. 형식이 맞지 않는 값은 무시하며(400 아님) 최대 30개까지 씁니다."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "추천 탭 조회 성공",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "data"
+                  ],
+                  "properties": {
+                    "success": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": [
+                        "header",
+                        "recordStatus",
+                        "sections"
+                      ],
+                      "properties": {
+                        "header": {
+                          "type": "object",
+                          "required": [
+                            "ottFilterApplied",
+                            "ottNames",
+                            "title",
+                            "titleId"
+                          ],
+                          "properties": {
+                            "ottFilterApplied": {
+                              "type": "boolean",
+                              "description": "false면 OTT를 고르지 않아 필터 없이 추천"
+                            },
+                            "ottNames": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              },
+                              "example": [
+                                "넷플릭스",
+                                "티빙"
+                              ]
+                            },
+                            "title": {
+                              "type": "string",
+                              "example": "넷플릭스, 티빙에서 바로 볼 수 있는 작품만 골랐어요"
+                            },
+                            "titleId": {
+                              "type": "string",
+                              "description": "사용한 문구 ID. 키에 문구 후보가 여러 개면 요청마다 무작위로 하나를 고른다(prevTitleIds에 있는 문구는 다른 후보가 남아 있으면 제외). 앱은 title을 그대로 표시하고, 다음 요청의 prevTitleIds로 돌려준다"
+                            }
+                          }
+                        },
+                        "recordStatus": {
+                          "type": "string",
+                          "enum": [
+                            "HAS_RECORDS",
+                            "RECORD_REQUIRED",
+                            "UNKNOWN"
+                          ],
+                          "description": "UNKNOWN은 기록 조회 실패(RECORD_* 섹션 ERROR)"
+                        },
+                        "sections": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/ExploreSection"
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "examples": {
+                  "withRecords": {
+                    "summary": "기록 있음(2~4번은 TF-IDF 연결 전 EMPTY)",
+                    "value": {
+                      "success": true,
+                      "data": {
+                        "header": {
+                          "ottFilterApplied": true,
+                          "ottNames": [
+                            "왓챠"
+                          ],
+                          "title": "왓챠에서 바로 볼 수 있는 작품만 골랐어요",
+                          "titleId": "explore.header.1"
+                        },
+                        "recordStatus": "HAS_RECORDS",
+                        "sections": [
+                          {
+                            "key": "RECORD_EMOTION",
+                            "title": "〈더 보이즈〉에서 느낀 설렘을 다시",
+                            "titleId": "explore.recordEmotion.1",
+                            "status": "OK",
+                            "anchor": {
+                              "contentId": 4,
+                              "title": "더 보이즈"
+                            },
+                            "items": [
+                              {
+                                "contentId": 267,
+                                "title": "그 시절, 우리가 좋아했던 소녀",
+                                "posterUrl": null,
+                                "contentType": "MOVIE",
+                                "releaseYear": 2025,
+                                "genre": null,
+                                "genres": null,
+                                "detailPath": "/api/contents/MOVIE/267/detail",
+                                "tmdbId": 1290182,
+                                "releaseDate": "2025-02-21",
+                                "overview": null,
+                                "popularity": 5.952,
+                                "voteAverage": 8.4,
+                                "reason": null,
+                                "ottStatus": "AVAILABLE",
+                                "ottNames": [
+                                  "왓챠"
+                                ]
+                              }
+                            ],
+                            "emptyMessage": null
+                          },
+                          {
+                            "key": "RECORD_PEOPLE",
+                            "title": null,
+                            "titleId": null,
+                            "status": "EMPTY",
+                            "anchor": null,
+                            "items": [],
+                            "emptyMessage": null
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "noRecords": {
+                    "summary": "기록 없음",
+                    "value": {
+                      "success": true,
+                      "data": {
+                        "header": {
+                          "ottFilterApplied": false,
+                          "ottNames": [],
+                          "title": "예솔님을 위해 골랐어요",
+                          "titleId": "explore.headerNoOtt.1"
+                        },
+                        "recordStatus": "RECORD_REQUIRED",
+                        "sections": [
+                          {
+                            "key": "RECORD_PEOPLE",
+                            "title": null,
+                            "titleId": null,
+                            "status": "RECORD_REQUIRED",
+                            "anchor": null,
+                            "items": [],
+                            "emptyMessage": "작품을 기록하면 예솔님만을 위한 추천이 열려요"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Access Token이 없거나 유효하지 않음·해지됨·만료됨"
+          },
+          "403": {
+            "description": "요청한 사용자 ID가 JWT 인증 사용자와 다름"
+          },
+          "500": {
+            "description": "예기치 않은 내부 오류(EXPLORE_LOOKUP_ERROR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                },
+                "examples": {
+                  "EXPLORE_LOOKUP_ERROR": {
+                    "value": {
+                      "success": false,
+                      "code": "EXPLORE_LOOKUP_ERROR",
+                      "message": "EXPLORE_LOOKUP_ERROR"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/contents/tmdb/{contentType}/{tmdbId}/detail": {
@@ -8069,12 +8442,14 @@
           "genre": {
             "type": "string",
             "nullable": true,
-            "example": "Comedy, Thriller"
+            "example": "판타지",
+            "description": "대표 장르 1개(genres의 첫 항목). 내부 장르가 없으면 null"
           },
           "genres": {
             "type": "string",
             "nullable": true,
-            "example": "Comedy, Thriller"
+            "example": "판타지, 코미디",
+            "description": "내부 장르 목록(쉼표 구분). 애니메이션이 있으면 맨 앞, 그다음 TMDB 장르 순서, 휴먼·드라마는 다른 장르가 없을 때만 앞에 옴. 검색·홈·추천 탭·기록 탭이 같은 순서"
           },
           "overview": {
             "type": "string",
@@ -8129,12 +8504,14 @@
           "genre": {
             "type": "string",
             "nullable": true,
-            "example": "Action, Comedy"
+            "example": "판타지",
+            "description": "대표 장르 1개(genres의 첫 항목). 내부 장르가 없으면 null"
           },
           "genres": {
             "type": "string",
             "nullable": true,
-            "example": "Action, Comedy"
+            "example": "판타지, 코미디",
+            "description": "내부 장르 목록(쉼표 구분). 애니메이션이 있으면 맨 앞, 그다음 TMDB 장르 순서, 휴먼·드라마는 다른 장르가 없을 때만 앞에 옴. 검색·홈·추천 탭·기록 탭이 같은 순서"
           },
           "detailPath": {
             "type": "string",
@@ -8149,9 +8526,10 @@
           "ONBOARDING_PREFERENCE",
           "POPULAR_FALLBACK",
           "EMPTY",
-          "RECORD"
+          "RECORD",
+          "INTERESTED_SIMILAR"
         ],
-        "description": "ALGORITHM은 예약값(현재 미사용). RECORD는 기록 기반 추천용으로 추가된 값이며 기준 확정 전이라 현재는 오지 않습니다. 카드의 recommendationSource에는 EMPTY가 오지 않습니다. 모르는 값은 인기 추천처럼 처리합니다."
+        "description": "ALGORITHM은 예약값(현재 미사용). RECORD는 기록 기반 추천용으로 추가된 값이며 기준 확정 전이라 현재는 오지 않습니다. INTERESTED_SIMILAR는 온보딩에서 좋아한 작품과 비슷한 작품입니다(2026-10-21 추가). 카드의 recommendationSource에는 EMPTY가 오지 않습니다. 모르는 값은 인기 추천처럼 처리합니다."
       },
       "HomeRecommendedContent": {
         "description": "홈 추천 카드. HomeContentSummary에 추천 정보가 더해집니다.",
@@ -8194,13 +8572,14 @@
                   "ALGORITHM",
                   "ONBOARDING_PREFERENCE",
                   "POPULAR_FALLBACK",
-                  "RECORD"
+                  "RECORD",
+                  "INTERESTED_SIMILAR"
                 ]
               },
               "reason": {
                 "type": "string",
                 "nullable": true,
-                "description": "추천 이유. 예: \"선호 장르: 액션\", \"구독 중인 OTT에서 볼 수 있어요\". 인기 대체는 null",
+                "description": "추천 이유. 예: \"좋아하신 기생충과 비슷해요\", \"선호 장르: 액션\", \"구독 중인 OTT에서 볼 수 있어요\". 인기 대체는 null",
                 "example": "선호 장르: 액션"
               }
             }
@@ -8619,7 +8998,7 @@
       },
       "SimilarContent": {
         "type": "object",
-        "description": "유사 컨텐츠 요약. contentId는 TMDB ID이므로 이동에 쓰지 말고 detailPath(TMDB ID 전용 상세 경로)로 엽니다.",
+        "description": "유사 컨텐츠 요약(TMDB /recommendations, 한국 작품 우선). contentId는 TMDB ID이므로 이동에 쓰지 말고 detailPath(TMDB ID 전용 상세 경로)로 엽니다.",
         "properties": {
           "contentId": {
             "type": "integer",
@@ -8707,6 +9086,12 @@
             "type": "integer",
             "description": "장면 시작 시각 (초)",
             "example": 3600
+          },
+          "sceneEndTime": {
+            "type": "integer",
+            "nullable": true,
+            "description": "장면 종료 시각(초). 선택, sceneTime 이상. 없으면 null (2026-10-21 추가)",
+            "example": 3690
           },
           "imageUrl": {
             "type": "string",
@@ -8904,6 +9289,18 @@
             "type": "string",
             "format": "date-time",
             "description": "남은 본인의 유효한 기록에서 MIN(created_at)로 계산한 최초 기록 시각. 아카이빙 오름차순 정렬 기준이며 기록 삭제에 따라 달라질 수 있습니다."
+          },
+          "genre": {
+            "type": "string",
+            "nullable": true,
+            "example": "판타지",
+            "description": "대표 장르 1개(genres의 첫 항목). 내부 장르가 없으면 null"
+          },
+          "genres": {
+            "type": "string",
+            "nullable": true,
+            "example": "판타지, 코미디",
+            "description": "내부 장르 목록(쉼표 구분). 애니메이션이 있으면 맨 앞, 그다음 TMDB 장르 순서, 휴먼·드라마는 맨 뒤"
           }
         }
       },
@@ -9383,6 +9780,11 @@
               "nickname": {
                 "type": "string"
               },
+              "email": {
+                "type": "string",
+                "nullable": true,
+                "description": "카카오 계정에서 확인된 이메일(동의·검증된 경우만). 없으면 null. 수정 불가 (2026-10-21 추가)"
+              },
               "name": {
                 "type": "string",
                 "nullable": true
@@ -9410,6 +9812,7 @@
             "required": [
               "id",
               "nickname",
+              "email",
               "name",
               "birthDate",
               "gender",
@@ -10125,6 +10528,7 @@
               "type": "string",
               "enum": [
                 "RECORD",
+                "INTERESTED_SIMILAR",
                 "ONBOARDING_PREFERENCE",
                 "POPULAR_FALLBACK",
                 "ALGORITHM"
@@ -10138,12 +10542,13 @@
               "type": "string",
               "enum": [
                 "RECORD",
+                "INTERESTED_SIMILAR",
                 "ONBOARDING",
                 "TMDB_KR_POPULAR",
                 "DB_POPULAR"
               ]
             },
-            "description": "실제로 항목을 채운 단계(순서대로). TMDB_KR_POPULAR=TMDB 국내 인기작, DB_POPULAR=TMDB 실패·부족 시 DB 인기순. 비면 []"
+            "description": "실제로 항목을 채운 단계(순서대로). INTERESTED_SIMILAR=좋아한 작품과 비슷한 작품, TMDB_KR_POPULAR=TMDB 국내 인기작, DB_POPULAR=TMDB 실패·부족 시 DB 인기순. 비면 []"
           },
           "count": {
             "type": "integer",
@@ -10168,6 +10573,268 @@
           ],
           "count": 10,
           "limit": 10
+        }
+      },
+      "HomeRowItem": {
+        "type": "object",
+        "description": "카드. recommendedMovies 항목과 같은 필드에서 recommendationSource만 없습니다.",
+        "required": [
+          "contentId",
+          "title",
+          "contentType",
+          "detailPath",
+          "reason"
+        ],
+        "properties": {
+          "contentId": {
+            "type": "integer",
+            "description": "내부 content_id"
+          },
+          "title": {
+            "type": "string"
+          },
+          "posterUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "contentType": {
+            "type": "string",
+            "enum": [
+              "MOVIE",
+              "DRAMA"
+            ]
+          },
+          "releaseYear": {
+            "type": "integer",
+            "nullable": true
+          },
+          "genre": {
+            "type": "string",
+            "nullable": true,
+            "example": "판타지",
+            "description": "대표 장르 1개(genres의 첫 항목). 내부 장르가 없으면 null"
+          },
+          "genres": {
+            "type": "string",
+            "nullable": true,
+            "example": "판타지, 코미디",
+            "description": "내부 장르 목록(쉼표 구분). 애니메이션이 있으면 맨 앞, 그다음 TMDB 장르 순서, 휴먼·드라마는 다른 장르가 없을 때만 앞에 옴. 검색·홈·추천 탭·기록 탭이 같은 순서"
+          },
+          "detailPath": {
+            "type": "string",
+            "example": "/api/contents/DRAMA/31/detail"
+          },
+          "tmdbId": {
+            "type": "integer",
+            "nullable": true
+          },
+          "releaseDate": {
+            "type": "string",
+            "nullable": true
+          },
+          "overview": {
+            "type": "string",
+            "nullable": true
+          },
+          "popularity": {
+            "type": "number",
+            "nullable": true
+          },
+          "voteAverage": {
+            "type": "number",
+            "nullable": true
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true,
+            "description": "카드별 추천 이유. 홈 줄은 현재 모두 null"
+          }
+        }
+      },
+      "HomeRow": {
+        "type": "object",
+        "required": [
+          "key",
+          "title",
+          "titleId",
+          "status",
+          "anchor",
+          "items"
+        ],
+        "description": "홈 한 줄. status가 OK가 아니면 앱은 줄을 숨깁니다.",
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "POPULAR",
+              "NOW_PLAYING",
+              "ON_AIR",
+              "ONBOARDING_GENRE",
+              "INTERESTED_SIMILAR"
+            ],
+            "description": "POPULAR·ON_AIR는 한국 작품을 먼저 채우고 모자라면 나머지로 채웁니다. 1~3줄은 모든 사용자 공통. ONBOARDING_GENRE에서 로맨스 드라마는 TMDB TV에 Romance 장르가 없어 로맨스 키워드로 찾습니다(한국 작품 우선)"
+          },
+          "title": {
+            "type": "string",
+            "nullable": true,
+            "description": "서버 설정 문구. 개인 줄이 OK가 아니면 null"
+          },
+          "titleId": {
+            "type": "string",
+            "nullable": true,
+            "description": "사용한 문구 ID. 키에 문구 후보가 여러 개면 요청마다 무작위로 하나를 고른다(prevTitleIds에 있는 문구는 다른 후보가 남아 있으면 제외). 앱은 title을 그대로 표시하고, 다음 요청의 prevTitleIds로 돌려준다"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "OK",
+              "ONBOARDING_REQUIRED",
+              "EMPTY",
+              "ERROR"
+            ]
+          },
+          "anchor": {
+            "type": "object",
+            "nullable": true,
+            "description": "INTERESTED_SIMILAR의 근거 작품",
+            "properties": {
+              "contentId": {
+                "type": "integer"
+              },
+              "title": {
+                "type": "string"
+              }
+            }
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/HomeRowItem"
+            },
+            "description": "후보 최대 10개 중 요청마다 무작위 5개(원래 순서 유지). 후보가 5개 이하면 전부"
+          }
+        },
+        "example": {
+          "key": "INTERESTED_SIMILAR",
+          "title": "〈사랑의 불시착〉을 좋아한다면 이 작품도",
+          "titleId": "home.interestedSimilar.1",
+          "status": "OK",
+          "anchor": {
+            "contentId": 30,
+            "title": "사랑의 불시착"
+          },
+          "items": []
+        }
+      },
+      "ExploreItem": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/HomeRowItem"
+          },
+          {
+            "type": "object",
+            "required": [
+              "ottStatus",
+              "ottNames"
+            ],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "nullable": true,
+                "description": "ONBOARDING_GENRE=작품 장르(키워드로 찾은 로맨스 드라마는 \"로맨스\"), RECORD_PEOPLE=\"류승룡 출연\", RECORD_STORY=\"#키워드\" 최대 3개, RECORD_GENRE=\"스릴러 · 액션\", RECORD_EMOTION=null"
+              },
+              "ottStatus": {
+                "type": "string",
+                "nullable": true,
+                "enum": [
+                  "AVAILABLE",
+                  "UNKNOWN",
+                  null
+                ],
+                "description": "AVAILABLE=사용자 OTT에서 시청 가능, UNKNOWN=확인 실패(3개 미만일 때만 보충, 배지 표시). OTT 필터 미적용이면 null"
+              },
+              "ottNames": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "사용자 OTT 중 볼 수 있는 곳. 확인 경로에 따라 AVAILABLE이어도 []일 수 있음"
+              }
+            }
+          }
+        ]
+      },
+      "ExploreSection": {
+        "type": "object",
+        "required": [
+          "key",
+          "title",
+          "titleId",
+          "status",
+          "anchor",
+          "items",
+          "emptyMessage"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "enum": [
+              "ONBOARDING_GENRE",
+              "RECORD_PEOPLE",
+              "RECORD_STORY",
+              "RECORD_GENRE",
+              "RECORD_EMOTION"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "nullable": true,
+            "description": "서버 설정 문구. OK가 아니면 null"
+          },
+          "titleId": {
+            "type": "string",
+            "nullable": true,
+            "description": "사용한 문구 ID. 키에 문구 후보가 여러 개면 요청마다 무작위로 하나를 고른다(prevTitleIds에 있는 문구는 다른 후보가 남아 있으면 제외). 앱은 title을 그대로 표시하고, 다음 요청의 prevTitleIds로 돌려준다"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "OK",
+              "RECORD_REQUIRED",
+              "ONBOARDING_REQUIRED",
+              "INSUFFICIENT",
+              "EMPTY",
+              "ERROR"
+            ],
+            "description": "RECORD_REQUIRED는 emptyMessage를 엠티뷰로 표시합니다. 나머지 OK가 아닌 상태는 섹션을 숨깁니다."
+          },
+          "anchor": {
+            "type": "object",
+            "nullable": true,
+            "description": "기록 기반 섹션의 근거 작품",
+            "properties": {
+              "contentId": {
+                "type": "integer"
+              },
+              "title": {
+                "type": "string"
+              }
+            }
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/ExploreItem"
+            },
+            "description": "후보 최대 10개 중 요청마다 무작위 5개(원래 순서 유지). 후보가 5개 이하면 전부"
+          },
+          "emptyMessage": {
+            "type": "string",
+            "nullable": true,
+            "example": "작품을 기록하면 예솔님만을 위한 추천이 열려요"
+          }
         }
       },
       "ArchiveState": {
@@ -10304,7 +10971,13 @@
                 "sceneTime": {
                   "type": "integer",
                   "example": 3600,
-                  "description": "장면 시각 (초)"
+                  "description": "장면 시작 시각 (초)"
+                },
+                "sceneEndTime": {
+                  "type": "integer",
+                  "nullable": true,
+                  "example": 3690,
+                  "description": "장면 종료 시각(초). 선택, sceneTime 이상. 없으면 null (2026-10-21 추가). sceneTime보다 작으면 400 INVALID_REQUEST"
                 },
                 "imageUrl": {
                   "type": "string",
@@ -10318,7 +10991,7 @@
                   "description": "한줄 감상 (선택)"
                 }
               },
-              "description": "JWT 사용자 본인의 기록. sceneTime은 초 단위 정수입니다."
+              "description": "JWT 사용자 본인의 기록. sceneTime·sceneEndTime은 초 단위 정수입니다. sceneEndTime은 선택이며 sceneTime 이상이어야 합니다."
             }
           }
         }
@@ -10342,7 +11015,12 @@
                 },
                 "sceneTime": {
                   "type": "integer",
-                  "description": "장면 시각 (초)"
+                  "description": "장면 시작 시각 (초). 생략하면 기존 값 유지"
+                },
+                "sceneEndTime": {
+                  "type": "integer",
+                  "nullable": true,
+                  "description": "장면 종료 시각(초). 생략하면 유지, null이면 삭제. 저장될 종료 시각이 시작 시각보다 작으면 400 INVALID_REQUEST(한쪽만 보내면 저장된 값과 비교)"
                 },
                 "imageUrl": {
                   "type": "string",

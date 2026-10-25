@@ -11,7 +11,7 @@ const record = (kind, extra = {}) => ({kind,contentId:1,userId:'7',createdAt:cre
 // aggregate predicates, parameter order and ordering. Actual MySQL execution remains separate QA.
 function fixture(records, { contents = [{contentId:1,contentType:'MOVIE'}], states = [] } = {}) {
   const calls=[], sqlErrors=[];
-  const pool={async query(sql,params) {
+  const pool={async query(sql,params) { if (String(sql?.sql ?? sql).includes('information_schema')) return [[]]; // schema detection: not part of these SQL checks
     calls.push({sql,params});
     try {
     assert.match(sql,/^\s*SELECT/);

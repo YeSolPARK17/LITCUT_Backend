@@ -31,6 +31,7 @@ Binge(LITCUT) 영화·드라마 감상 기록 앱의 REST API입니다. **이 �
 | 값 | 의미 |
 | --- | --- |
 | \`RECORD\` | 기록 기반 추천. 기준 확정 전이라 현재는 오지 않음 |
+| \`INTERESTED_SIMILAR\` | 온보딩에서 좋아한 작품과 비슷한 작품(TMDB 추천, 한국 작품 우선). 카드 \`reason\`은 "좋아하신 OO와 비슷해요" |
 | \`ONBOARDING_PREFERENCE\` | 온보딩 완료 사용자의 선호 장르·OTT와 맞는 작품. 카드 \`reason\`에 이유 문자열 |
 | \`POPULAR_FALLBACK\` | 국내 인기작(TMDB, 한국어 원작 우선) 또는 DB 인기순(\`reason\`은 null). 어느 쪽인지는 \`recommendationSections.*.origins\` |
 | \`EMPTY\` | 그 섹션에 보여 줄 추천이 없음(TMDB·DB 모두 실패한 경우 등) |
@@ -76,6 +77,8 @@ Binge(LITCUT) 영화·드라마 감상 기록 앱의 REST API입니다. **이 �
 
 | 날짜 | 내용 |
 | --- | --- |
+| 2026-10-21 | **선호 작품 기반 추천**: 홈 추천에 \`INTERESTED_SIMILAR\` 단계 추가(기록 기반 다음, 온보딩 장르·OTT 앞), \`origins\`에 \`INTERESTED_SIMILAR\` 추가. 상세 \`similarContents\`가 TMDB /similar 대신 /recommendations(한국 작품 우선) |
+| 2026-10-21 | **QA 소규모**: \`GET /api/auth/me\`에 \`email\` 추가(카카오 확인 이메일, 없으면 null). 명장면 \`sceneEndTime\` 추가(생성·수정·목록·상세). 회차 기록 목록은 이미 \`emotionIds\`를 내려줌(앱 카드 표시 필요) |
 | 2026-10-21 | **유사 콘텐츠 이동**: \`GET /api/contents/tmdb/{contentType}/{tmdbId}/detail\` 추가(경로 ID는 항상 TMDB ID). \`similarContents\` 항목에 \`tmdbId\`·\`detailPath\` 추가, 항목의 \`contentId\`는 TMDB ID이므로 이동에 쓰지 않음 |
 | 2026-10-21 | **홈 콜드스타트**: 기록·온보딩이 없어도 TMDB 국내 인기작으로 추천을 채움, \`recommendationSections\`(섹션별 source·sources·origins·count·limit) 추가, 출처 값 \`RECORD\` 추가(현재 미사용), 추천·최근 기록·온보딩 조회 실패 시에도 200 |
 | 2026-10-21 | **기록 삭제**: 명장면·총평·회차 기록 단건 삭제 응답에 \`contentId\`·\`archive\`(바뀐 기록 상태) 추가, 작품 기록 전체 삭제 \`DELETE /api/contents/{contentId}/records\` 추가 |

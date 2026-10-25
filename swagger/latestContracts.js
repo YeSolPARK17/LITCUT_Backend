@@ -20,7 +20,7 @@ module.exports = spec => {
   schemas.User.properties.id = { ...userId };
   schemas.Me.properties.user.properties.id = { ...userId };
   // profileUser() always emits every field; missing values are null, never omitted.
-  schemas.Me.properties.user.required = ['id', 'nickname', 'name', 'birthDate', 'gender', 'profileImageUrl'];
+  schemas.Me.properties.user.required = ['id', 'nickname', 'email', 'name', 'birthDate', 'gender', 'profileImageUrl'];
   schemas.Refresh.properties.refreshToken.pattern = '^[A-Za-z0-9_-]{43}$';
   for (const [path, item] of Object.entries(spec.paths)) {
     if (!path.startsWith('/api/auth/')) continue;
@@ -118,6 +118,9 @@ module.exports = spec => {
 
   // ── Content search (controllers/contentController.js getContents / findContentsFromDb)
   const search = spec.paths['/api/contents'].get;
+  // sort=rating vote floor (controllers/contentController.js RATING_MIN_VOTE_COUNT, needs content.vote_count)
+  const sortParam = search.parameters.find((parameter) => parameter.name === 'sort');
+  sortParam.description += '. rating은 TMDB 투표 수 50표 이상인 작품만 포함합니다(투표 수를 모르는 작품 제외, content.vote_count 컬럼 적용 후). 다른 정렬과 검색어 조회에는 영향이 없습니다.';
   search.description = 'DB 검색 및 장르·OTT 이름 필터. keyword가 query보다 우선합니다. DB 결과가 없으면 TMDB 검색 결과를 저장하고 같은 필터로 DB를 다시 조회합니다(source=TMDB_SAVED_TO_DB, upstream에 TMDB 총계). totalElements는 필터를 적용한 DB 콘텐츠 수입니다. genre·platform은 이름 조건이며 온보딩 genreIds/ottIds 필터가 아닙니다.';
   search.parameters.push(
     { name: 'keyword', in: 'query', description: 'query의 별칭. 둘 다 있으면 keyword 우선.', schema: { type: 'string' } },
@@ -150,11 +153,11 @@ module.exports = spec => {
     description: '섹션을 어떤 기준으로 채웠는지. 줄별 안내 문구를 고를 때 씁니다.',
     properties: {
       source: { ...ref('HomeRecommendationSource'), description: 'recommendationSources와 같은 값(첫 항목 출처, 비면 EMPTY)' },
-      sources: { type: 'array', items: { type: 'string', enum: ['RECORD', 'ONBOARDING_PREFERENCE', 'POPULAR_FALLBACK', 'ALGORITHM'] }, description: '섹션에 들어간 출처를 채운 순서대로(중복 없음). 비면 []' },
+      sources: { type: 'array', items: { type: 'string', enum: ['RECORD', 'INTERESTED_SIMILAR', 'ONBOARDING_PREFERENCE', 'POPULAR_FALLBACK', 'ALGORITHM'] }, description: '섹션에 들어간 출처를 채운 순서대로(중복 없음). 비면 []' },
       origins: {
         type: 'array',
-        items: { type: 'string', enum: ['RECORD', 'ONBOARDING', 'TMDB_KR_POPULAR', 'DB_POPULAR'] },
-        description: '실제로 항목을 채운 단계(순서대로). TMDB_KR_POPULAR=TMDB 국내 인기작, DB_POPULAR=TMDB 실패·부족 시 DB 인기순. 비면 []',
+        items: { type: 'string', enum: ['RECORD', 'INTERESTED_SIMILAR', 'ONBOARDING', 'TMDB_KR_POPULAR', 'DB_POPULAR'] },
+        description: '실제로 항목을 채운 단계(순서대로). INTERESTED_SIMILAR=좋아한 작품과 비슷한 작품, TMDB_KR_POPULAR=TMDB 국내 인기작, DB_POPULAR=TMDB 실패·부족 시 DB 인기순. 비면 []',
       },
       count: { type: 'integer', minimum: 0, maximum: 10 },
       limit: { type: 'integer', example: 10, description: '섹션 최대 개수' },
@@ -179,6 +182,195 @@ module.exports = spec => {
     data.recommendationSections = { recommendedMovies: section(data.recommendedMovies), recommendedDramas: section(data.recommendedDramas) };
   }
   home.responses['500'] = { description: '예기치 않은 내부 오류(HOME_LOOKUP_ERROR). 추천·최근 기록·온보딩 조회 실패는 500이 아니라 격리되어 200으로 응답합니다.', ...json(ref('ApiError'), examples(['HOME_LOOKUP_ERROR'])) };
+  // Home rows (services/homeRows.js, services/homeCommonRows.js, config/recommendationCopy.json)
+  home.parameters = [...(home.parameters || []), {
+    name: 'layout', in: 'query', required: false, schema: { type: 'string', enum: ['rows'] },
+    description: 'rows면 기존 필드에 rows(홈 5줄)를 추가합니다. 없거나 다른 값이면 기존 응답 그대로입니다.',
+  }, {
+    name: 'prevTitleIds', in: 'query', required: false, schema: { type: 'string', example: 'home.popular.1,home.onAir.1' },
+    description: '직전 응답에서 표시한 titleId들(쉼표 구분, 선택). 다른 후보 문구가 있으면 이 문구는 고르지 않습니다. 형식이 맞지 않는 값은 무시하며(400 아님) 최대 30개까지 씁니다.',
+  }];
+  schemas.HomeRowItem = {
+    type: 'object',
+    description: '카드. recommendedMovies 항목과 같은 필드에서 recommendationSource만 없습니다.',
+    required: ['contentId', 'title', 'contentType', 'detailPath', 'reason'],
+    properties: {
+      contentId: { type: 'integer', description: '내부 content_id' },
+      title: { type: 'string' },
+      posterUrl: { type: 'string', nullable: true },
+      contentType: { type: 'string', enum: ['MOVIE', 'DRAMA'] },
+      releaseYear: { type: 'integer', nullable: true },
+      genre: { type: 'string', nullable: true },
+      genres: { type: 'string', nullable: true },
+      detailPath: { type: 'string', example: '/api/contents/DRAMA/31/detail' },
+      tmdbId: { type: 'integer', nullable: true },
+      releaseDate: { type: 'string', nullable: true },
+      overview: { type: 'string', nullable: true },
+      popularity: { type: 'number', nullable: true },
+      voteAverage: { type: 'number', nullable: true },
+      reason: { type: 'string', nullable: true, description: '카드별 추천 이유. 홈 줄은 현재 모두 null' },
+    },
+  };
+  schemas.HomeRow = {
+    type: 'object',
+    required: ['key', 'title', 'titleId', 'status', 'anchor', 'items'],
+    description: '홈 한 줄. status가 OK가 아니면 앱은 줄을 숨깁니다.',
+    properties: {
+      key: { type: 'string', enum: ['POPULAR', 'NOW_PLAYING', 'ON_AIR', 'ONBOARDING_GENRE', 'INTERESTED_SIMILAR'], description: 'POPULAR·ON_AIR는 한국 작품을 먼저 채우고 모자라면 나머지로 채웁니다. 1~3줄은 모든 사용자 공통. ONBOARDING_GENRE에서 로맨스 드라마는 TMDB TV에 Romance 장르가 없어 로맨스 키워드로 찾습니다(한국 작품 우선)' },
+      title: { type: 'string', nullable: true, description: '서버 설정 문구. 개인 줄이 OK가 아니면 null' },
+      titleId: { type: 'string', nullable: true, description: '사용한 문구 ID. 키에 문구 후보가 여러 개면 요청마다 무작위로 하나를 고른다(prevTitleIds에 있는 문구는 다른 후보가 남아 있으면 제외). 앱은 title을 그대로 표시하고, 다음 요청의 prevTitleIds로 돌려준다' },
+      status: { type: 'string', enum: ['OK', 'ONBOARDING_REQUIRED', 'EMPTY', 'ERROR'] },
+      anchor: {
+        type: 'object', nullable: true, description: 'INTERESTED_SIMILAR의 근거 작품',
+        properties: { contentId: { type: 'integer' }, title: { type: 'string' } },
+      },
+      items: { type: 'array', maxItems: 5, items: ref('HomeRowItem'), description: '후보 최대 10개 중 요청마다 무작위 5개(원래 순서 유지). 후보가 5개 이하면 전부' },
+    },
+    example: {
+      key: 'INTERESTED_SIMILAR', title: '〈사랑의 불시착〉을 좋아한다면 이 작품도', titleId: 'home.interestedSimilar.1', status: 'OK',
+      anchor: { contentId: 30, title: '사랑의 불시착' }, items: [],
+    },
+  };
+  homeData.rows = { type: 'array', items: ref('HomeRow'), description: 'layout=rows일 때만 포함. POPULAR, NOW_PLAYING, ON_AIR, ONBOARDING_GENRE, INTERESTED_SIMILAR 순서 고정' };
+
+  // ── Explore tab (controllers/contentController.js getExploreView, services/exploreService.js)
+  schemas.ExploreItem = {
+    allOf: [ref('HomeRowItem'), {
+      type: 'object',
+      required: ['ottStatus', 'ottNames'],
+      properties: {
+        reason: { type: 'string', nullable: true, description: 'ONBOARDING_GENRE=작품 장르(키워드로 찾은 로맨스 드라마는 "로맨스"), RECORD_PEOPLE="류승룡 출연", RECORD_STORY="#키워드" 최대 3개, RECORD_GENRE="스릴러 · 액션", RECORD_EMOTION=null' },
+        ottStatus: { type: 'string', nullable: true, enum: ['AVAILABLE', 'UNKNOWN', null], description: 'AVAILABLE=사용자 OTT에서 시청 가능, UNKNOWN=확인 실패(3개 미만일 때만 보충, 배지 표시). OTT 필터 미적용이면 null' },
+        ottNames: { type: 'array', items: { type: 'string' }, description: '사용자 OTT 중 볼 수 있는 곳. 확인 경로에 따라 AVAILABLE이어도 []일 수 있음' },
+      },
+    }],
+  };
+  schemas.ExploreSection = {
+    type: 'object',
+    required: ['key', 'title', 'titleId', 'status', 'anchor', 'items', 'emptyMessage'],
+    properties: {
+      key: { type: 'string', enum: ['ONBOARDING_GENRE', 'RECORD_PEOPLE', 'RECORD_STORY', 'RECORD_GENRE', 'RECORD_EMOTION'] },
+      title: { type: 'string', nullable: true, description: '서버 설정 문구. OK가 아니면 null' },
+      titleId: { type: 'string', nullable: true, description: '사용한 문구 ID. 키에 문구 후보가 여러 개면 요청마다 무작위로 하나를 고른다(prevTitleIds에 있는 문구는 다른 후보가 남아 있으면 제외). 앱은 title을 그대로 표시하고, 다음 요청의 prevTitleIds로 돌려준다' },
+      status: {
+        type: 'string', enum: ['OK', 'RECORD_REQUIRED', 'ONBOARDING_REQUIRED', 'INSUFFICIENT', 'EMPTY', 'ERROR'],
+        description: 'RECORD_REQUIRED는 emptyMessage를 엠티뷰로 표시합니다. 나머지 OK가 아닌 상태는 섹션을 숨깁니다.',
+      },
+      anchor: { type: 'object', nullable: true, description: '기록 기반 섹션의 근거 작품', properties: { contentId: { type: 'integer' }, title: { type: 'string' } } },
+      items: { type: 'array', maxItems: 5, items: ref('ExploreItem'), description: '후보 최대 10개 중 요청마다 무작위 5개(원래 순서 유지). 후보가 5개 이하면 전부' },
+      emptyMessage: { type: 'string', nullable: true, example: '작품을 기록하면 예솔님만을 위한 추천이 열려요' },
+    },
+  };
+  spec.paths['/api/recommendations/explore'] = {
+    get: {
+      tags: ['홈'],
+      summary: '추천 탭(나를 위한 추천) 조회',
+      description: [
+        'JWT 사용자의 추천 탭 5개 섹션을 순서대로 반환합니다: ONBOARDING_GENRE(온보딩 장르), RECORD_PEOPLE(기록 작품 출연진), RECORD_STORY(줄거리·키워드 유사), RECORD_GENRE(장르 유사), RECORD_EMOTION(기록 감정).',
+        '모든 섹션은 기록·상태·좋아요가 있는 작품, 온보딩 관심 작품, 앞 섹션에 나온 작품을 제외하고, 온보딩에서 고른 OTT에서 볼 수 있는 작품만 담습니다. 홈(layout=rows)에 방금 나온 작품은 빼도 3개 이상 남을 때만 뺍니다.',
+        '기록이 없으면 RECORD_* 섹션은 items=[], status=RECORD_REQUIRED, emptyMessage를 내립니다. 섹션 하나가 실패해도 나머지는 200으로 응답합니다.',
+        'RECORD_PEOPLE·RECORD_STORY·RECORD_GENRE는 TF-IDF 연결 전까지 EMPTY입니다.',
+      ].join('\n\n'),
+      security: [{ bearerAuth: [] }],
+      'x-access-policy': 'AUTH_REQUIRED',
+      parameters: [{
+        name: 'prevTitleIds', in: 'query', required: false, schema: { type: 'string', example: 'explore.header.1,explore.recordStory.1' },
+        description: '직전 응답에서 표시한 titleId들(쉼표 구분, 선택). 다른 후보 문구가 있으면 이 문구는 고르지 않습니다. 형식이 맞지 않는 값은 무시하며(400 아님) 최대 30개까지 씁니다.',
+      }],
+      responses: {
+        200: { description: '추천 탭 조회 성공', ...json({
+          type: 'object',
+          required: ['success', 'data'],
+          properties: {
+            success: { type: 'boolean', enum: [true] },
+            data: {
+              type: 'object',
+              required: ['header', 'recordStatus', 'sections'],
+              properties: {
+                header: {
+                  type: 'object',
+                  required: ['ottFilterApplied', 'ottNames', 'title', 'titleId'],
+                  properties: {
+                    ottFilterApplied: { type: 'boolean', description: 'false면 OTT를 고르지 않아 필터 없이 추천' },
+                    ottNames: { type: 'array', items: { type: 'string' }, example: ['넷플릭스', '티빙'] },
+                    title: { type: 'string', example: '넷플릭스, 티빙에서 바로 볼 수 있는 작품만 골랐어요' },
+                    titleId: { type: 'string', description: '사용한 문구 ID. 키에 문구 후보가 여러 개면 요청마다 무작위로 하나를 고른다(prevTitleIds에 있는 문구는 다른 후보가 남아 있으면 제외). 앱은 title을 그대로 표시하고, 다음 요청의 prevTitleIds로 돌려준다' },
+                  },
+                },
+                recordStatus: { type: 'string', enum: ['HAS_RECORDS', 'RECORD_REQUIRED', 'UNKNOWN'], description: 'UNKNOWN은 기록 조회 실패(RECORD_* 섹션 ERROR)' },
+                sections: { type: 'array', items: ref('ExploreSection') },
+              },
+            },
+          },
+        }, {
+          examples: {
+            withRecords: {
+              summary: '기록 있음(2~4번은 TF-IDF 연결 전 EMPTY)',
+              value: {
+                success: true,
+                data: {
+                  header: { ottFilterApplied: true, ottNames: ['왓챠'], title: '왓챠에서 바로 볼 수 있는 작품만 골랐어요', titleId: 'explore.header.1' },
+                  recordStatus: 'HAS_RECORDS',
+                  sections: [
+                    {
+                      key: 'RECORD_EMOTION', title: '〈더 보이즈〉에서 느낀 설렘을 다시', titleId: 'explore.recordEmotion.1', status: 'OK',
+                      anchor: { contentId: 4, title: '더 보이즈' },
+                      items: [{
+                        contentId: 267, title: '그 시절, 우리가 좋아했던 소녀', posterUrl: null, contentType: 'MOVIE', releaseYear: 2025, genre: null, genres: null,
+                        detailPath: '/api/contents/MOVIE/267/detail', tmdbId: 1290182, releaseDate: '2025-02-21', overview: null, popularity: 5.952, voteAverage: 8.4,
+                        reason: null, ottStatus: 'AVAILABLE', ottNames: ['왓챠'],
+                      }],
+                      emptyMessage: null,
+                    },
+                    { key: 'RECORD_PEOPLE', title: null, titleId: null, status: 'EMPTY', anchor: null, items: [], emptyMessage: null },
+                  ],
+                },
+              },
+            },
+            noRecords: {
+              summary: '기록 없음',
+              value: {
+                success: true,
+                data: {
+                  header: { ottFilterApplied: false, ottNames: [], title: '예솔님을 위해 골랐어요', titleId: 'explore.headerNoOtt.1' },
+                  recordStatus: 'RECORD_REQUIRED',
+                  sections: [
+                    { key: 'RECORD_PEOPLE', title: null, titleId: null, status: 'RECORD_REQUIRED', anchor: null, items: [], emptyMessage: '작품을 기록하면 예솔님만을 위한 추천이 열려요' },
+                  ],
+                },
+              },
+            },
+          },
+        }) },
+        401: { description: 'Access Token이 없거나 유효하지 않음·해지됨·만료됨' },
+        403: { description: '요청한 사용자 ID가 JWT 인증 사용자와 다름' },
+        500: { description: '예기치 않은 내부 오류(EXPLORE_LOOKUP_ERROR)', ...json(ref('ApiError'), examples(['EXPLORE_LOOKUP_ERROR'])) },
+      },
+    },
+  };
+
+  // ── Genre fields (repositories/genreListSql.js): genre = representative, genres = ordered list
+  const genreDescription = '대표 장르 1개(genres의 첫 항목). 내부 장르가 없으면 null';
+  const genresDescription = '내부 장르 목록(쉼표 구분). 애니메이션이 있으면 맨 앞, 그다음 TMDB 장르 순서, 휴먼·드라마는 다른 장르가 없을 때만 앞에 옴. 검색·홈·추천 탭·기록 탭이 같은 순서';
+  for (const name of ['ContentSummary', 'HomeContentSummary', 'HomeRowItem']) {
+    const properties = schemas[name]?.properties;
+    if (!properties?.genre) throw new Error(`${name}.genre missing; update latestContracts`);
+    properties.genre = { ...properties.genre, example: '판타지', description: genreDescription };
+    properties.genres = { ...(properties.genres || { type: 'string', nullable: true }), example: '판타지, 코미디', description: genresDescription };
+  }
+
+  // ── Onboarding genres: only genre.is_onboarding_visible = 1 (repositories/onboardingRepository.js)
+  const optionsOperation = spec.paths['/api/onboarding/options'].get;
+  optionsOperation.description += ' genres에는 온보딩 노출 장르만 들어갑니다(분류 전용 장르인 휴먼·드라마, 가족, 역사·시대극, 전쟁, 다큐, 음악은 제외). 마이페이지 장르 선택도 같은 목록입니다.';
+  const onboardingPut = spec.paths['/api/onboarding'].put;
+  onboardingPut.responses['400'].description += ' 온보딩 비노출 장르 id도 UNKNOWN_REFERENCE_ID입니다. 이미 저장된 선호 장르는 바뀌지 않습니다.';
+
+  // ── Onboarding liked-title list (services/onboardingService.js, services/onboardingPopularContents.js)
+  const onboardingOptions = spec.paths['/api/onboarding/options'].get;
+  const dbOnlySentence = '작품 검색은 DB만 조회하고 TMDB 저장을 일으키지 않습니다.';
+  if (!onboardingOptions.description.includes(dbOnlySentence)) throw new Error('onboarding options description changed; update latestContracts');
+  onboardingOptions.description = onboardingOptions.description.replace(dbOnlySentence,
+    'contentQuery가 있으면 DB 제목 검색만 하고 TMDB 저장을 일으키지 않습니다. contentQuery가 없으면 작품 목록은 TMDB 한국 인기작 상위권에서 장르를 섞어 영화·드라마를 번갈아 고른 공통 목록(24시간 캐시, DB에 저장된 내부 contentId)이고, contentType이 있으면 그 타입만 냅니다. TMDB를 쓸 수 없으면 DB 인기순입니다. 응답 필드는 같습니다.');
 
   // ── Content detail (getContentPageDetail, services/tmdbClient.js, services/ottProviders.js)
   const detail = spec.paths['/api/contents/{contentType}/{contentId}/detail'].get;
@@ -219,7 +411,7 @@ module.exports = spec => {
   }
   const scene = spec.components.requestBodies.SceneRecord.content['application/json'].schema;
   scene.required = ['sceneTitle', 'sceneTime'];
-  scene.description = 'JWT 사용자 본인의 기록. sceneTime은 초 단위 정수입니다.';
+  scene.description = 'JWT 사용자 본인의 기록. sceneTime·sceneEndTime은 초 단위 정수입니다. sceneEndTime은 선택이며 sceneTime 이상이어야 합니다.';
   for (const path of ['/api/contents/{contentId}/overall-reviews', '/api/overall-reviews/{overallReviewId}']) {
     for (const method of ['post', 'patch']) {
       const op = spec.paths[path]?.[method];

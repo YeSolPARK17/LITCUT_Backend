@@ -5,18 +5,25 @@ const {
   getVideosFromTmdb,
 } = require('../services/tmdbClient');
 const homeService = require('../services/homeService');
+const exploreService = require('../services/exploreService');
 const pool = require('../config/db');
+const { upsertTmdbContents } = require('../repositories/contentUpsert');
+const { createContentSchema } = require('../repositories/contentSchema');
+const { firstGenre, genreListSql, genreNameColumn } = require('../repositories/genreListSql');
 const errorResponse = require('../utils/errorResponse');
 const { getCurrentUserId } = require('../utils/currentUser');
+const { parsePrevTitleIds } = require('../utils/prevTitleIds');
 
 const allowedContentTypes = ['MOVIE', 'DRAMA'];
 const allowedSorts = ['latest', 'title', 'releaseYear', 'popularity', 'rating'];
+// sort=rating only: titles with fewer TMDB votes (or an unknown count) are left out, so a 10.0 from
+// three votes does not lead the list. Needs content.vote_count; without the column nothing changes.
+const RATING_MIN_VOTE_COUNT = 50;
 const SEARCH_DEFAULT_SIZE = 20;
 const SEARCH_MAX_SIZE = 50;
 const AUTOCOMPLETE_DEFAULT_SIZE = 10;
 const AUTOCOMPLETE_MAX_SIZE = 20;
 
-let contentSchemaCache = null;
 
 const toApiContent = (row) => ({
   contentId: row.content_id,
@@ -25,7 +32,8 @@ const toApiContent = (row) => ({
   contentType: row.content_type,
   releaseDate: row.release_date || null,
   releaseYear: row.release_year,
-  genre: row.genres || row.genre || null,
+  // genre: the representative genre (first of the ordered list); genres: the ordered list.
+  genre: firstGenre(row.genres || row.genre),
   genres: row.genres || row.genre || null,
   overview: row.overview || '',
   posterUrl: row.poster_url,
@@ -59,53 +67,9 @@ const toNonNegativeInteger = (value, fallback) => {
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : null;
 };
 
-const getContentSchema = async () => {
-  if (contentSchemaCache) {
-    return contentSchemaCache;
-  }
-
-  const [columnRows] = await pool.query(
-    `
-      SELECT table_name, column_name
-      FROM information_schema.columns
-      WHERE table_schema = DATABASE()
-        AND table_name IN (
-          'content',
-          'genre',
-          'content_genre',
-          'ott_provider',
-          'content_ott',
-          'watch_provider',
-          'platform',
-          'content_watch_provider',
-          'content_platform'
-        )
-    `,
-  );
-
-  const columnsByTable = columnRows.reduce((acc, row) => {
-    const tableName = String(row.table_name).toLowerCase();
-    const columnName = String(row.column_name).toLowerCase();
-
-    if (!acc[tableName]) {
-      acc[tableName] = new Set();
-    }
-
-    acc[tableName].add(columnName);
-    return acc;
-  }, {});
-
-  const hasColumn = (table, column) => Boolean(columnsByTable[table]?.has(column));
-  const hasTable = (table) => Boolean(columnsByTable[table]);
-
-  contentSchemaCache = {
-    hasColumn,
-    hasTable,
-    contentColumns: columnsByTable.content || new Set(),
-  };
-
-  return contentSchemaCache;
-};
+// Optional tables/columns, detected once per process (repositories/contentSchema.js).
+const contentSchema = createContentSchema({ db: pool });
+const getContentSchema = () => contentSchema.get();
 
 const columnOrNull = (schema, column, alias = column) => (
   schema.hasColumn('content', column) ? `c.${column} AS ${alias}` : `NULL AS ${alias}`
@@ -121,16 +85,7 @@ const genreColumnOrNull = (schema) => {
   }
 
   if (schema.hasTable('content_genre') && schema.hasTable('genre')) {
-    const genreNameColumn = schema.hasColumn('genre', 'genre_name') ? 'genre_name' : 'name';
-
-    return `
-      (
-        SELECT GROUP_CONCAT(g.${genreNameColumn} ORDER BY g.${genreNameColumn} SEPARATOR ', ')
-        FROM content_genre cg
-        INNER JOIN genre g ON g.genre_id = cg.genre_id
-        WHERE cg.content_id = c.content_id
-      ) AS genres
-    `;
+    return `${genreListSql(schema)} AS genres`;
   }
 
   return 'NULL AS genres';
@@ -170,14 +125,14 @@ const addGenreFilter = ({ schema, where, params, genre }) => {
   }
 
   if (schema.hasTable('content_genre') && schema.hasTable('genre')) {
-    const genreNameColumn = schema.hasColumn('genre', 'genre_name') ? 'genre_name' : 'name';
+    const nameColumn = genreNameColumn(schema);
     where.push(`
       EXISTS (
         SELECT 1
         FROM content_genre cg
         INNER JOIN genre g ON g.genre_id = cg.genre_id
         WHERE cg.content_id = c.content_id
-          AND g.${genreNameColumn} = ?
+          AND g.${nameColumn} = ?
       )
     `);
     params.push(genre);
@@ -274,6 +229,11 @@ const findContentsFromDb = async ({
   addGenreFilter({ schema, where, params, genre });
   addPlatformFilter({ schema, where, params, platform });
 
+  if (sort === 'rating' && schema.hasColumn('content', 'vote_count')) {
+    where.push('c.vote_count >= ?');
+    params.push(RATING_MIN_VOTE_COUNT);
+  }
+
   const offset = page * size;
   const sql = `
     SELECT
@@ -355,49 +315,7 @@ const findAutocompleteContentsFromDb = async ({ keyword, contentType, size }) =>
   return rows.map(toAutocompleteContent);
 };
 
-const saveTmdbContentsToDb = async (contents) => {
-  if (contents.length === 0) {
-    return;
-  }
-
-  const sql = `
-    INSERT INTO content (
-      tmdb_id,
-      title,
-      content_type,
-      release_year,
-      release_date,
-      overview,
-      poster_url,
-      popularity,
-      vote_average
-    )
-    VALUES ?
-    ON DUPLICATE KEY UPDATE
-      title = VALUES(title),
-      release_year = VALUES(release_year),
-      release_date = VALUES(release_date),
-      overview = VALUES(overview),
-      poster_url = VALUES(poster_url),
-      popularity = VALUES(popularity),
-      vote_average = VALUES(vote_average),
-      updated_at = CURRENT_TIMESTAMP
-  `;
-
-  const values = contents.map((content) => [
-    content.contentId,
-    content.title,
-    content.contentType,
-    content.releaseYear || null,
-    content.releaseDate || null,
-    content.overview || null,
-    content.posterUrl || null,
-    content.popularity ?? null,
-    content.voteAverage ?? null,
-  ]);
-
-  await pool.query(sql, [values]);
-};
+const saveTmdbContentsToDb = (contents) => upsertTmdbContents(pool, contents);
 
 const resolveContentIdentity = async ({ contentId, contentType }) => {
   const sql = `
@@ -493,6 +411,7 @@ const findMyContentRecord = async ({
       episode_number,
       scene_title,
       scene_time,
+      scene_end_time,
       image_url,
       one_line_review,
       updated_at
@@ -546,6 +465,7 @@ const findMyContentRecord = async ({
         episodeNumber: sceneRecord.episode_number,
         sceneTitle: sceneRecord.scene_title,
         sceneTime: sceneRecord.scene_time,
+        sceneEndTime: sceneRecord.scene_end_time ?? null,
         imageUrl: sceneRecord.image_url,
         oneLineReview: sceneRecord.one_line_review,
         updatedAt: sceneRecord.updated_at,
@@ -582,7 +502,7 @@ const createContent = async (req, res) => {
   const {
     tmdbId, title, contentType,
     releaseYear, releaseDate, overview, posterUrl,
-    genres, popularity, voteAverage,
+    popularity, voteAverage,
   } = req.body;
 
   if (!tmdbId || !title || !contentType) {
@@ -616,28 +536,9 @@ const createContent = async (req, res) => {
 
     const contentId = result.insertId;
 
-    if (Array.isArray(genres) && genres.length > 0) {
-      const genreNames = genres.filter((g) => typeof g === 'string' && g.trim()).map((g) => g.trim());
-
-      if (genreNames.length > 0) {
-        await connection.query(
-          'INSERT IGNORE INTO genre (genre_name) VALUES ?',
-          [genreNames.map((g) => [g])],
-        );
-
-        const [genreRows] = await connection.query(
-          'SELECT genre_id FROM genre WHERE genre_name IN (?)',
-          [genreNames],
-        );
-
-        if (genreRows.length > 0) {
-          await connection.query(
-            'INSERT IGNORE INTO content_genre (content_id, genre_id) VALUES ?',
-            [genreRows.map((g) => [contentId, g.genre_id])],
-          );
-        }
-      }
-    }
+    // Genres are not written here: scripts/backfill_tmdb_content_relations.cjs is the only writer of
+    // content_genre (mappings, keyword rules, order), and genre rows come only from migrations.
+    // A `genres` field in the body is ignored.
 
     await connection.commit();
 
@@ -774,10 +675,26 @@ const getHomeView = async (req, res) => {
   try {
     return res.status(200).json({
       success: true,
-      data: await homeService.getHomeView({ userId }),
+      // layout=rows adds the five home rows; any other value keeps the existing response.
+      data: await homeService.getHomeView({ userId, layout: req.query.layout === 'rows' ? 'rows' : null, excludeTitleIds: parsePrevTitleIds(req.query.prevTitleIds) }),
     });
   } catch (error) {
     return errorResponse(res, 500, 'HOME_LOOKUP_ERROR', 'The request could not be completed.');
+  }
+};
+
+// Explore tab ("나를 위한 추천"): five sections per user.
+const getExploreView = async (req, res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
+
+  try {
+    return res.status(200).json({
+      success: true,
+      data: await exploreService.getExploreView({ userId, excludeTitleIds: parsePrevTitleIds(req.query.prevTitleIds) }),
+    });
+  } catch (error) {
+    return errorResponse(res, 500, 'EXPLORE_LOOKUP_ERROR', 'The request could not be completed.');
   }
 };
 
@@ -1024,10 +941,12 @@ module.exports = {
   getPersonalContentDetail,
   createContent,
   getContentAutocomplete,
+  getContentSchemaSummary: () => contentSchema.summary(),
   getContentDetails,
   getContentPageDetail,
   getContents,
   getTmdbContentPageDetail,
+  getExploreView,
   getHomeView,
   getVideos,
 };

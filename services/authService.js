@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const v = require('./authValidation');
 const { fail } = require('../utils/authError');
+const { logWarning } = require('../utils/logger');
 const digest = value => crypto.createHash('sha256').update(value).digest('hex');
 const randomToken = () => crypto.randomBytes(32).toString('base64url');
 const active = user => user && user.status === 'ACTIVE' && !user.deleted_at;
@@ -12,9 +13,11 @@ const dateOnly = value => {
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString().slice(0, 10);
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : null;
 };
-// Explicit allow-list for GET /me: never email, phone, password or status fields.
+// Explicit allow-list for GET /me: never phone, password or status fields.
+// email is the verified social (Kakao) account email, or null (added 2026-10-21).
 const profileUser = user => ({
   ...publicUser(user),
+  email: user.email || null,
   name: user.name ?? null,
   birthDate: dateOnly(user.birth_date),
   gender: user.gender ?? null,
@@ -36,6 +39,17 @@ const createAuthService = ({ repository: repo, config, sms, verifier, clock = ()
     if (!row || row.consumed || new Date(row.expires_at) <= clock()) fail(401,'INVALID_SOCIAL_GRANT');
     await repo.useGrant(hash,db);
     return row;
+  };
+  // A social email is stored only when no other active user owns it; a clash leaves it null
+  // instead of failing signup/login on the unique key. The address itself is never logged.
+  const availableEmail = async (email, uid, db) => {
+    if (!email) return null;
+    const owner = await repo.userByActiveEmail(email,db);
+    if (owner && String(owner.user_id) !== String(uid)) {
+      logWarning('social_email_skipped', { reason: 'EMAIL_IN_USE' });
+      return null;
+    }
+    return email;
   };
   const tokens = async (user, db, existing) => {
     const sessionId = existing?.session_id || crypto.randomUUID();
@@ -237,10 +251,16 @@ const createAuthService = ({ repository: repo, config, sms, verifier, clock = ()
         if (linked) {
           const user = await repo.userById(linked.user_id,db,true);
           if (!active(user)) fail(401,'INVALID_LOGIN');
+          // Existing members: fill an empty email on login, never overwrite one.
+          if (!user.email) {
+            const email = await availableEmail(identity.email,user.user_id,db);
+            if (email) await repo.setEmailIfEmpty(user.user_id,email,db);
+          }
           return tokens(user,db);
         }
         const socialSignupToken = randomToken();
-        await repo.addGrant(digest(socialSignupToken),provider,identity.providerUserId,expiry(config.proofSeconds),db);
+        // The verified email travels with the short-lived grant to POST /social/signup.
+        await repo.addGrant(digest(socialSignupToken),provider,identity.providerUserId,expiry(config.proofSeconds),db,identity.email || null);
         return { requiresSignup:true,socialSignupToken,expiresIn:config.proofSeconds,
           requiredFields:['nickname'] };
       });
@@ -251,7 +271,8 @@ const createAuthService = ({ repository: repo, config, sms, verifier, clock = ()
         const identity = await grant(body.socialSignupToken,db);
         if (await repo.userByNickname(profile.nickname,db)) fail(409,'NICKNAME_UNAVAILABLE');
         // Social identities remain separate; an unverified client phone is ignored.
-        const user = await repo.createUser({...profile,phone:null},null,db);
+        const email = await availableEmail(identity.email,null,db);
+        const user = await repo.createUser({...profile,phone:null,email},null,db);
         await repo.addSocial(user.user_id,identity.provider,identity.provider_user_id,db);
         return tokens(user,db);
       });

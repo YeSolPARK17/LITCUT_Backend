@@ -11,7 +11,7 @@ const { AuthError } = require('../utils/authError');
 
 const resources = [['scene-records','scene_record','sceneRecordId','sceneTitle'],['overall-reviews','overall_review','overallReviewId','reviewText'],['episode-records','episode_record','episodeRecordId','reviewText']];
 const privateRequests = [
-  ['GET','/home'],['GET','/records/contents'],['GET','/contents/25/records'],['DELETE','/contents/25/records'],
+  ['GET','/home'],['GET','/recommendations/explore'],['GET','/records/contents'],['GET','/contents/25/records'],['DELETE','/contents/25/records'],
   ['GET','/contents/25/user-state'],['PUT','/contents/25/user-state',{isFavorite:true}],
   ['PUT','/contents/25/watch-status',{status:'WATCHED'}],['GET','/contents/MOVIE/25/me'],
   ...resources.flatMap(([path,,,field]) => [['GET',`/contents/25/${path}`],['POST',`/contents/25/${path}`,{[field]:'synthetic',episodeNumber:1,sceneTime:60}],['GET',`/${path}/11`],['PATCH',`/${path}/11`,{[field]:'updated'}],['DELETE',`/${path}/11`]]),
@@ -238,6 +238,6 @@ test('demo is explicit loopback development only; normal routes never fall back'
 
 test('Swagger declares private Bearer authentication and removes identity inputs',()=>{
   const spec=require('../swagger/index');for(const [path,item]of Object.entries(spec.paths))for(const [method,op]of Object.entries(item)){if(!['get','post','put','patch','delete'].includes(method)||path.startsWith('/api/auth'))continue;if(Object.hasOwn(require('../swagger/imageSwagger').imageSwaggerPaths,path)){assert.equal(op['x-access-policy'],'DEV_API_KEY');assert.deepEqual(op.security,[{ImageUploadApiKey:[]}],path);}else if(op['x-access-policy']!=='PUBLIC')assert.deepEqual(op.security,[{bearerAuth:[]}],path);else assert.deepEqual(op.security,[],path);assert(!(op.parameters||[]).some(p=>p.name==='userId'||p.$ref?.endsWith('/userId')));assert(!JSON.stringify(op.requestBody||{}).includes('userId'));}
-  for(const path of ['/api/home','/api/records/contents','/api/contents/{contentId}/records','/api/contents/{contentId}/watch-status','/api/contents/{contentId}/user-state','/api/scene-records/{sceneRecordId}','/api/overall-reviews/{overallReviewId}','/api/episode-records/{episodeRecordId}','/api/contents/{contentType}/{contentId}/me','/api/auth/me'])assert.deepEqual(spec.paths[path].get?.security||spec.paths[path].put?.security,[{bearerAuth:[]}],path);
+  for(const path of ['/api/home','/api/recommendations/explore','/api/records/contents','/api/contents/{contentId}/records','/api/contents/{contentId}/watch-status','/api/contents/{contentId}/user-state','/api/scene-records/{sceneRecordId}','/api/overall-reviews/{overallReviewId}','/api/episode-records/{episodeRecordId}','/api/contents/{contentType}/{contentId}/me','/api/auth/me'])assert.deepEqual(spec.paths[path].get?.security||spec.paths[path].put?.security,[{bearerAuth:[]}],path);
   assert(!JSON.stringify(spec.components.requestBodies).includes('userId'));
 });

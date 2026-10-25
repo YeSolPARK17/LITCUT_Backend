@@ -10,6 +10,7 @@ const contentRoutes = require('./routes/contentRoutes');
 const errorResponse = require('./utils/errorResponse');
 const { logException, requestLogger } = require('./utils/logger');
 const { errorCode, redactText } = require('./utils/redact');
+const { initializeSimilarityProvider, closeSimilarityProvider, similarityProviderHealth } = require('./services/similarByGroup');
 
 const app = express();
 
@@ -152,6 +153,9 @@ app.get('/health', (req, res) => {
   res.json({
     status: 'ok',
     message: 'LITCUT backend is running',
+    // available | unavailable | disabled (record-based explore sections; the server itself is fine
+    // either way). The reason is in the startup line "Similarity provider: ...".
+    similarityProvider: similarityProviderHealth(),
   });
 });
 
@@ -185,11 +189,18 @@ const startServer = async () => {
     validateEnv();
     await pool.query('SELECT 1');
     console.log('Database connection verified.');
+    // Column counts only (no values); an empty/failed detection is also logged as a warning.
+    console.log(`Content schema columns: ${await require('./controllers/contentController').getContentSchemaSummary()}`);
   } catch (error) {
     console.error(`Server startup failed: ${describeStartupError(error)}`);
     process.exitCode = 1;
     return null;
   }
+
+  // Before listening, so no explore request reaches an unready provider. Never fails the startup:
+  // a failure is logged ("Similarity provider: tfidf failed(CODE)") and the record-based sections
+  // stay EMPTY until a restart.
+  await initializeSimilarityProvider();
 
   const server = app.listen(PORT, HOST, () => {
     const publicBaseUrl = process.env.PUBLIC_BASE_URL || `http://localhost:${PORT}`;
@@ -208,8 +219,29 @@ const startServer = async () => {
     process.exitCode = 1;
   });
 
+  // SIGTERM/SIGINT: stop accepting, let open requests finish (at most SHUTDOWN_TIMEOUT_MS), then
+  // close the similarity provider's DB pool.
+  let shuttingDown = false;
+  const shutdown = (signal) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`Shutting down (${signal})`);
+    const force = setTimeout(() => process.exit(process.exitCode ?? 0), SHUTDOWN_TIMEOUT_MS);
+    force.unref();
+    server.close(async () => {
+      await closeSimilarityProvider();
+      clearTimeout(force);
+      process.exit(process.exitCode ?? 0);
+    });
+    server.closeIdleConnections?.();
+  };
+  process.once('SIGTERM', () => shutdown('SIGTERM'));
+  process.once('SIGINT', () => shutdown('SIGINT'));
+
   return server;
 };
+
+const SHUTDOWN_TIMEOUT_MS = 1000 * 10;
 
 if (require.main === module) {
   startServer();

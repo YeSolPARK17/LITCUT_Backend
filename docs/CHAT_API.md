@@ -1,5 +1,7 @@
 # JWT recommendation chat
 
+> API spec (endpoints, examples, error codes, rate limit, recommendation order): [CHAT_API_SPEC.md](../CHAT_API_SPEC.md). This file keeps the design and security notes.
+
 POST `/chat` and its Android-compatible alias `/api/chat` accept JSON
 `{message: string, limit?: number}`. Message is trimmed and limited to 2000 characters;
 limit defaults to 5 and must be an integer from 1 to 10. Use the LITCUT access token

@@ -1,0 +1,667 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createExploreService } = require('../services/exploreService');
+const { createExploreOtt } = require('../services/exploreOtt');
+const { createSimilarByGroup, getSimilarByGroup } = require('../services/similarByGroup');
+const { createExploreRepository } = require('../repositories/exploreRepository');
+const { canonicalProviderId } = require('../services/ottProviders');
+const { createContentFacts } = require('../services/contentFacts');
+
+// No rotation and all candidates shown, so these tests can compare exact titles and items
+// (rotation: test/recommendationCopy.test.js).
+const fixedCopy = require('../services/recommendationCopy').createRecommendationCopy({ ...require('../config/recommendationCopy.json'), displayLimit: 10 }, { rotation: false });
+
+// Explore tab (GET /api/recommendations/explore). DB, TMDB, onboarding and the TF-IDF contract are
+// synthetic; no network or real DB.
+
+const makeCache = () => {
+  const store = new Map();
+  return { get: (key) => store.get(key) ?? null, set: (key, value) => store.set(key, value) };
+};
+
+const card = (id, type = 'DRAMA', extra = {}) => ({
+  content_id: id, tmdb_id: 5000 + id, title: `C${id}`, content_type: type, popularity: 1000 - id, genres: '스릴러', ...extra,
+});
+
+const completed = (overrides = {}) => ({
+  status: 'COMPLETED', preferredContentType: 'BOTH', genreIds: [6], ottIds: ['1'], interestedContentIds: [], ...overrides,
+});
+
+// content_ott rows: contentId -> [ottId]. Netflix is ott 1, TVING ott 2.
+const makeWorld = ({ contents = [], recorded = [], contentOtt = {}, onboarding = completed(), emotionRecords = [], tmdbProviders = {} } = {}) => {
+  const byId = new Map(contents.map((c) => [String(c.content_id), c]));
+  const inserted = [];
+  const lookups = [];
+  const repository = {
+    async getUserById() { return { user_id: 7, nickname: '예솔' }; },
+    async getRecordedContentIds() { return recorded.map(String); },
+    async getCardsByIds(ids) { return ids.map((id) => byId.get(String(id))).filter(Boolean); },
+    async getOnboardingCandidates({ contentType, genreIds, excludeIds, limit }) {
+      return contents.filter((c) => c.content_type === contentType && c.genre_ids?.includes(genreIds[0])
+        && !excludeIds.includes(String(c.content_id))).slice(0, limit);
+    },
+    async upsertTmdbContents() {},
+    async findContentIdsByTmdbIds({ contentType, tmdbIds }) {
+      return contents.filter((c) => c.content_type === contentType && tmdbIds.includes(c.tmdb_id));
+    },
+    // Internal genre 5 is animation.
+    async getAnimationGenreIds() { return ['5']; },
+    async getContentIdsInGenres({ contentIds, genreIds }) {
+      return contents.filter((c) => contentIds.includes(String(c.content_id))
+        && (c.genre_ids || []).some((g) => genreIds.includes(String(g)))).map((c) => String(c.content_id));
+    },
+  };
+  const explore = {
+    async getOttProviders() { return [{ ott_id: 1, ott_name: 'Netflix' }, { ott_id: 2, ott_name: 'TVING' }]; },
+    async getTmdbOttMapping() { return null; },
+    async getContentOttRows(ids) {
+      return ids.flatMap((id) => (contentOtt[id] || []).map((ottId) => ({ content_id: Number(id), ott_id: ottId })));
+    },
+    async insertContentOtt(pairs) { inserted.push(...pairs); },
+    async getGenres(ids) { return ids.map((id) => ({ genre_id: id, genre_name: { 6: '스릴러', 2: '로맨스' }[id] })); },
+    async getTmdbGenreMapping() { return null; },
+    async getEmotionRecords() { return emotionRecords; },
+  };
+  const ott = createExploreOtt({
+    repository: explore,
+    cache: makeCache(),
+    fetchProviderIds: async ({ tmdbId }) => {
+      lookups.push(tmdbId);
+      const value = tmdbProviders[tmdbId];
+      if (value instanceof Error) throw value;
+      return value || [];
+    },
+  });
+  return {
+    repository, explore, ott, inserted, lookups,
+    onboardingAdapter: { async getOnboardingPreferences() { return onboarding; } },
+  };
+};
+
+const service = (world, overrides = {}) => createExploreService({ copy: fixedCopy,
+  repository: world.repository,
+  explore: world.explore,
+  onboardingAdapter: world.onboardingAdapter,
+  ott: world.ott,
+  cache: makeCache(),
+  getHomeShownIds: () => [],
+  discover: async () => [],
+  getSimilarByGroup: async () => [],
+  facts: createContentFacts({ cache: makeCache() }),
+  ...overrides,
+});
+
+const sectionOf = (view, key) => view.sections.find((s) => s.key === key);
+
+test('no records: header from onboarding OTTs, record sections RECORD_REQUIRED with the message', async () => {
+  const contents = [21, 22, 23].map((id) => card(id, 'DRAMA', { genre_ids: [6] }));
+  const world = makeWorld({ contents, contentOtt: { 21: ['1'], 22: ['1'], 23: ['1'] } });
+  const view = await service(world).getExploreView({ userId: '7' });
+
+  assert.deepEqual(view.header, {
+    ottFilterApplied: true, ottNames: ['넷플릭스'], title: '넷플릭스에서 바로 볼 수 있는 작품만 골랐어요', titleId: 'explore.header.1',
+  });
+  assert.equal(view.recordStatus, 'RECORD_REQUIRED');
+  assert.deepEqual(view.sections.map((s) => [s.key, s.status]), [
+    ['ONBOARDING_GENRE', 'OK'], ['RECORD_PEOPLE', 'RECORD_REQUIRED'], ['RECORD_STORY', 'RECORD_REQUIRED'],
+    ['RECORD_GENRE', 'RECORD_REQUIRED'], ['RECORD_EMOTION', 'RECORD_REQUIRED'],
+  ]);
+  const people = sectionOf(view, 'RECORD_PEOPLE');
+  assert.deepEqual(people.items, []);
+  assert.equal(people.emptyMessage, '작품을 기록하면 예솔님만을 위한 추천이 열려요');
+
+  const genre = sectionOf(view, 'ONBOARDING_GENRE');
+  assert.equal(genre.title, '예솔님 취향의 스릴러');
+  assert.deepEqual(genre.items.map((i) => [i.contentId, i.ottStatus, i.ottNames]), [[21, 'AVAILABLE', ['넷플릭스']], [22, 'AVAILABLE', ['넷플릭스']], [23, 'AVAILABLE', ['넷플릭스']]]);
+  assert.equal(genre.items[0].reason, '스릴러');
+});
+
+test('OTT filter: other-OTT titles never shown, unknown ones top up when short, TMDB result written back', async () => {
+  const contents = [31, 32, 33, 34, 35].map((id) => card(id, 'DRAMA', { genre_ids: [6] }));
+  const world = makeWorld({
+    contents,
+    // 31 on Netflix (user), 32 on TVING only, 33 looked up on TMDB: Netflix, 34 TMDB fails, 35 none.
+    contentOtt: { 31: ['1'], 32: ['2'] },
+    tmdbProviders: { 5033: [8], 5034: new Error('down'), 5035: [] },
+  });
+  const view = await service(world).getExploreView({ userId: '7' });
+  const genre = sectionOf(view, 'ONBOARDING_GENRE');
+  assert.deepEqual(genre.items.map((i) => [i.contentId, i.ottStatus]), [[31, 'AVAILABLE'], [33, 'AVAILABLE'], [34, 'UNKNOWN']]);
+  assert.deepEqual(world.inserted, [{ contentId: 33, ottId: '1' }]);
+  assert.deepEqual(world.lookups.sort(), [5033, 5034, 5035], 'only contents without content_ott rows are looked up');
+  assert.equal(canonicalProviderId(1796), 8, 'Netflix with Ads counts as Netflix');
+  assert.equal(canonicalProviderId(356), 356);
+});
+
+test('too few after the OTT filter: INSUFFICIENT; no OTT chosen: unfiltered with the no-OTT header', async () => {
+  const contents = [41, 42, 43].map((id) => card(id, 'DRAMA', { genre_ids: [6] }));
+  const world = makeWorld({ contents, contentOtt: { 41: ['1'], 42: ['2'], 43: ['2'] } });
+  assert.equal(sectionOf(await service(world).getExploreView({ userId: '7' }), 'ONBOARDING_GENRE').status, 'INSUFFICIENT');
+
+  const noOtt = makeWorld({ contents, onboarding: completed({ ottIds: [] }) });
+  const view = await service(noOtt).getExploreView({ userId: '7' });
+  assert.deepEqual(view.header, { ottFilterApplied: false, ottNames: [], title: '예솔님을 위해 골랐어요', titleId: 'explore.headerNoOtt.1' });
+  assert.deepEqual(sectionOf(view, 'ONBOARDING_GENRE').items.map((i) => [i.contentId, i.ottStatus]), [[41, null], [42, null], [43, null]]);
+});
+
+test('onboarding not done: genre section ONBOARDING_REQUIRED; lookup failure: ERROR', async () => {
+  for (const [onboarding, expected] of [
+    [{ ...completed(), status: 'REQUIRED' }, 'ONBOARDING_REQUIRED'],
+    [completed({ genreIds: [] }), 'ONBOARDING_REQUIRED'],
+    [{ ...completed(), status: 'UNAVAILABLE' }, 'ERROR'],
+  ]) {
+    const view = await service(makeWorld({ onboarding })).getExploreView({ userId: '7' });
+    assert.equal(sectionOf(view, 'ONBOARDING_GENRE').status, expected);
+  }
+});
+
+test('record sections use getSimilarByGroup: one anchor per section, distinct anchors, reasons, no repeats', async () => {
+  const contents = [card(1, 'DRAMA', { title: '무빙' }), card(2, 'MOVIE', { title: '기생충' }), ...[51, 52, 53, 54, 55, 56, 57, 58, 59].map((id) => card(id))];
+  const contentOtt = Object.fromEntries([51, 52, 53, 54, 55, 56, 57, 58, 59].map((id) => [id, ['1']]));
+  const world = makeWorld({ contents, recorded: [1, 2], contentOtt, onboarding: completed({ genreIds: [] }) });
+  const calls = [];
+  const fake = async (args) => {
+    calls.push(args);
+    if (args.contentType === 'MOVIE') return [];
+    const anchor = args.excludeAnchorContentIds.includes('1') ? { anchorContentId: 2, anchorTitle: '기생충' } : { anchorContentId: 1, anchorTitle: '무빙' };
+    const rows = {
+      PEOPLE: [
+        { contentId: 51, score: 0.9, ...anchor, reasonDetail: { personId: 9, personName: '류승룡' } },
+        { contentId: 52, score: 0.8, ...anchor, reasonDetail: { personId: 9, personName: '류승룡' } },
+        { contentId: 59, score: 0.85, ...anchor, reasonDetail: { personId: 3, personName: '한효주' } },
+        { contentId: 53, score: 0.7, ...anchor, reasonDetail: { personId: 9, personName: '류승룡' } },
+      ],
+      STORY: [
+        { contentId: 51, score: 0.9, ...anchor, reasonDetail: { keywords: ['초능력'] } },
+        { contentId: 54, score: 0.8, ...anchor, reasonDetail: { keywords: ['초능력', '가족', '비밀', '첩보'] } },
+        { contentId: 55, score: 0.7, ...anchor, reasonDetail: null },
+        { contentId: 56, score: 0.6, ...anchor, reasonDetail: null },
+      ],
+      GENRE: [57, 58, 56, 59].map((contentId, i) => ({ contentId, score: 0.5 - i / 10, ...anchor, reasonDetail: { genreNames: ['스릴러', '액션'] } })),
+    }[args.group];
+    return rows.filter((row) => !args.excludeContentIds.includes(String(row.contentId)));
+  };
+  const view = await service(world, { getSimilarByGroup: createSimilarByGroup({ getSimilarByGroup: fake }) }).getExploreView({ userId: '7' });
+
+  const people = sectionOf(view, 'RECORD_PEOPLE');
+  assert.equal(people.title, '〈무빙〉 속 류승룡의 다른 작품');
+  assert.deepEqual(people.anchor, { contentId: 1, title: '무빙' });
+  assert.deepEqual(people.items.map((i) => [i.contentId, i.reason]), [[51, '류승룡 출연'], [52, '류승룡 출연'], [53, '류승룡 출연']], 'another person is left out');
+
+  const story = sectionOf(view, 'RECORD_STORY');
+  assert.equal(story.title, '〈기생충〉과 이야기가 닮은 작품', 'anchor 1 was used, so the next anchor is asked for');
+  assert.deepEqual(story.items.map((i) => [i.contentId, i.reason]), [[54, '#초능력 #가족 #비밀'], [55, '비슷한 이야기'], [56, '비슷한 이야기']]);
+
+  const genre = sectionOf(view, 'RECORD_GENRE');
+  assert.equal(genre.title, '〈무빙〉처럼 스릴러가 끌린다면', 'both anchors used -> asked again without excluded anchors');
+  assert.deepEqual(genre.items.map((i) => [i.contentId, i.reason]), [[57, '스릴러 · 액션'], [58, '스릴러 · 액션'], [59, '스릴러 · 액션']], '56 is already in STORY');
+  assert.deepEqual(calls.filter((c) => c.group === 'GENRE' && c.contentType === 'DRAMA').map((c) => c.excludeAnchorContentIds), [['1', '2'], []]);
+
+  const storyCall = calls.find((c) => c.group === 'STORY' && c.contentType === 'DRAMA');
+  assert.deepEqual(storyCall.excludeAnchorContentIds, ['1']);
+  assert.ok(['1', '2', '51', '52', '53'].every((id) => storyCall.excludeContentIds.includes(id)), 'recorded and shown contents are excluded');
+  assert.equal(storyCall.limit, 30);
+});
+
+test('stub getSimilarByGroup returns [] -> record sections EMPTY for users with records', async () => {
+  const world = makeWorld({ recorded: [1], onboarding: completed({ genreIds: [] }) });
+  const view = await service(world, { getSimilarByGroup }).getExploreView({ userId: '7' });
+  assert.equal(view.recordStatus, 'HAS_RECORDS');
+  assert.deepEqual(view.sections.slice(1, 4).map((s) => s.status), ['EMPTY', 'EMPTY', 'EMPTY']);
+});
+
+test('emotion section: newest mapped emotion, discover with the emotion genres on the user OTTs, emotion-specific title', async () => {
+  const contents = [card(1, 'DRAMA', { title: '더 글로리' }), ...[61, 62, 63].map((id) => card(id, 'DRAMA')), card(64, 'MOVIE')];
+  const discoverCalls = [];
+  const world = makeWorld({
+    contents,
+    recorded: [1],
+    onboarding: completed({ genreIds: [] }),
+    emotionRecords: [{ content_id: 1, emotion_id: 4, title: '더 글로리', content_type: 'DRAMA' }],
+  });
+  const view = await service(world, {
+    discover: async ({ contentType, params }) => {
+      discoverCalls.push({ contentType, params });
+      return contentType === 'DRAMA'
+        ? [61, 62, 63].map((id) => ({ contentId: 5000 + id, contentType, title: `C${id}`, genreIds: [80] }))
+        : [{ contentId: 5064, contentType, title: 'C64', genreIds: [80] }];
+    },
+  }).getExploreView({ userId: '7' });
+
+  const emotion = sectionOf(view, 'RECORD_EMOTION');
+  assert.equal(emotion.title, '〈더 글로리〉처럼 속이 뻥 뚫리는 작품');
+  assert.equal(emotion.titleId, 'explore.emotionCatharsis.1');
+  assert.deepEqual(emotion.items.map((i) => [i.contentId, i.ottStatus]), [[64, 'AVAILABLE'], [61, 'AVAILABLE'], [62, 'AVAILABLE'], [63, 'AVAILABLE']]);
+  const drama = discoverCalls.find((c) => c.contentType === 'DRAMA').params;
+  assert.equal(drama.with_original_language, 'ko', 'Korean titles are asked for first');
+  assert.equal(discoverCalls.filter((c) => c.contentType === 'DRAMA' && !c.params.with_original_language).length, 1, 'then any language');
+  assert.equal(drama.with_keywords, '9748|417|163119');
+  assert.equal(drama.with_genres, '80|10759');
+  assert.equal(drama.with_watch_providers, '8');
+  assert.equal(drama.watch_region, 'KR');
+  assert.equal(drama.without_genres, '16,10762,10763,10764,10767');
+  assert.equal(world.lookups.length, 0, 'provider-filtered discover results need no lookup');
+  assert.deepEqual(emotion.items[0].ottNames, ['넷플릭스'], 'one user OTT: its name is known');
+});
+
+test('home items are skipped only when enough remain; a failing section does not fail the others', async () => {
+  const contents = [71, 72, 73, 74].map((id) => card(id, 'DRAMA', { genre_ids: [6] }));
+  const contentOtt = Object.fromEntries([71, 72, 73, 74].map((id) => [id, ['1']]));
+  const world = makeWorld({ contents, contentOtt, recorded: [9] });
+  const view = await service(world, {
+    getHomeShownIds: () => ['71', '72'],
+    getSimilarByGroup: async () => { throw new Error('model broken'); },
+  }).getExploreView({ userId: '7' });
+  assert.deepEqual(sectionOf(view, 'ONBOARDING_GENRE').items.map((i) => i.contentId), [71, 72, 73, 74], 'only 2 left without home items');
+  assert.deepEqual(view.sections.slice(1, 4).map((s) => s.status), ['ERROR', 'ERROR', 'ERROR']);
+  assert.equal(sectionOf(view, 'RECORD_EMOTION').status, 'EMPTY');
+});
+
+test('similarByGroup contract: argument checks, bad rows dropped, exclusions enforced, score order', async () => {
+  const call = createSimilarByGroup({
+    async getSimilarByGroup() {
+      return [
+        { contentId: 3, score: 0.2, anchorContentId: 1, anchorTitle: '무빙', reasonDetail: null },
+        { contentId: 4, score: 0.9, anchorContentId: 1, anchorTitle: ' 무빙 ', reasonDetail: { keywords: [] } },
+        { contentId: 5, score: 2, anchorContentId: 1, anchorTitle: '무빙' },
+        { contentId: 6, score: 0.5, anchorContentId: 8, anchorTitle: '기생충' },
+        { contentId: 7, score: 0.4, anchorContentId: 1, anchorTitle: '무빙' },
+        { contentId: 1, score: 0.4, anchorContentId: 1, anchorTitle: '무빙' },
+      ];
+    },
+  });
+  const rows = await call({ userId: '7', contentType: 'DRAMA', group: 'STORY', limit: 10, excludeContentIds: ['7'], excludeAnchorContentIds: ['8'] });
+  assert.deepEqual(rows.map((r) => [r.contentId, r.anchorContentId, r.anchorTitle]), [[4, 1, '무빙'], [3, 1, '무빙']], 'IDs come back as numbers');
+  await assert.rejects(call({ userId: '7', contentType: 'DRAMA', group: 'CAST', limit: 10 }), /group must be/);
+  await assert.rejects(call({ userId: '7', contentType: 'BOTH', group: 'STORY', limit: 10 }), /contentType/);
+  await assert.rejects(call({ userId: '7', contentType: 'DRAMA', group: 'STORY', limit: 1.5 }), /limit must be an integer/);
+  assert.deepEqual(await getSimilarByGroup({ userId: 7, contentType: 'MOVIE', group: 'PEOPLE', limit: 5 }), [], 'stub');
+});
+
+test('emotion records fall back to episode records when overall_review_emotion is missing', async () => {
+  const calls = [];
+  const repository = createExploreRepository({
+    async query(sql, params) {
+      calls.push({ sql, params });
+      if (sql.includes('overall_review_emotion')) throw Object.assign(new Error('no table'), { code: 'ER_NO_SUCH_TABLE' });
+      return [[{ content_id: 1, emotion_id: 2 }]];
+    },
+  });
+  assert.deepEqual(await repository.getEmotionRecords('7'), [{ content_id: 1, emotion_id: 2 }]);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1].params, ['7', 20]);
+});
+
+// OTT lookups: request budget, background queue, one lookup per content, 429 waits.
+const ottWorld = ({ fetchProviderIds, sleep = async () => {} }) => {
+  const inserted = [];
+  const repository = {
+    async getOttProviders() { return [{ ott_id: 1, ott_name: 'Netflix' }]; },
+    async getTmdbOttMapping() { return null; },
+    async getContentOttRows() { return []; },
+    async insertContentOtt(pairs) { inserted.push(...pairs); },
+  };
+  const ott = createExploreOtt({ repository, cache: makeCache(), fetchProviderIds, sleep });
+  return { ott, inserted };
+};
+
+test('only 10 TMDB lookups run inside a request; the rest are looked up in the background and stored', async () => {
+  const fetched = [];
+  const { ott, inserted } = ottWorld({ fetchProviderIds: async ({ tmdbId }) => { fetched.push(tmdbId); return [8]; } });
+  const userOtt = await ott.resolveUserOtts(['1']);
+  const cards = Array.from({ length: 15 }, (_, i) => card(100 + i));
+  const statuses = await ott.classify(cards, userOtt, { budget: ott.createBudget() });
+
+  const counts = [...statuses.values()].reduce((acc, s) => ({ ...acc, [s.status]: (acc[s.status] || 0) + 1 }), {});
+  assert.deepEqual(counts, { AVAILABLE: 10, UNKNOWN: 5 });
+  assert.equal(fetched.length, 10, 'response waits for 10 lookups only');
+
+  await ott.drainBackground();
+  assert.equal(fetched.length, 15);
+  assert.equal(inserted.length, 15, 'background results are written to content_ott');
+  const again = await ott.classify(cards, userOtt, { budget: ott.createBudget() });
+  assert.ok([...again.values()].every((s) => s.status === 'AVAILABLE'), 'next request reads the cached results');
+  assert.equal(fetched.length, 15, 'no new lookups');
+});
+
+test('the same content is looked up once even when requests overlap', async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let fetches = 0;
+  const { ott } = ottWorld({ fetchProviderIds: async () => { fetches += 1; await gate; return [8]; } });
+  const userOtt = await ott.resolveUserOtts(['1']);
+  const first = ott.classify([card(200)], userOtt, { budget: ott.createBudget() });
+  const second = ott.classify([card(200)], userOtt, { budget: ott.createBudget() });
+  await new Promise((resolve) => setImmediate(resolve));
+  release();
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(fetches, 1);
+  assert.equal(a.get('200').status, 'AVAILABLE');
+  assert.equal(b.get('200').status, 'AVAILABLE');
+});
+
+test('TMDB 429: UNKNOWN in the request, then the background waits Retry-After and retries', async () => {
+  const waits = [];
+  let calls = 0;
+  const { ott, inserted } = ottWorld({
+    sleep: async (ms) => { waits.push(ms); },
+    fetchProviderIds: async () => {
+      calls += 1;
+      if (calls <= 2) throw Object.assign(new Error('rate limited'), { status: 429, retryAfterMs: calls === 1 ? null : 3000 });
+      return [8];
+    },
+  });
+  const userOtt = await ott.resolveUserOtts(['1']);
+  const statuses = await ott.classify([card(300)], userOtt, { budget: ott.createBudget() });
+  assert.equal(statuses.get('300').status, 'UNKNOWN', 'the request does not wait');
+  await ott.drainBackground();
+  assert.deepEqual(waits, [3000], 'background waits Retry-After');
+  assert.equal(calls, 3);
+  assert.deepEqual(inserted, [{ contentId: 300, ottId: '1' }]);
+});
+
+test('background gives up after the retry limit and caches the failure briefly', async () => {
+  let calls = 0;
+  const waits = [];
+  const { ott, inserted } = ottWorld({
+    sleep: async (ms) => { waits.push(ms); },
+    fetchProviderIds: async () => { calls += 1; throw Object.assign(new Error('rate limited'), { status: 429, retryAfterMs: 60000 }); },
+  });
+  const userOtt = await ott.resolveUserOtts(['1']);
+  await ott.classify([card(400)], userOtt, { budget: ott.createBudget() });
+  await ott.drainBackground();
+  assert.equal(calls, 4, '1 in the request + 1 background try + 2 retries');
+  assert.deepEqual(waits, [10000, 10000], 'Retry-After is capped');
+  assert.deepEqual(inserted, []);
+  const again = await ott.classify([card(400)], userOtt, { budget: ott.createBudget() });
+  assert.equal(again.get('400').status, 'UNKNOWN');
+  assert.equal(calls, 4, 'failure is cached, no immediate retry');
+});
+
+test('content_ott missing: lookups still work and nothing is stored', async () => {
+  const repository = createExploreRepository({
+    async query() { throw Object.assign(new Error('no table'), { code: 'ER_NO_SUCH_TABLE' }); },
+  });
+  assert.deepEqual(await repository.getContentOttRows(['1']), []);
+  await assert.rejects(repository.insertContentOtt([{ contentId: 1, ottId: 1 }]), /no table/, 'the caller logs and continues');
+});
+
+test('production mapping: 1796 counts as Netflix without a mapping row; OTTs without TMDB providers are not filtered on', async () => {
+  // Rows as in production tmdb_ott_provider_mapping (no 1796, no Laftel).
+  const repository = {
+    async getOttProviders() {
+      return [[1, 'Netflix'], [2, 'TVING'], [3, 'Coupang Play'], [4, 'Disney+'], [5, 'WATCHA'], [6, 'Wavve'], [7, 'Laftel'], [8, 'Apple TV+'], [9, 'Amazon Prime Video']]
+        .map(([ott_id, ott_name]) => ({ ott_id, ott_name }));
+    },
+    async getTmdbOttMapping() {
+      return [[8, 1], [97, 5], [119, 9], [337, 4], [350, 8], [356, 6], [1881, 3], [1883, 2]]
+        .map(([tmdb_provider_id, ott_id]) => ({ tmdb_provider_id, ott_id, display_name_ko: null }));
+    },
+    async getContentOttRows() { return []; },
+    async insertContentOtt() {},
+  };
+  // fetchProviderIds stands for tmdbClient.getWatchProviderIdsFromTmdb, which folds 1796 into 8.
+  const ott = createExploreOtt({ repository, cache: makeCache(), fetchProviderIds: async () => [canonicalProviderId(1796)] });
+
+  const netflix = await ott.resolveUserOtts(['1']);
+  const statuses = await ott.classify([card(500)], netflix, { budget: ott.createBudget() });
+  assert.deepEqual(statuses.get('500'), { status: 'AVAILABLE', ottNames: ['넷플릭스'] }, 'Korean name when display_name_ko is empty');
+
+  assert.equal((await ott.resolveUserOtts(['7'])).applied, false, 'Laftel only: unfiltered');
+  const mixed = await ott.resolveUserOtts(['7', '1']);
+  assert.deepEqual([mixed.applied, mixed.ottIds, mixed.tmdbProviderIds], [true, ['1'], [8]]);
+});
+
+// Provider behaviours of services/tasteScores.js (feat/tfidf-pipeline), reproduced with fakes:
+// no model file / no valid records -> []; checksum mismatch / broken JSON / DB down -> throw.
+const providerWorld = () => {
+  const contents = [card(1, 'DRAMA', { title: '무빙' }), ...[81, 82, 83, 84].map((id) => card(id))];
+  const contentOtt = Object.fromEntries([81, 82, 83, 84].map((id) => [id, ['1']]));
+  return makeWorld({ contents, recorded: [1], contentOtt, onboarding: completed({ genreIds: [] }) });
+};
+const withProvider = (world, provider) => service(world, {
+  getSimilarByGroup: createSimilarByGroup(provider, { warn: () => {} }),
+});
+
+test('provider [] (no model file, no valid records): record sections EMPTY; no records at all: RECORD_REQUIRED without a call', async () => {
+  let calls = 0;
+  const empty = { async getSimilarByGroup() { calls += 1; return []; } };
+  const view = await withProvider(providerWorld(), empty).getExploreView({ userId: '7' });
+  assert.deepEqual(view.sections.slice(1, 4).map((s) => s.status), ['EMPTY', 'EMPTY', 'EMPTY']);
+  assert.ok(calls > 0);
+
+  calls = 0;
+  const noRecords = makeWorld({ recorded: [], onboarding: completed({ genreIds: [] }) });
+  const fresh = await withProvider(noRecords, empty).getExploreView({ userId: '7' });
+  assert.deepEqual(fresh.sections.slice(1, 4).map((s) => s.status), ['RECORD_REQUIRED', 'RECORD_REQUIRED', 'RECORD_REQUIRED']);
+  assert.equal(calls, 0, 'the provider is not asked for a user without records');
+});
+
+test('provider throws (checksum mismatch, broken JSON, DB down): only that section is ERROR', async () => {
+  for (const error of [new Error('TFIDF_MODEL_CHECKSUM_MISMATCH'), new SyntaxError('Unexpected end of JSON input'), Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })]) {
+    const rows = [82, 83, 84].map((contentId, i) => ({ contentId: String(contentId), score: 0.9 - i / 10, anchorContentId: '1', anchorTitle: '무빙', reasonDetail: { keywords: ['초능력'] } }));
+    const provider = {
+      async getSimilarByGroup({ group }) {
+        if (group === 'PEOPLE') throw error;
+        return group === 'STORY' ? rows : [];
+      },
+    };
+    const view = await withProvider(providerWorld(), provider).getExploreView({ userId: '7' });
+    assert.deepEqual(view.sections.map((s) => [s.key, s.status]), [
+      ['ONBOARDING_GENRE', 'ONBOARDING_REQUIRED'], ['RECORD_PEOPLE', 'ERROR'], ['RECORD_STORY', 'OK'], ['RECORD_GENRE', 'EMPTY'], ['RECORD_EMOTION', 'EMPTY'],
+    ], error.message);
+    assert.deepEqual(view.sections[2].items.map((i) => i.contentId), [82, 83, 84], 'string IDs from the provider match DB cards');
+    assert.equal(view.sections[2].items[0].reason, '#초능력');
+  }
+});
+
+// Follow-ups from the TF-IDF local trial (docs on test/explore-tfidf-local).
+const recordWorld = () => {
+  const contents = [card(1, 'DRAMA', { title: '사랑의 불시착' }), ...[91, 92, 93, 94].map((id) => card(id))];
+  const contentOtt = Object.fromEntries([91, 92, 93, 94].map((id) => [id, ['1']]));
+  return makeWorld({ contents, recorded: [1], contentOtt, onboarding: completed({ genreIds: [] }) });
+};
+const rowsFor = (detail) => [91, 92, 93].map((contentId, i) => ({ contentId: String(contentId), score: 0.9 - i / 10, anchorContentId: '1', anchorTitle: '사랑의 불시착', reasonDetail: detail(i) }));
+
+test('GENRE title skips 휴먼·드라마/드라마 when another genre exists; STORY reasons show Korean keywords only', async () => {
+  const provider = {
+    async getSimilarByGroup({ group, contentType }) {
+      if (contentType !== 'DRAMA') return [];
+      if (group === 'GENRE') return rowsFor(() => ({ genreNames: ['드라마', '코미디'] }));
+      if (group === 'STORY') return rowsFor((i) => ({ keywords: [['based on novel or book', '첫사랑'], ['remake'], []][i] }));
+      return [];
+    },
+  };
+  const view = await service(recordWorld(), { getSimilarByGroup: createSimilarByGroup(provider, { warn: () => {} }) }).getExploreView({ userId: '7' });
+  const story = view.sections.find((s) => s.key === 'RECORD_STORY');
+  assert.deepEqual(story.items.map((i) => i.reason), ['#첫사랑', '비슷한 이야기', '비슷한 이야기']);
+
+  const genreProvider = { async getSimilarByGroup({ group, contentType }) { return group === 'GENRE' && contentType === 'DRAMA' ? rowsFor(() => ({ genreNames: ['드라마', '코미디'] })) : []; } };
+  const genreView = await service(recordWorld(), { getSimilarByGroup: createSimilarByGroup(genreProvider, { warn: () => {} }) }).getExploreView({ userId: '7' });
+  assert.equal(genreView.sections.find((s) => s.key === 'RECORD_GENRE').title, '〈사랑의 불시착〉처럼 코미디가 끌린다면');
+
+  const onlyDrama = { async getSimilarByGroup({ group, contentType }) { return group === 'GENRE' && contentType === 'DRAMA' ? rowsFor(() => ({ genreNames: ['휴먼·드라마'] })) : []; } };
+  const dramaView = await service(recordWorld(), { getSimilarByGroup: createSimilarByGroup(onlyDrama, { warn: () => {} }) }).getExploreView({ userId: '7' });
+  assert.equal(dramaView.sections.find((s) => s.key === 'RECORD_GENRE').title, '〈사랑의 불시착〉처럼 휴먼·드라마가 끌린다면', 'the broad genre is used when it is the only one');
+});
+
+test('a provider slower than the section limit makes only that section ERROR', async () => {
+  const provider = {
+    async getSimilarByGroup({ group, contentType }) {
+      if (group === 'PEOPLE') await new Promise((resolve) => { setTimeout(resolve, 200); });
+      return group === 'STORY' && contentType === 'DRAMA' ? rowsFor(() => ({ keywords: ['첫사랑'] })) : [];
+    },
+  };
+  const started = Date.now();
+  const view = await service(recordWorld(), {
+    getSimilarByGroup: createSimilarByGroup(provider, { warn: () => {} }),
+    similarityTimeoutMs: 50,
+  }).getExploreView({ userId: '7' });
+  assert.deepEqual(view.sections.slice(1, 4).map((s) => s.status), ['ERROR', 'OK', 'EMPTY']);
+  assert.ok(Date.now() - started < 1000);
+});
+
+test('prevTitleIds reach the titles: an excluded header title is replaced when another candidate exists', async () => {
+  const config = require('../config/recommendationCopy.json');
+  const twoHeaders = {
+    ...config,
+    explore: { ...config.explore, headerNoOtt: { titles: [{ id: 'explore.headerNoOtt.1', template: '{nickname}님을 위해 골랐어요' }, { id: 'explore.headerNoOtt.2', template: '{nickname}님께 추천' }] } },
+  };
+  const { createRecommendationCopy } = require('../services/recommendationCopy');
+  const view = await service(makeWorld({ onboarding: completed({ ottIds: [] }) }), { copy: createRecommendationCopy(twoHeaders, { random: () => 0 }) })
+    .getExploreView({ userId: '7', excludeTitleIds: ['explore.headerNoOtt.1'] });
+  assert.equal(view.header.titleId, 'explore.headerNoOtt.2');
+  assert.match(view.header.title, /님께 추천$/);
+});
+
+test('tfidf provider not ready, failed to initialize or not ready by status: record sections EMPTY (not ERROR), the rest unchanged', async () => {
+  const { createSimilarityProvider } = require('../services/similarByGroup');
+  const tfidf = (initialize) => ({
+    initializeProvider: initialize,
+    getSimilarByGroup: async () => { throw Object.assign(new Error('TFIDF_PROVIDER_NOT_READY'), { code: 'TFIDF_PROVIDER_NOT_READY' }); },
+  });
+  const quiet = { warn: () => {}, log: () => {} };
+  const notReady = createSimilarityProvider({ env: { SIMILARITY_PROVIDER: 'tfidf' }, providers: { stub: () => ({ getSimilarByGroup: async () => [] }), tfidf: () => tfidf(async () => {}) }, ...quiet });
+  const failed = createSimilarityProvider({ env: { SIMILARITY_PROVIDER: 'tfidf' }, providers: { stub: () => ({ getSimilarByGroup: async () => [] }), tfidf: () => tfidf(async () => { throw new Error('TFIDF_MODEL_POINTER_MISSING'); }) }, ...quiet });
+  await failed.initialize();
+  // Initialized, but getProviderStatus() says the model is missing.
+  const modelMissing = createSimilarityProvider({ env: { SIMILARITY_PROVIDER: 'tfidf' }, providers: { stub: () => ({ getSimilarByGroup: async () => [] }), tfidf: () => ({ ...tfidf(async () => {}), getProviderStatus: () => ({ ready: false, code: 'MODEL_NOT_FOUND' }) }) }, ...quiet });
+  await modelMissing.initialize();
+  for (const provider of [notReady, failed, modelMissing]) {
+    const world = makeWorld({ recorded: [1], onboarding: completed({ genreIds: [] }) });
+    const view = await service(world, { getSimilarByGroup: createSimilarByGroup(null, { resolveProvider: provider.current, warn: () => {} }) }).getExploreView({ userId: '7' });
+    assert.equal(view.recordStatus, 'HAS_RECORDS');
+    assert.deepEqual(view.sections.slice(1, 4).map((s) => s.status), ['EMPTY', 'EMPTY', 'EMPTY']);
+  }
+});
+
+// RECORD_PEOPLE: (anchor, person) groups. Anchors 1 and 2 are recorded; contents 101-112 on Netflix
+// except those listed in tving.
+const peopleWorld = (tving = []) => {
+  const ids = Array.from({ length: 12 }, (_, i) => 101 + i);
+  const contents = [card(1, 'DRAMA', { title: '무빙' }), card(2, 'DRAMA', { title: '시그널' }), ...ids.map((id) => card(id))];
+  const contentOtt = Object.fromEntries(ids.map((id) => [id, [tving.includes(id) ? '2' : '1']]));
+  return makeWorld({ contents, recorded: [1, 2], contentOtt, onboarding: completed({ genreIds: [] }) });
+};
+const person = (contentId, score, anchor, personId, personName) => ({
+  contentId: String(contentId), score, anchorContentId: String(anchor), anchorTitle: anchor === 1 ? '무빙' : '시그널', reasonDetail: { personId, personName },
+});
+const peopleProvider = (rows, calls = []) => ({
+  async getSimilarByGroup(args) {
+    calls.push(args);
+    return args.group === 'PEOPLE' && args.contentType === 'DRAMA' ? rows : [];
+  },
+});
+const peopleSection = async (rows, { tving, calls } = {}) => {
+  const view = await service(peopleWorld(tving), { getSimilarByGroup: createSimilarByGroup(peopleProvider(rows, calls), { warn: () => {} }) }).getExploreView({ userId: '7' });
+  return view.sections.find((s) => s.key === 'RECORD_PEOPLE');
+};
+
+test('RECORD_PEOPLE: a group of 3+ below a smaller top group is used; PEOPLE asks for 50, other groups 30', async () => {
+  const calls = [];
+  const people = await peopleSection([
+    person(101, 0.9, 1, 'p1', '류승룡'), // top result, alone
+    person(102, 0.6, 2, 'p2', '조진웅'), person(103, 0.5, 1, 'p3', '한효주'), person(104, 0.5, 2, 'p2', '조진웅'),
+    person(105, 0.4, 2, 'p2', '조진웅'), person(106, 0.3, 1, 'p3', '한효주'),
+  ], { calls });
+  assert.equal(people.status, 'OK');
+  assert.equal(people.title, '〈시그널〉 속 조진웅의 다른 작품');
+  assert.deepEqual(people.anchor, { contentId: 2, title: '시그널' });
+  assert.deepEqual(people.items.map((i) => [i.contentId, i.reason]), [[102, '조진웅 출연'], [104, '조진웅 출연'], [105, '조진웅 출연']]);
+  assert.deepEqual([...new Set(calls.filter((c) => c.group === 'PEOPLE').map((c) => c.limit))], [50]);
+  assert.deepEqual([...new Set(calls.filter((c) => c.group !== 'PEOPLE').map((c) => c.limit))], [30]);
+});
+
+test('RECORD_PEOPLE: highest score sum wins (ties: the better first result); no group of 3 -> INSUFFICIENT', async () => {
+  const bySum = await peopleSection([
+    person(101, 0.9, 1, 'p1', '류승룡'), person(102, 0.2, 1, 'p1', '류승룡'), person(103, 0.1, 1, 'p1', '류승룡'), // sum 1.2
+    person(104, 0.5, 2, 'p2', '조진웅'), person(105, 0.5, 2, 'p2', '조진웅'), person(106, 0.5, 2, 'p2', '조진웅'), // sum 1.5
+  ]);
+  assert.equal(bySum.title, '〈시그널〉 속 조진웅의 다른 작품');
+
+  const tie = await peopleSection([
+    person(101, 0.5, 2, 'p2', '조진웅'), person(102, 0.6, 1, 'p1', '류승룡'), person(103, 0.4, 1, 'p1', '류승룡'),
+    person(104, 0.5, 2, 'p2', '조진웅'), person(105, 0.5, 1, 'p1', '류승룡'), person(106, 0.5, 2, 'p2', '조진웅'),
+  ]);
+  assert.equal(tie.title, '〈무빙〉 속 류승룡의 다른 작품', 'same sum 1.5: 류승룡 has the better first result (0.6)');
+
+  const none = await peopleSection([
+    person(101, 0.9, 1, 'p1', '류승룡'), person(102, 0.8, 1, 'p1', '류승룡'),
+    person(103, 0.7, 2, 'p2', '조진웅'), person(104, 0.6, 2, 'p2', '조진웅'), person(105, 0.5, 1, 'p3', '한효주'),
+  ]);
+  assert.equal(none.status, 'INSUFFICIENT');
+});
+
+test('RECORD_PEOPLE: a group left short by the OTT filter gives way to the next group; its anchor is not reused', async () => {
+  const people = await peopleSection([
+    person(101, 0.9, 1, 'p1', '류승룡'), person(102, 0.9, 1, 'p1', '류승룡'), person(103, 0.9, 1, 'p1', '류승룡'),
+    person(104, 0.5, 2, 'p2', '조진웅'), person(105, 0.5, 2, 'p2', '조진웅'), person(106, 0.5, 2, 'p2', '조진웅'),
+  ], { tving: [101, 102] });
+  assert.equal(people.status, 'OK');
+  assert.equal(people.title, '〈시그널〉 속 조진웅의 다른 작품');
+
+  // The other record sections leave out the PEOPLE anchor when they can.
+  const calls = [];
+  await service(peopleWorld(), { getSimilarByGroup: createSimilarByGroup(peopleProvider([
+    person(104, 0.5, 2, 'p2', '조진웅'), person(105, 0.5, 2, 'p2', '조진웅'), person(106, 0.5, 2, 'p2', '조진웅'),
+  ], calls), { warn: () => {} }) }).getExploreView({ userId: '7' });
+  const story = calls.find((c) => c.group === 'STORY');
+  assert.deepEqual(story.excludeAnchorContentIds, ['2']);
+});
+
+// Anchor allocation: PEOPLE takes anchor 1; STORY's and GENRE's best anchor is 1 too (top 1.0),
+// their best other anchor (STORY 2, GENRE 3) tops at `otherTop`.
+const anchorProvider = (otherTop) => ({
+  async getSimilarByGroup({ group, contentType, excludeAnchorContentIds }) {
+    if (contentType !== 'DRAMA') return [];
+    if (group === 'PEOPLE') return [101, 102, 103].map((id) => person(id, 0.9, 1, 'p1', '류승룡'));
+    const detail = group === 'STORY' ? { keywords: ['첫사랑'] } : { genreNames: ['로맨스'] };
+    const rows = (ids, anchor, top) => ids.map((id, i) => ({ contentId: String(id), score: top - i / 100, anchorContentId: String(anchor), anchorTitle: ({ 1: '무빙', 2: '시그널', 3: '미생' })[anchor], reasonDetail: detail }));
+    const usedOne = excludeAnchorContentIds.map(String).includes('1');
+    if (group === 'STORY') return usedOne ? rows([107, 108, 109], 2, otherTop) : rows([104, 105, 106], 1, 1);
+    return usedOne ? rows([110, 111, 112], 3, otherTop) : rows([104, 105, 106], 1, 1);
+  },
+});
+const anchorRun = async (otherTop, options = {}) => {
+  const warnings = [];
+  const view = await service(peopleWorld(), {
+    getSimilarByGroup: createSimilarByGroup(anchorProvider(otherTop), { warn: () => {} }),
+    warn: (event, details) => warnings.push([event, details]),
+    ...options,
+  }).getExploreView({ userId: '7' });
+  const anchorOf = (key) => view.sections.find((s) => s.key === key).anchor?.contentId;
+  return { story: anchorOf('RECORD_STORY'), genre: anchorOf('RECORD_GENRE'), warnings };
+};
+
+test('anchors: reuse is off by default, so STORY and GENRE move to an unused anchor whatever its score', async () => {
+  const previous = process.env.EXPLORE_ANCHOR_REUSE_RATIO;
+  delete process.env.EXPLORE_ANCHOR_REUSE_RATIO;
+  try {
+    assert.deepEqual(await anchorRun(0.05), { story: 2, genre: 3, warnings: [] });
+    assert.deepEqual(await anchorRun(0.05, { anchorReuseRatio: '' }), { story: 2, genre: 3, warnings: [] });
+  } finally {
+    if (previous !== undefined) process.env.EXPLORE_ANCHOR_REUSE_RATIO = previous;
+  }
+});
+
+test('anchors: with a ratio, only RECORD_STORY reuses the earlier anchor below it; reuses logged as a count', async () => {
+  assert.deepEqual(await anchorRun(0.7, { anchorReuseRatio: 0.7 }), { story: 2, genre: 3, warnings: [] }, 'exactly 70%: moves');
+  const reused = await anchorRun(0.69, { anchorReuseRatio: 0.7 });
+  assert.equal(reused.story, 1, 'STORY below 70%: same anchor as PEOPLE');
+  assert.equal(reused.genre, 3, 'GENRE: the rule does not apply');
+  assert.deepEqual(reused.warnings, [['explore_anchor_reused', { count: 1 }]]);
+  assert.equal((await anchorRun(0.5, { anchorReuseRatio: '0.4' })).story, 2);
+  assert.equal((await anchorRun(0.99, { anchorReuseRatio: 1 })).story, 1, '1: moves only on a tie');
+
+  const previous = process.env.EXPLORE_ANCHOR_REUSE_RATIO;
+  process.env.EXPLORE_ANCHOR_REUSE_RATIO = '0.6';
+  try {
+    assert.equal((await anchorRun(0.55)).story, 1, 'env 0.6');
+  } finally {
+    if (previous === undefined) delete process.env.EXPLORE_ANCHOR_REUSE_RATIO; else process.env.EXPLORE_ANCHOR_REUSE_RATIO = previous;
+  }
+
+  const invalid = await anchorRun(0.05, { anchorReuseRatio: 'abc' });
+  assert.deepEqual([invalid.story, invalid.genre], [2, 3], 'invalid: off');
+  assert.deepEqual(invalid.warnings, [['explore_anchor_reuse_ratio_invalid', { fallback: 'off' }]]);
+});
