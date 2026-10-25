@@ -41,12 +41,41 @@ const createAuthRepository = (pool, { recentContentEnabled = () => process.env.R
     // Same rule as the active_email unique key, without depending on that generated column
     // (it exists in schema.sql but no migration creates it on older databases).
     userByActiveEmail: (email,db) => one('SELECT user_id FROM `user` WHERE email = ? AND deleted_at IS NULL LIMIT 1',[email],db),
-    // Login methods of a member: linked social providers, plus PHONE when a phone is registered.
+    // Login methods of a member: linked social providers, EMAIL for an email account (password and
+    // verified email), PHONE when a phone is registered. Before the email migration
+    // (email_verified_at missing) EMAIL is simply never reported.
     async loginMethods(uid,db) {
-      const rows = (await db.execute(options('SELECT provider FROM user_social_account WHERE user_id=?'),params([uid])))[0];
-      const user = await one('SELECT phone FROM `user` WHERE user_id=?',[uid],db);
-      return [...rows.map(row => row.provider), ...(user?.phone ? ['PHONE'] : [])];
+      const rows = (await (db || pool).execute(options('SELECT provider FROM user_social_account WHERE user_id=?'),params([uid])))[0];
+      let user;
+      try {
+        user = await one('SELECT phone, (password IS NOT NULL AND email_verified_at IS NOT NULL) AS email_account FROM `user` WHERE user_id=?',[uid],db);
+      } catch (error) {
+        if (error?.code !== 'ER_BAD_FIELD_ERROR') throw error;
+        user = await one('SELECT phone, 0 AS email_account FROM `user` WHERE user_id=?',[uid],db);
+      }
+      return [...rows.map(row => row.provider), ...(Number(user?.email_account) ? ['EMAIL'] : []), ...(user?.phone ? ['PHONE'] : [])];
     },
+    // Email sign-in (scripts/migrations/proposed_20261026_email_auth.sql).
+    userByEmail: (email,db,lock=false) => one('SELECT * FROM `user` WHERE email = ? AND deleted_at IS NULL ORDER BY user_id LIMIT 1' + (lock ? ' FOR UPDATE' : ''),[email],db),
+    async createEmailUser(profile, hash, db) {
+      const r = await execute('INSERT INTO `user` (name,nickname,email,email_verified_at,password,birth_date,gender) VALUES (?,?,?,UTC_TIMESTAMP(3),?,?,?)',
+        [profile.name,profile.nickname,profile.email,hash,profile.birthDate,profile.gender], db);
+      return { user_id: String(r.insertId), nickname: profile.nickname, status: 'ACTIVE' };
+    },
+    async emailChallenge(email, purpose, db) {
+      await execute('INSERT IGNORE INTO auth_email_challenge (email,purpose,code_hash,expires_at,sent_at,used) VALUES (?,?,?,UTC_TIMESTAMP(3),?,true)', [email,purpose,'',new Date(0)], db);
+      return one('SELECT * FROM auth_email_challenge WHERE email=? AND purpose=? FOR UPDATE', [email,purpose], db);
+    },
+    saveEmailChallenge: (email,purpose,hash,expiry,now,db) => execute('UPDATE auth_email_challenge SET code_hash=?,expires_at=?,sent_at=?,attempts=0,used=false WHERE email=? AND purpose=?', [hash,expiry,now,email,purpose], db),
+    emailAttempt: (email,purpose,db) => execute('UPDATE auth_email_challenge SET attempts=attempts+1 WHERE email=? AND purpose=?', [email,purpose], db),
+    useEmailChallenge: (email,purpose,db) => execute('UPDATE auth_email_challenge SET used=true WHERE email=? AND purpose=?', [email,purpose], db),
+    invalidateEmailProofs: (email,purpose,db) => execute('UPDATE auth_email_proof SET consumed=true WHERE email=? AND purpose=?', [email,purpose], db),
+    addEmailProof: (hash,email,purpose,expiry,db) => execute('INSERT INTO auth_email_proof(token_hash,email,purpose,expires_at) VALUES (?,?,?,?)', [hash,email,purpose,expiry], db),
+    emailProof: (hash,db) => one('SELECT * FROM auth_email_proof WHERE token_hash=? FOR UPDATE', [hash], db),
+    useEmailProof: (hash,db) => execute('UPDATE auth_email_proof SET consumed=true WHERE token_hash=?', [hash], db),
+    // Failed-password counter (auth_rate_limit bucket): read without counting, and clear.
+    rateState: (key,db) => one('SELECT hits,expires_at FROM auth_rate_limit WHERE bucket_hash=?', [key], db),
+    rateClear: (key,db) => execute('DELETE FROM auth_rate_limit WHERE bucket_hash=?', [key], db),
     setEmailIfEmpty: (uid,email,db) => execute("UPDATE `user` SET email=? WHERE user_id=? AND (email IS NULL OR email='') AND status='ACTIVE' AND deleted_at IS NULL",[email,uid],db),
     grant: (hash,db) => one('SELECT * FROM auth_social_grant WHERE token_hash=? FOR UPDATE',[hash],db),
     useGrant: (hash,db) => execute('UPDATE auth_social_grant SET consumed=true WHERE token_hash=?',[hash],db),

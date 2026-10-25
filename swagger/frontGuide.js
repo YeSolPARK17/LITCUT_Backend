@@ -77,6 +77,7 @@ Binge(LITCUT) 영화·드라마 감상 기록 앱의 REST API입니다. **이 �
 
 | 날짜 | 내용 |
 | --- | --- |
+| 2026-10-26 | **이메일 로그인**: \`/api/auth/email/*\` 7개(가입 인증번호 발송·확인 → 가입, 로그인, 비밀번호 재설정 3단계). 비밀번호 8자 이상 영문+숫자. 이미 가입된 이메일은 인증번호 확인 단계에서 409 \`EMAIL_ALREADY_REGISTERED\`. 5회 실패 시 429 \`LOGIN_LOCKED\`. 메일 발송 수단이 없으면 503 \`MAIL_NOT_CONFIGURED\`. 상세: docs/FRONT_EMAIL_LOGIN.md |
 | 2026-10-25 | **네이버 로그인**: \`POST /api/auth/social/naver\`에 네이버 SDK의 \`accessToken\` 전송. 흐름은 카카오와 같음. 네이버 이메일을 계정 이메일로 쓰고, 다른 회원이 쓰는 이메일이면 구글과 같은 409 \`EMAIL_ALREADY_REGISTERED\`. 상세: docs/FRONT_NAVER_LOGIN.md |
 | 2026-10-25 | **구글 로그인**: \`POST /api/auth/social/google\`에 Credential Manager의 \`idToken\` 전송. 흐름은 카카오와 같음(\`requiresSignup\` → \`/social/signup\`). 확인된 이메일이 다른 계정에 있으면 409 \`EMAIL_ALREADY_REGISTERED\` + \`existingLoginMethods\`(자동 연결 안 함). 상세: docs/FRONT_GOOGLE_LOGIN.md |
 | 2026-10-25 | **회차 러닝타임**: 상세 \`content.episodes\` 추가(통산 번호 ↔ 시즌·화, 회차별 \`runtime\` 분). 넷플릭스 남은 시간 → 현재 시간 계산용. 시즌 조회 실패·값 없음은 runtime null(\`episodeRunTime\` 참고). 영화는 기존 \`content.runtime\`. 기존 필드 변경 없음 |

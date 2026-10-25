@@ -1,6 +1,6 @@
 // Transactional fake used only in tests; production always uses MySQL.
 const createMemoryRepository = () => {
-  let state = { users:[],challenges:{},proofs:{},grants:{},social:[],sessions:{},refresh:{},rates:{} };
+  let state = { users:[],challenges:{},proofs:{},grants:{},social:[],sessions:{},refresh:{},rates:{},emailChallenges:{},emailProofs:{} };
   let tail = Promise.resolve();
   const repo = {
     get state() { return state; },
@@ -24,7 +24,19 @@ const createMemoryRepository = () => {
     async addSocial(user_id,provider,id) {if(state.social.some(s=>s.provider===provider&&(s.provider_user_id===id||String(s.user_id)===String(user_id))))throw Object.assign(new Error(),{code:'ER_DUP_ENTRY'});state.social.push({user_id,provider,provider_user_id:id});},
     async addGrant(h,provider,provider_user_id,expires_at,db,email=null) {state.grants[h]={provider,provider_user_id,email,expires_at,consumed:false};},
     async userByActiveEmail(email) {return state.users.find(u=>u.email===email&&u.status==='ACTIVE'&&!u.deleted_at)||null;},
-    async loginMethods(uid) {const user=state.users.find(u=>String(u.user_id)===String(uid));return [...state.social.filter(s=>String(s.user_id)===String(uid)).map(s=>s.provider),...(user?.phone?['PHONE']:[])];},
+    async loginMethods(uid) {const user=state.users.find(u=>String(u.user_id)===String(uid));return [...state.social.filter(s=>String(s.user_id)===String(uid)).map(s=>s.provider),...(user?.password&&user?.email_verified_at?['EMAIL']:[]),...(user?.phone?['PHONE']:[])];},
+    async userByEmail(email) {return state.users.find(u=>String(u.email||'').toLowerCase()===email.toLowerCase()&&!u.deleted_at)||null;},
+    async createEmailUser(p,password) {const u={...p,phone:null,user_id:String(state.users.length+1),password,email_verified_at:new Date(),status:'ACTIVE',deleted_at:null};state.users.push(u);return u;},
+    async emailChallenge(email,purpose) {const k=`${email}:${purpose}`;state.emailChallenges[k] ||= {email,purpose,code_hash:'',expires_at:new Date(0),sent_at:new Date(0),attempts:0,used:true};return state.emailChallenges[k];},
+    async saveEmailChallenge(email,purpose,code_hash,expires_at,sent_at) {Object.assign(state.emailChallenges[`${email}:${purpose}`],{code_hash,expires_at,sent_at,attempts:0,used:false});},
+    async emailAttempt(email,purpose) {state.emailChallenges[`${email}:${purpose}`].attempts+=1;},
+    async useEmailChallenge(email,purpose) {state.emailChallenges[`${email}:${purpose}`].used=true;},
+    async invalidateEmailProofs(email,purpose) {for(const p of Object.values(state.emailProofs))if(p.email===email&&p.purpose===purpose)p.consumed=true;},
+    async addEmailProof(token_hash,email,purpose,expires_at) {state.emailProofs[token_hash]={token_hash,email,purpose,expires_at,consumed:false};},
+    async emailProof(hash) {return state.emailProofs[hash]||null;},
+    async useEmailProof(hash) {state.emailProofs[hash].consumed=true;},
+    async rateState(key) {const r=state.rates[key];return r?{hits:r.hits,expires_at:r.expires}:null;},
+    async rateClear(key) {delete state.rates[key];},
     async setEmailIfEmpty(uid,email) {const u=state.users.find(x=>String(x.user_id)===String(uid)&&x.status==='ACTIVE'&&!x.deleted_at);if(u&&!u.email)u.email=email;},
     async grant(h) {return state.grants[h]||null;},async useGrant(h) {state.grants[h].consumed=true;},
     async addSession(session_id,user_id,expires_at) {state.sessions[session_id]={session_id,user_id,expires_at,revoked:false};},

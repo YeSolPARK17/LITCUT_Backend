@@ -20,6 +20,10 @@ const getAuthConfig = (env = process.env) => {
     proofSeconds: positive(env, 'AUTH_PROOF_TTL_SECONDS', 600, 1800),
     otpAttempts: positive(env, 'AUTH_OTP_MAX_ATTEMPTS', 5, 10),
     bcryptCost: positive(env, 'AUTH_BCRYPT_COST', 12, 15),
+    // Email sign-in (2026-10-26): code lifetime, and failed-password lock per email.
+    emailCodeSeconds: positive(env, 'AUTH_EMAIL_CODE_TTL_SECONDS', 600, 1800),
+    loginMaxFailures: positive(env, 'AUTH_LOGIN_MAX_FAILURES', 5, 20),
+    loginFailureWindowSeconds: positive(env, 'AUTH_LOGIN_FAILURE_WINDOW_SECONDS', 900, 86400),
   };
 };
 module.exports = { getAuthConfig };

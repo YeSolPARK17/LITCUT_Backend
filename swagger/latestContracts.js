@@ -47,6 +47,38 @@ module.exports = spec => {
   naverLogin.responses['409'] = { description: 'EMAIL_ALREADY_REGISTERED: 네이버 이메일을 다른 활성 회원이 사용 중. existingLoginMethods로 로그인 후 계정 연결 안내', ...json(ref('EmailConflict')) };
   naverLogin.responses['401'] = { description: 'INVALID_SOCIAL_CREDENTIAL: 토큰 무효·만료(네이버 401 resultcode 024), 결과 코드 이상, accessToken 형식 오류', ...json(ref('AuthError'), examples(['INVALID_SOCIAL_CREDENTIAL'])) };
   naverLogin.responses['503'] = { description: 'SOCIAL_NOT_CONFIGURED(서버에 NAVER_CLIENT_ID·NAVER_CLIENT_SECRET 없음) / SOCIAL_PROVIDER_UNAVAILABLE(네이버 5xx·네트워크·시간 초과). 잠시 후 다시 시도', ...json(ref('AuthError'), examples(['SOCIAL_NOT_CONFIGURED', 'SOCIAL_PROVIDER_UNAVAILABLE'])) };
+  // Email sign-in (services/authService.js email*, docs/FRONT_EMAIL_LOGIN.md).
+  schemas.LoginLocked = {
+    type: 'object', required: ['success', 'code', 'message', 'retryAfterSeconds'],
+    properties: { success: { type: 'boolean', enum: [false] }, code: { type: 'string', enum: ['LOGIN_LOCKED'] }, message: { type: 'string' }, retryAfterSeconds: { type: 'integer', description: '잠금이 풀릴 때까지 남은 초' } },
+    example: { success: false, code: 'LOGIN_LOCKED', message: 'LOGIN_LOCKED', retryAfterSeconds: 540 },
+  };
+  const emailOp = (path) => spec.paths[`/api/auth/email${path}`].post;
+  const mailError = { description: 'MAIL_NOT_CONFIGURED(메일 발송 수단 없음: 운영에서는 이메일 가입·재설정 불가) / MAIL_DELIVERY_FAILED / AUTH_NOT_CONFIGURED', ...json(ref('AuthError'), examples(['MAIL_NOT_CONFIGURED', 'MAIL_DELIVERY_FAILED'])) };
+  for (const path of ['/signup/send-code', '/password/send-code']) {
+    const op = emailOp(path);
+    op.responses['400'] = { description: 'INVALID_EMAIL', ...json(ref('AuthError'), examples(['INVALID_EMAIL'])) };
+    op.responses['429'] = { description: 'OTP_RESEND_LIMITED(재발송 간격) / RATE_LIMITED', ...json(ref('AuthError'), examples(['OTP_RESEND_LIMITED', 'RATE_LIMITED'])) };
+    op.responses['503'] = mailError;
+  }
+  emailOp('/signup/send-code').description = '이메일로 6자리 인증번호를 보냅니다. 응답은 가입 여부와 관계없이 같습니다(이미 가입된 이메일은 인증번호 확인 단계에서 409). 재발송 간격 AUTH_OTP_RESEND_SECONDS, 유효 시간은 응답 expiresIn(초).';
+  emailOp('/password/send-code').description = '비밀번호 재설정 인증번호를 보냅니다. 이메일로 가입한 계정(비밀번호 있음)일 때만 실제로 발송하고, 응답은 항상 같습니다.';
+  for (const path of ['/signup/verify-code', '/password/verify-code']) {
+    emailOp(path).responses['400'] = { description: 'INVALID_EMAIL / INVALID_CODE / INVALID_OR_EXPIRED_CODE(틀림·만료·시도 초과)', ...json(ref('AuthError'), examples(['INVALID_CODE', 'INVALID_OR_EXPIRED_CODE'])) };
+  }
+  emailOp('/signup/verify-code').description = '인증번호를 확인하고 가입용 verificationToken을 줍니다. 그 이메일을 이미 다른 활성 회원이 쓰면(소셜 가입 포함) 409 EMAIL_ALREADY_REGISTERED와 existingLoginMethods.';
+  emailOp('/signup/verify-code').responses['409'] = { description: 'EMAIL_ALREADY_REGISTERED: 이미 가입된 이메일. existingLoginMethods로 안내', ...json(ref('EmailConflict')) };
+  emailOp('/password/verify-code').description = '인증번호를 확인하고 재설정용 verificationToken을 줍니다.';
+  emailOp('/signup').description = 'verificationToken(가입용), password, passwordConfirm, nickname으로 가입합니다(201 Tokens, 이메일 인증 완료 상태). name/birthDate/gender는 선택.';
+  emailOp('/signup').responses['400'] = { description: 'INVALID_PASSWORD / PASSWORD_MISMATCH / INVALID_NICKNAME', ...json(ref('AuthError'), examples(['INVALID_PASSWORD', 'PASSWORD_MISMATCH', 'INVALID_NICKNAME'])) };
+  emailOp('/signup').responses['403'] = { description: 'EMAIL_VERIFICATION_REQUIRED: verificationToken 만료·사용됨·용도 다름', ...json(ref('AuthError'), examples(['EMAIL_VERIFICATION_REQUIRED'])) };
+  emailOp('/signup').responses['409'] = { description: 'NICKNAME_UNAVAILABLE 또는 EMAIL_ALREADY_REGISTERED(existingLoginMethods 포함)', ...json({ oneOf: [ref('AuthError'), ref('EmailConflict')] }) };
+  emailOp('/login').description = '이메일로 가입한 계정의 로그인. 이메일·비밀번호가 틀리면(가입되지 않은 이메일, 소셜 전용 계정 포함) 모두 401 INVALID_LOGIN. 같은 이메일로 AUTH_LOGIN_FAILURE_WINDOW_SECONDS(기본 900초) 안에 AUTH_LOGIN_MAX_FAILURES(기본 5)회 틀리면 그 창이 끝날 때까지 429 LOGIN_LOCKED. 성공하면 실패 횟수를 초기화합니다.';
+  emailOp('/login').responses['401'] = { description: 'INVALID_LOGIN', ...json(ref('AuthError'), examples(['INVALID_LOGIN'])) };
+  emailOp('/login').responses['429'] = { description: 'LOGIN_LOCKED(retryAfterSeconds 포함) 또는 RATE_LIMITED(IP 제한)', ...json({ oneOf: [ref('LoginLocked'), ref('AuthError')] }) };
+  emailOp('/password/reset').description = '재설정용 verificationToken과 새 비밀번호로 바꿉니다. 그 계정의 모든 세션을 해지하고 로그인 실패 횟수를 초기화합니다. 응답은 항상 success=true.';
+  emailOp('/password/reset').responses['400'] = { description: 'INVALID_PASSWORD / PASSWORD_MISMATCH', ...json(ref('AuthError'), examples(['INVALID_PASSWORD', 'PASSWORD_MISMATCH'])) };
+  emailOp('/password/reset').responses['403'] = { description: 'EMAIL_VERIFICATION_REQUIRED', ...json(ref('AuthError'), examples(['EMAIL_VERIFICATION_REQUIRED'])) };
   const googleLogin = spec.paths['/api/auth/social/google'].post;
   googleLogin.description = 'Android Credential Manager로 받은 Google ID 토큰(idToken)을 서버에서 검증합니다: Google 공개키 서명, aud(GOOGLE_WEB_CLIENT_ID·GOOGLE_ALLOWED_AUDIENCES), iss, exp. 이메일은 email_verified=true일 때만 씁니다. 연결된 활성 회원은 Tokens, 처음이면 requiresSignup=true와 socialSignupToken(이후 POST /api/auth/social/signup, 카카오와 같은 흐름). 새 Google 계정의 확인된 이메일을 다른 활성 회원이 이미 쓰면 자동으로 연결하지 않고 409 EMAIL_ALREADY_REGISTERED와 기존 로그인 방식(existingLoginMethods)을 반환합니다.';
   googleLogin.responses['401'] = { description: 'INVALID_SOCIAL_CREDENTIAL: 서명·aud·iss·만료 검증 실패 또는 idToken 형식 오류', ...json(ref('AuthError'), examples(['INVALID_SOCIAL_CREDENTIAL'])) };

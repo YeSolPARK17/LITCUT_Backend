@@ -27,8 +27,12 @@ const profileUser = user => ({
 // active member already uses gets 409 EMAIL_ALREADY_REGISTERED (no automatic linking; the member
 // signs in the existing way and links). Kakao keeps its original behaviour (email left out).
 const EMAIL_CONFLICT_PROVIDERS = new Set(['GOOGLE','NAVER']);
-const LOGIN_METHOD_ORDER = ['KAKAO','NAVER','GOOGLE','PHONE'];
-const createAuthService = ({ repository: repo, config, sms, verifier, clock = () => new Date() }) => {
+const LOGIN_METHOD_ORDER = ['KAKAO','NAVER','GOOGLE','EMAIL','PHONE'];
+// Email sign-in purposes (auth_email_challenge/auth_email_proof).
+const EMAIL_PURPOSES = ['SIGNUP','RESET'];
+// An email account: has a password and a verified email (phone-era password accounts are not).
+const emailAccount = user => active(user) && user.email_verified_at && /^\$2[aby]\$\d\d\$/.test(user.password || '');
+const createAuthService = ({ repository: repo, config, sms, mail = () => { fail(503,'MAIL_NOT_CONFIGURED'); }, verifier, clock = () => new Date() }) => {
   const expiry = seconds => new Date(clock().getTime() + seconds * 1000);
   const otpHash = (phone, purpose, code) => crypto.createHmac('sha256', config.otpSecret).update(`${purpose}:${phone}:${code}`).digest('hex');
   const proof = async (raw, phone, purpose, db) => {
@@ -56,15 +60,27 @@ const createAuthService = ({ repository: repo, config, sms, verifier, clock = ()
     }
     return email;
   };
-  // The caller proved ownership of this email through the provider, so the existing account's
-  // login methods are shown to guide sign-in (never the account itself).
+  // The caller proved ownership of this email (through the provider, or an email code), so the
+  // existing account's login methods are shown to guide sign-in (never the account itself).
+  const existingMethods = async (uid, db) => {
+    const methods = new Set(await repo.loginMethods(uid,db));
+    return LOGIN_METHOD_ORDER.filter(m => methods.has(m));
+  };
   const emailConflict = async (provider, email, db) => {
     if (!EMAIL_CONFLICT_PROVIDERS.has(provider) || !email) return;
     const owner = await repo.userByActiveEmail(email,db);
     if (!owner) return;
-    const methods = new Set(await repo.loginMethods(owner.user_id,db));
-    fail(409,'EMAIL_ALREADY_REGISTERED',{ existingLoginMethods:LOGIN_METHOD_ORDER.filter(m => methods.has(m)) });
+    fail(409,'EMAIL_ALREADY_REGISTERED',{ existingLoginMethods:await existingMethods(owner.user_id,db) });
   };
+  const emailCodeHash = (email, purpose, code) => crypto.createHmac('sha256', config.otpSecret).update(`email:${purpose}:${email}:${code}`).digest('hex');
+  const emailProof = async (raw, purpose, db) => {
+    const hash = digest(v.token(raw));
+    const row = await repo.emailProof(hash, db);
+    if (!row || row.consumed || row.purpose !== purpose || new Date(row.expires_at) <= clock()) fail(403, 'EMAIL_VERIFICATION_REQUIRED');
+    await repo.useEmailProof(hash, db);
+    return row.email;
+  };
+  const failureKey = email => crypto.createHmac('sha256',config.otpSecret).update(`email-login-fail:${email}`).digest('hex');
   const tokens = async (user, db, existing) => {
     const sessionId = existing?.session_id || crypto.randomUUID();
     const expires = existing?.expires_at || expiry(config.refreshSeconds);
@@ -245,6 +261,102 @@ const createAuthService = ({ repository: repo, config, sms, verifier, clock = ()
       return result;
     },
     async logout(user) { await repo.revokeSession(user.sessionId); return { success:true }; },
+    // Email sign-in (docs/FRONT_EMAIL_LOGIN.md). Codes go by mail; the response never says whether
+    // the address is registered. SIGNUP codes go to any address, RESET codes only to email accounts.
+    async emailSendCode(body, purpose) {
+      if (!EMAIL_PURPOSES.includes(purpose)) fail(400,'INVALID_PURPOSE');
+      const email = v.email(body.email);
+      await service.rate(`email-send-${purpose}`,email,5,3600);
+      const provider = mail(); // resolve before DB mutation: without a provider nothing is stored
+      await repo.transaction(async db => {
+        const previous = await repo.emailChallenge(email,purpose,db);
+        if (clock() - new Date(previous.sent_at) < config.resendSeconds*1000) fail(429,'OTP_RESEND_LIMITED');
+        if (purpose === 'RESET' && !emailAccount(await repo.userByEmail(email,db))) return;
+        const code = String(crypto.randomInt(0,1000000)).padStart(6,'0');
+        await repo.invalidateEmailProofs(email,purpose,db);
+        await repo.saveEmailChallenge(email,purpose,emailCodeHash(email,purpose,code),expiry(config.emailCodeSeconds),clock(),db);
+        try { await provider.sendVerificationCode({ email,code,purpose }); }
+        catch { fail(503,'MAIL_DELIVERY_FAILED'); }
+      });
+      return { accepted:true, expiresIn:config.emailCodeSeconds, resendAfter:config.resendSeconds };
+    },
+    async emailVerifyCode(body, purpose) {
+      if (!EMAIL_PURPOSES.includes(purpose)) fail(400,'INVALID_PURPOSE');
+      const email = v.email(body.email);
+      if (typeof body.code !== 'string' || !/^\d{6}$/.test(body.code)) fail(400,'INVALID_CODE');
+      await service.rate(`email-verify-${purpose}`,email,20,900);
+      const result = await repo.transaction(async db => {
+        const row = await repo.emailChallenge(email,purpose,db);
+        if (row.used || new Date(row.expires_at) <= clock() || row.attempts >= config.otpAttempts) return null;
+        await repo.emailAttempt(email,purpose,db);
+        const expected = Buffer.from(emailCodeHash(email,purpose,body.code),'hex');
+        const stored = Buffer.from(row.code_hash || '','hex');
+        if (stored.length !== expected.length || !crypto.timingSafeEqual(stored,expected)) return null;
+        await repo.useEmailChallenge(email,purpose,db);
+        if (purpose === 'SIGNUP') {
+          // Ownership is proven now: an address already in use gets the existing login methods.
+          const owner = await repo.userByActiveEmail(email,db);
+          if (owner) return { conflict:await existingMethods(owner.user_id,db) };
+        }
+        const verificationToken = randomToken();
+        await repo.addEmailProof(digest(verificationToken),email,purpose,expiry(config.proofSeconds),db);
+        return { verificationToken,expiresIn:config.proofSeconds };
+      });
+      // Thrown after commit so failed attempts stay counted and the used code stays used.
+      if (!result) fail(400,'INVALID_OR_EXPIRED_CODE');
+      if (result.conflict) fail(409,'EMAIL_ALREADY_REGISTERED',{ existingLoginMethods:result.conflict });
+      return result;
+    },
+    async emailSignup(body) {
+      const profile = v.signupProfile(body,clock());
+      const password = v.emailPassword(body.password,body.passwordConfirm);
+      const hash = await bcrypt.hash(password,config.bcryptCost);
+      return repo.transaction(async db => {
+        const email = await emailProof(body.verificationToken,'SIGNUP',db);
+        const owner = await repo.userByActiveEmail(email,db);
+        if (owner) fail(409,'EMAIL_ALREADY_REGISTERED',{ existingLoginMethods:await existingMethods(owner.user_id,db) });
+        if (await repo.userByNickname(profile.nickname,db)) fail(409,'NICKNAME_UNAVAILABLE');
+        const user = await repo.createEmailUser({ ...profile,email },hash,db);
+        return tokens(user,db);
+      });
+    },
+    async emailLogin(body) {
+      const email = v.email(body.email);
+      if (typeof body.password !== 'string' || !body.password || Buffer.byteLength(body.password) > 72) fail(401,'INVALID_LOGIN');
+      // Failed passwords per address: at the limit the address is locked until the window ends,
+      // whether or not it is registered (no account enumeration).
+      const key = failureKey(email);
+      const failures = await repo.rateState(key);
+      if (failures && new Date(failures.expires_at) > clock() && failures.hits >= config.loginMaxFailures) {
+        fail(429,'LOGIN_LOCKED',{ retryAfterSeconds:Math.max(1,Math.ceil((new Date(failures.expires_at) - clock())/1000)) });
+      }
+      const result = await repo.transaction(async db => {
+        const user = await repo.userByEmail(email,db,true);
+        const hash = emailAccount(user) ? user.password : null;
+        // Dummy work for unknown addresses keeps the timing close (fresh salt, no fixed hash).
+        const verified = hash ? await bcrypt.compare(body.password,hash) : (await bcrypt.hash(body.password,config.bcryptCost),false);
+        return verified ? tokens(user,db) : null;
+      });
+      if (!result) {
+        await repo.rate(key,config.loginMaxFailures,config.loginFailureWindowSeconds,clock());
+        fail(401,'INVALID_LOGIN');
+      }
+      await repo.rateClear(key);
+      return result;
+    },
+    async emailResetPassword(body) {
+      const password = v.emailPassword(body.password,body.passwordConfirm);
+      const hash = await bcrypt.hash(password,config.bcryptCost);
+      const email = await repo.transaction(async db => {
+        const address = await emailProof(body.verificationToken,'RESET',db);
+        const user = await repo.userByEmail(address,db,true);
+        if (emailAccount(user)) { await repo.password(user.user_id,hash,db); await repo.revokeUser(user.user_id,db); }
+        await repo.invalidateEmailProofs(address,'RESET',db);
+        return address;
+      });
+      await repo.rateClear(failureKey(email));
+      return { success:true };
+    },
     async resetPassword(body) {
       const phone = v.phone(body.phone);
       const password = v.password(body.password,body.passwordConfirm);

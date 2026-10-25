@@ -14,7 +14,17 @@
 > - 오류 구분: 네이버 401·4xx·결과 코드 이상은 401, 5xx·네트워크·시간 초과·JSON 오류는 503.
 > - 환경 변수는 기존 `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`이다. DB 변경은 없다(provider 목록에 `NAVER` 이미 있음).
 > - Android 전달: [FRONT_NAVER_LOGIN.md](FRONT_NAVER_LOGIN.md).
-> - 계정 연결 API(3.2)는 네이버 다음 단계다.
+> - 계정 연결 API(3.2)는 이메일 다음, 마지막 단계다.
+>
+> **3단계 이메일 (2026-10-26 구현):** 정한 것은 다음과 같다.
+> - `/api/auth/email/*` 7개 경로. 인증번호 6자리 메일 확인이 먼저이고 그다음 가입한다(결정 5·6의 (a)). 미인증 계정은 생기지 않는다.
+> - 비밀번호는 bcrypt, 8자 이상 영문+숫자(이메일 계정 전용 규칙. 기존 휴대폰 비밀번호 규칙은 그대로).
+> - 이미 쓰는 이메일은 인증번호 확인 단계에서 409 `EMAIL_ALREADY_REGISTERED` + `existingLoginMethods`(`EMAIL` 추가)를 준다. 발송 응답은 모두 같다(가입 여부 노출 없음).
+> - 로그인 실패 제한: 이메일 HMAC 기준, `AUTH_LOGIN_FAILURE_WINDOW_SECONDS`(900) 안에 `AUTH_LOGIN_MAX_FAILURES`(5)회 틀리면 창이 끝날 때까지 429 `LOGIN_LOCKED`. 기존 `auth_rate_limit` 테이블을 재사용해서 `auth_login_failure` 테이블은 만들지 않았다.
+> - 재설정은 이메일 계정만 대상이다. 끝나면 모든 세션을 해지하고 실패 횟수를 초기화한다.
+> - 메일은 `services/mail/mailProvider.js` 인터페이스로 보낸다. 개발용 log만 있고, 그 밖에는 503 `MAIL_NOT_CONFIGURED`(이메일 가입·재설정 불가, 기존 이메일 계정 로그인은 가능).
+> - DB 변경은 제안만 했다: `scripts/migrations/proposed_20261026_email_auth.sql`(`user.email_verified_at`, `auth_email_challenge`, `auth_email_proof`). 링크 방식 `auth_email_action` 대신 인증번호 방식 테이블로 바꿨다.
+> - Android 전달: [FRONT_EMAIL_LOGIN.md](FRONT_EMAIL_LOGIN.md). 배포 절차: [DEPLOY_AUTH_EXPANSION.md](DEPLOY_AUTH_EXPANSION.md).
 
 ## 0. 작업 범위와 조사 기준
 

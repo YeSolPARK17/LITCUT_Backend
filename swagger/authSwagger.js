@@ -5,6 +5,8 @@ const phone = { type:'string',pattern:'^010[0-9]{8}$',description:'숫자만 사
 const password = { type:'string',format:'password',minLength:10,writeOnly:true,description:'영문자·숫자·특수문자를 포함한 10자 이상 문자열. UTF-8 기준 최대 72바이트입니다.' };
 const token = { type:'string',writeOnly:true,description:'내부 내용을 해석하지 않고 전달하는 인증 정보. 로그에 남기지 마세요.' };
 const profile = { name:string,nickname:{type:'string',maxLength:100,description:'앞뒤 공백을 제거한 1~100자 문자열이며 제어 문자는 허용하지 않습니다. 탈퇴 계정용 접두어인 deleted_로 시작할 수 없습니다(대소문자 구분 없음). 위반하면 400 INVALID_NICKNAME을 반환합니다.'},phone,verificationToken:token,birthDate:{type:'string',format:'date'},gender:{type:'string',enum:['MALE','FEMALE','OTHER','UNSPECIFIED']} };
+const email = { type:'string',format:'email',maxLength:254,description:'앞뒤 공백 제거·소문자로 처리합니다. 형식 오류는 400 INVALID_EMAIL' };
+const emailPassword = { type:'string',format:'password',minLength:8,writeOnly:true,description:'8자 이상, 영문과 숫자 포함. UTF-8 기준 최대 72바이트. 위반은 400 INVALID_PASSWORD, 확인 불일치는 400 PASSWORD_MISMATCH' };
 const optionalProfile = { nickname:profile.nickname,name:{...string,nullable:true},birthDate:{...profile.birthDate,nullable:true},gender:{...profile.gender,nullable:true} };
 const schemas = {
   Phone:object({phone}), VerifyPhone:object({phone,code:{type:'string',pattern:'^[0-9]{6}$',writeOnly:true}}),
@@ -12,6 +14,9 @@ const schemas = {
   Reset:object({phone,verificationToken:token,password,passwordConfirm:password}), Refresh:object({refreshToken:token}),
   SocialAccess:object({accessToken:token}),SocialId:object({idToken:token}),
   PhoneLogin:object({phone,verificationToken:token}),
+  EmailAddress:object({email}), EmailVerify:object({email,code:{type:'string',pattern:'^[0-9]{6}$',writeOnly:true}}),
+  EmailLogin:object({email,password:{type:'string',format:'password',writeOnly:true}}),
+  EmailReset:object({verificationToken:token,password:emailPassword,passwordConfirm:emailPassword}),
   PhoneSignup:object({...optionalProfile,phoneSignupToken:token},['nickname','phoneSignupToken']),
   SocialSignup:object({...optionalProfile,socialSignupToken:token},['nickname','socialSignupToken']),SocialLink:object({phone,verificationToken:token,socialSignupToken:token}),
   User:object({id:{type:'string'},nickname:string}),
@@ -56,6 +61,14 @@ for (const path of ['/signup','/login','/password/send-code','/password/verify-c
 add('/social/link/send-code','계정 연결용 인증번호 별도 발송','Phone','Delivery',true);
 add('/social/link/verify-code','계정 연결용 휴대전화 인증','VerifyPhone','Verification',true);
 add('/social/link','인증된 소셜 계정을 내 계정에 연결','SocialLink','Success',true);
+schemas.EmailSignup = object({ nickname:{type:'string',maxLength:100},name:{type:'string',nullable:true},birthDate:{type:'string',format:'date',nullable:true},gender:{type:'string',enum:['MALE','FEMALE','OTHER','UNSPECIFIED'],nullable:true},verificationToken:token,password:emailPassword,passwordConfirm:emailPassword },['nickname','verificationToken','password','passwordConfirm']);
+add('/email/signup/send-code','이메일 가입 인증번호 발송','EmailAddress','Delivery');
+add('/email/signup/verify-code','이메일 가입 인증번호 확인','EmailVerify','Verification');
+add('/email/signup','이메일 회원가입 완료','EmailSignup','Tokens',false,true);
+add('/email/login','이메일 로그인','EmailLogin','Tokens');
+add('/email/password/send-code','이메일 비밀번호 재설정 인증번호 발송','EmailAddress','Delivery');
+add('/email/password/verify-code','이메일 비밀번호 재설정 인증번호 확인','EmailVerify','Verification');
+add('/email/password/reset','이메일 비밀번호 재설정(모든 세션 해지)','EmailReset','Success');
 paths['/api/auth/check-nickname']={get:{tags:['인증·회원'],summary:'닉네임 중복 확인',parameters:[{name:'nickname',in:'query',required:true,schema:{type:'string',maxLength:100,description:'앞뒤 공백을 제거한 1~100자 문자열이며 제어 문자는 허용하지 않습니다. 탈퇴 계정용 접두어인 deleted_로 시작할 수 없습니다(대소문자 구분 없음). 위반하면 400 INVALID_NICKNAME을 반환합니다.'}}],responses:{200:{description:'닉네임 사용 가능 여부',content:{'application/json':{schema:ref('Available')}}},400:{description:'예약된 deleted_ 접두어 등 닉네임 규칙 위반(INVALID_NICKNAME)'},429:{description:'요청 횟수 제한 초과'}}}};
 schemas.ProfileUpdate = {
   type:'object',additionalProperties:false,minProperties:1,
