@@ -4,6 +4,7 @@ const { parse } = require('csv-parse/sync');
 const homeRepository = require('../repositories/homeRepository');
 const pool = require('../config/db');
 const { fail } = require('../utils/authError');
+const { matchesGenres } = require('./chatGenres');
 const defaultCsv = path.join(__dirname,'../recommendation/output/user_personalized_recommendations.csv');
 
 const readAlgorithmRows = async (filename) => {
@@ -50,7 +51,7 @@ const createChatRecommendationService = ({repository=homeRepository,db=pool,read
     return items.filter(item=>{
       if(seen.has(item.contentId))return false;seen.add(item.contentId);
       const text=`${item.title} ${item.genres}`.toLocaleLowerCase();
-      return (!intent.genres.length||intent.genres.some(g=>String(item.genres).toLocaleLowerCase().includes(g.toLocaleLowerCase()))) &&
+      return matchesGenres(item.genres,intent.genres) &&
         (!intent.keywords.length||intent.keywords.some(k=>text.includes(k.toLocaleLowerCase())));
     }).slice(0,limit);
   },
