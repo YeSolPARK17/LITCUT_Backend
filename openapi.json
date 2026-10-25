@@ -4859,7 +4859,7 @@
             }
           },
           "503": {
-            "description": "SOCIAL_NOT_CONFIGURED(서버에 NAVER_CLIENT_ID·NAVER_CLIENT_SECRET 없음) / SOCIAL_PROVIDER_UNAVAILABLE(네이버 5xx·네트워크·시간 초과). 잠시 후 다시 시도",
+            "description": "SOCIAL_NOT_CONFIGURED(서버에 NAVER_CLIENT_ID 없음) / SOCIAL_PROVIDER_UNAVAILABLE(네이버 5xx·네트워크·시간 초과). 잠시 후 다시 시도",
             "content": {
               "application/json": {
                 "schema": {
@@ -11603,6 +11603,7 @@
                 "KAKAO",
                 "NAVER",
                 "GOOGLE",
+                "EMAIL",
                 "PHONE"
               ]
             },

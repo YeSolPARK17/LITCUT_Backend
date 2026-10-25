@@ -148,18 +148,18 @@ rm /tmp/email_auth.sql
 | `GOOGLE_WEB_CLIENT_ID` | 구글 쓰려면 필수 | 구글 콘솔의 **웹** OAuth 클라이언트 ID(Android `serverClientId`와 같은 값) |
 | `GOOGLE_ALLOWED_AUDIENCES` | 선택 | 다른 클라이언트도 허용해야 할 때만, 쉼표 구분. 보통 비워 둔다 |
 | `NAVER_CLIENT_ID` | 네이버 쓰려면 필수 | 네이버 개발자 센터 Client ID |
-| `NAVER_CLIENT_SECRET` | 네이버 쓰려면 필수 | 네이버 Client Secret |
+| `NAVER_CLIENT_SECRET` | 넣지 않음 | 서버는 쓰지 않는다(프로필 API는 액세스 토큰만 받음). 비워 둔다 |
 | `AUTH_MAIL_PROVIDER` | 비워 둠 | 운영에서는 비워 둔다. `log`는 개발 서버 전용이다. 비어 있으면 이메일 가입·재설정은 503 `MAIL_NOT_CONFIGURED`(정책) |
 | `AUTH_EMAIL_CODE_TTL_SECONDS` | 선택 | 인증번호 유효 시간, 기본 600 |
 | `AUTH_LOGIN_MAX_FAILURES` | 선택 | 로그인 실패 허용 횟수, 기본 5 |
 | `AUTH_LOGIN_FAILURE_WINDOW_SECONDS` | 선택 | 실패를 세는 창이자 잠금 시간, 기본 900 |
 
 ```bash
-for k in GOOGLE_WEB_CLIENT_ID NAVER_CLIENT_ID NAVER_CLIENT_SECRET JWT_SECRET AUTH_OTP_SECRET; do printf '%s ' "$k"; grep -c "^$k=." .env; done
+for k in GOOGLE_WEB_CLIENT_ID NAVER_CLIENT_ID JWT_SECRET AUTH_OTP_SECRET; do printf '%s ' "$k"; grep -c "^$k=." .env; done
 grep -c '^AUTH_MAIL_PROVIDER=.' .env
 ```
 
-✅ 앞의 다섯 이름이 모두 `1`(값 있음)이고, `AUTH_MAIL_PROVIDER`는 `0`(비어 있음)이다. 값은 출력되지 않는다.
+✅ 앞의 네 이름이 모두 `1`(값 있음)이고, `AUTH_MAIL_PROVIDER`는 `0`(비어 있음)이다. 값은 출력되지 않는다.
 
 ## 4. 코드 받기와 의존성
 
@@ -206,7 +206,7 @@ curl -s localhost:3000/api-docs.json | grep -o '"/api/auth/email/[a-z/-]*"' | so
 |---|---|---|
 | `/health` | `"status":"ok"` | 5절 로그 확인 |
 | 구글 `idToken: x` | 401 `INVALID_SOCIAL_CREDENTIAL` | `SOCIAL_NOT_CONFIGURED`면 `GOOGLE_WEB_CLIENT_ID` 누락 |
-| 네이버 `accessToken: x` | 401 `INVALID_SOCIAL_CREDENTIAL`(네이버 API까지 다녀옴) | `SOCIAL_NOT_CONFIGURED`면 네이버 값 누락, `SOCIAL_PROVIDER_UNAVAILABLE`이면 서버에서 네이버 접속 불가 |
+| 네이버 `accessToken: x` | 401 `INVALID_SOCIAL_CREDENTIAL`(네이버 API까지 다녀옴) | `SOCIAL_NOT_CONFIGURED`면 `NAVER_CLIENT_ID` 누락, `SOCIAL_PROVIDER_UNAVAILABLE`이면 서버에서 네이버 접속 불가 |
 | 이메일 send-code | 503 `MAIL_NOT_CONFIGURED`(발송 수단 없음, 정책대로) | 200이면 `AUTH_MAIL_PROVIDER`가 설정돼 있음. 3절 확인 |
 | 이메일 login | 401 `INVALID_LOGIN` | 500이면 로그에서 원인 확인 |
 | Swagger | `/api/auth/email/...` 7개 | 4절 pull 확인 |

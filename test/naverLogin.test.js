@@ -7,7 +7,7 @@ const { createMemoryRepository } = require('./helpers/authMemoryRepository');
 const { getAuthConfig } = require('../config/auth');
 
 // Naver sign-in: access token -> /v1/nid/me (synthetic responses; no real Naver call).
-const ENV = { NAVER_CLIENT_ID: 'naver-client', NAVER_CLIENT_SECRET: 'naver-secret' };
+const ENV = { NAVER_CLIENT_ID: 'naver-client' };
 const response = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => (typeof body === 'function' ? body() : body) });
 const verifier = (reply, { env = ENV, calls = [] } = {}) => createProviderVerifier({
   env,
@@ -28,7 +28,7 @@ test('a valid token gives response.id and the profile email', async () => {
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url, 'https://openapi.naver.com/v1/nid/me');
   assert.equal(calls[0].options.headers.Authorization, 'Bearer AAAA.token');
-  assert.equal(calls[0].options.headers['X-Naver-Client-Id'], 'naver-client');
+  assert.deepEqual(Object.keys(calls[0].options.headers), ['Authorization'], 'only the token is sent (no client secret)');
   assert.equal(calls[0].options.redirect, 'error');
   assert.ok(calls[0].options.signal, 'request has a timeout');
 });
@@ -60,9 +60,10 @@ test('Naver down, network error, timeout or broken JSON is 503 SOCIAL_PROVIDER_U
   }
 });
 
-test('not configured is 503 before any request; malformed tokens never reach Naver', async () => {
+test('NAVER_CLIENT_ID alone is enough; without it 503 before any request; malformed tokens never reach Naver', async () => {
+  assert.equal((await verifier(ok({ id: 'a' }), { env: { NAVER_CLIENT_ID: 'I6KZ-test' } }).verify('NAVER', { accessToken: 'token' })).providerUserId, 'a');
   const calls = [];
-  for (const env of [{}, { NAVER_CLIENT_ID: 'x' }, { NAVER_CLIENT_SECRET: 'y' }]) {
+  for (const env of [{}, { NAVER_CLIENT_SECRET: 'y' }, { NAVER_CLIENT_ID: '' }]) {
     await rejectsWith(verifier(ok({ id: 'a' }), { env, calls }).verify('NAVER', { accessToken: 'token' }), 'SOCIAL_NOT_CONFIGURED');
   }
   for (const body of [{}, { accessToken: '' }, { accessToken: 'a b' }, { idToken: 'token' }, { accessToken: 'x'.repeat(8193) }, { accessToken: 7 }]) {

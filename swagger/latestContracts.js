@@ -38,7 +38,7 @@ module.exports = spec => {
       success: { type: 'boolean', enum: [false] },
       code: { type: 'string', enum: ['EMAIL_ALREADY_REGISTERED'] },
       message: { type: 'string' },
-      existingLoginMethods: { type: 'array', items: { type: 'string', enum: ['KAKAO', 'NAVER', 'GOOGLE', 'PHONE'] }, description: '그 이메일을 쓰는 기존 계정의 로그인 방식. 이 방식으로 로그인하도록 안내합니다' },
+      existingLoginMethods: { type: 'array', items: { type: 'string', enum: ['KAKAO', 'NAVER', 'GOOGLE', 'EMAIL', 'PHONE'] }, description: '그 이메일을 쓰는 기존 계정의 로그인 방식. 이 방식으로 로그인하도록 안내합니다' },
     },
     example: { success: false, code: 'EMAIL_ALREADY_REGISTERED', message: 'EMAIL_ALREADY_REGISTERED', existingLoginMethods: ['KAKAO'] },
   };
@@ -46,7 +46,7 @@ module.exports = spec => {
   naverLogin.description = '네이버 로그인 SDK가 준 accessToken을 서버에서 네이버 프로필 API(/v1/nid/me)로 검증합니다. 회원 식별은 네이버가 애플리케이션마다 따로 발급하는 response.id입니다. 네이버 프로필 이메일(제공 정보 「이메일 주소」)을 계정 이메일로 씁니다. 연결된 활성 회원은 Tokens, 처음이면 requiresSignup=true와 socialSignupToken(이후 POST /api/auth/social/signup, 카카오와 같은 흐름). 새 네이버 계정의 이메일을 다른 활성 회원이 이미 쓰면 구글과 같이 409 EMAIL_ALREADY_REGISTERED와 existingLoginMethods를 반환합니다(자동 연결 없음).';
   naverLogin.responses['409'] = { description: 'EMAIL_ALREADY_REGISTERED: 네이버 이메일을 다른 활성 회원이 사용 중. existingLoginMethods로 로그인 후 계정 연결 안내', ...json(ref('EmailConflict')) };
   naverLogin.responses['401'] = { description: 'INVALID_SOCIAL_CREDENTIAL: 토큰 무효·만료(네이버 401 resultcode 024), 결과 코드 이상, accessToken 형식 오류', ...json(ref('AuthError'), examples(['INVALID_SOCIAL_CREDENTIAL'])) };
-  naverLogin.responses['503'] = { description: 'SOCIAL_NOT_CONFIGURED(서버에 NAVER_CLIENT_ID·NAVER_CLIENT_SECRET 없음) / SOCIAL_PROVIDER_UNAVAILABLE(네이버 5xx·네트워크·시간 초과). 잠시 후 다시 시도', ...json(ref('AuthError'), examples(['SOCIAL_NOT_CONFIGURED', 'SOCIAL_PROVIDER_UNAVAILABLE'])) };
+  naverLogin.responses['503'] = { description: 'SOCIAL_NOT_CONFIGURED(서버에 NAVER_CLIENT_ID 없음) / SOCIAL_PROVIDER_UNAVAILABLE(네이버 5xx·네트워크·시간 초과). 잠시 후 다시 시도', ...json(ref('AuthError'), examples(['SOCIAL_NOT_CONFIGURED', 'SOCIAL_PROVIDER_UNAVAILABLE'])) };
   // Email sign-in (services/authService.js email*, docs/FRONT_EMAIL_LOGIN.md).
   schemas.LoginLocked = {
     type: 'object', required: ['success', 'code', 'message', 'retryAfterSeconds'],

@@ -8,12 +8,12 @@
 
 | 항목 | 어디서 | 앱에 넣는 곳 |
 |---|---|---|
-| Client ID | 네이버 개발자 센터 → 내 애플리케이션 | `local.properties` → `BuildConfig.NAVER_CLIENT_ID` |
-| Client Secret | 같은 곳 | `local.properties` → `BuildConfig.NAVER_CLIENT_SECRET` |
+| Client ID | `I6KZBmVM7joKGzFrOLKd` (네이버 개발자 센터 → 내 애플리케이션) | `local.properties` → `BuildConfig.NAVER_CLIENT_ID` |
+| Client Secret | 같은 곳(담당자가 따로 전달, 문서에 적지 않음) | `local.properties` → `BuildConfig.NAVER_CLIENT_SECRET` |
 | Client Name | 앱 이름(로그인 화면 표시용) | `BuildConfig.NAVER_CLIENT_NAME` 또는 문자열 리소스 |
 
 - 네이버 SDK는 초기화할 때 Client Secret을 요구한다. 그래서 앱에 들어가는 것은 피할 수 없다. Git에는 올리지 않는다(`local.properties`는 무시 파일).
-- 서버도 같은 값을 `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET`으로 갖는다(서버 담당).
+- 서버는 `NAVER_CLIENT_ID`만 갖는다. 서버는 액세스 토큰으로 프로필만 조회하므로 Client Secret이 필요 없다. 앱의 SDK 초기화에는 필요하다.
 - 네이버 앱 설정의 Android 패키지 이름은 `com.example.login_team`이다. **패키지 이름이 바뀌면 네이버 설정도 바꾼다.**
 - 네이버 앱이 **검수 전(개발 중)이면 멤버 관리에 등록한 테스터 계정만** 로그인된다. 다른 계정은 네이버 화면에서 실패한다.
 
@@ -71,7 +71,7 @@ Content-Type: application/json
 
 보내는 값은 `accessToken` 하나다. 이메일·이름·네이버 ID를 따로 보내지 않는다(보내도 쓰지 않음).
 - 서버는 이 토큰으로 네이버 프로필 API를 호출한다. 회원 식별은 네이버가 앱마다 따로 주는 `id`로 한다.
-- **네이버 이메일**(제공 정보 "이메일 주소")은 계정 이메일로 저장한다.
+- **네이버 이메일**(제공 정보 "이메일 주소", 필수 동의)은 계정 이메일로 저장한다. 응답에 이메일이 없으면(드문 경우) 이메일 없이 가입되고 409 확인도 하지 않는다.
 - 그 이메일을 이미 다른 회원이 쓰고 있으면 구글과 같이 **409**를 준다(4-3).
 - 네이버 계정과 카카오·구글·이메일 계정은 자동으로 합쳐지지 않는다. 기존 계정에 연결하는 기능은 다음 단계에서 추가한다.
 

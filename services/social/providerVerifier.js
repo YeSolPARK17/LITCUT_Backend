@@ -70,11 +70,11 @@ const createProviderVerifier = ({ env = process.env, http = fetch, google = new 
         return { providerUserId: String(me.id), email: verifiedKakaoEmail(me.kakao_account) };
       }
       if (provider === 'NAVER') {
-        if (!env.NAVER_CLIENT_ID || !env.NAVER_CLIENT_SECRET) fail(503, 'SOCIAL_NOT_CONFIGURED');
+        // NAVER_CLIENT_ID marks Naver sign-in as set up. The profile API takes the access token
+        // only, so the client secret is not needed on the server (2026-10-26).
+        if (!env.NAVER_CLIENT_ID) fail(503, 'SOCIAL_NOT_CONFIGURED');
         // Profile API: an invalid/expired token is HTTP 401 resultcode 024; 5xx/network is 503.
-        const me = await json('https://openapi.naver.com/v1/nid/me', {
-          ...headers, 'X-Naver-Client-Id': env.NAVER_CLIENT_ID, 'X-Naver-Client-Secret': env.NAVER_CLIENT_SECRET,
-        });
+        const me = await json('https://openapi.naver.com/v1/nid/me', headers);
         if (me?.resultcode !== '00' || typeof me.response?.id !== 'string' || !me.response.id) fail(401, 'INVALID_SOCIAL_CREDENTIAL');
         // response.id is unique per Naver application, so a token issued to another app maps to a
         // different id. The email needs the "이메일 주소" item in the app's provided information.
