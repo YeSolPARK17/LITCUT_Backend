@@ -18,14 +18,17 @@ async function embedTexts(texts, { env = process.env, fetchImpl = global.fetch }
       signal: controller.signal,
     });
     if (!response.ok) throw new OpenAiServiceError('OPENAI_EMBEDDING_FAILED', `Embedding request failed (${response.status}).`, response.status);
-    const body = await response.json();
-    const rows = body.data;
-    if (!Array.isArray(rows) || rows.length !== texts.length) throw new Error('Invalid vectors');
+    let body;
+    try { body = await response.json(); }
+    catch { throw new OpenAiServiceError('OPENAI_INVALID_RESPONSE', 'Embedding request did not produce valid vectors.'); }
+    const rows = body?.data;
+    const invalid = () => { throw new OpenAiServiceError('OPENAI_INVALID_RESPONSE', 'Embedding request did not produce valid vectors.'); };
+    if (!Array.isArray(rows) || rows.length !== texts.length || rows.some(r => !r)) invalid();
     const ordered = [...rows].sort((a, b) => a.index - b.index);
     const size = ordered[0]?.embedding?.length;
     if (!size || ordered.some((r, i) => r.index !== i || !Array.isArray(r.embedding)
       || r.embedding.length !== size || r.embedding.some((n) => !Number.isFinite(n))
-      || !r.embedding.some((n) => n !== 0))) throw new Error('Invalid vectors');
+      || !r.embedding.some((n) => n !== 0))) invalid();
     return ordered.map((r) => r.embedding);
   } catch (error) {
     if (error instanceof OpenAiServiceError) throw error;

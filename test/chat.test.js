@@ -31,7 +31,7 @@ test('SDK adapter uses environment model, Responses schema, no storage/retries/l
   for(const body of requests){assert.equal(body.model,'synthetic-model');assert.equal(body.store,false);assert.equal(body.text.format.strict,true);assert.equal(body.text.format.type,'json_schema');assert(!JSON.stringify(body).includes('synthetic-not-a-key'));assert(!body.input.includes('userId'));}
 });
 test('provider errors, malformed, incomplete and refused responses are sanitized',async()=>{
-  for(const [response,error,code]of [[null,{status:429,message:'secret'},'OPENAI_RATE_LIMITED'],[null,{status:401,message:'secret'},'OPENAI_UNAVAILABLE'],[{status:'completed',output_text:'bad-json'},null,'OPENAI_UNAVAILABLE'],[{status:'incomplete',output_text:'{}'},null,'OPENAI_INVALID_RESPONSE'],[{status:'completed',output:[]},null,'OPENAI_INVALID_RESPONSE']]){
+  for(const [response,error,code]of [[null,{status:429,message:'secret'},'OPENAI_RATE_LIMITED'],[null,{status:401,message:'secret'},'OPENAI_UNAVAILABLE'],[{status:'completed',output_text:'bad-json'},null,'OPENAI_INVALID_RESPONSE'],[{status:'incomplete',output_text:'{}'},null,'OPENAI_INVALID_RESPONSE'],[{status:'completed',output:[]},null,'OPENAI_INVALID_RESPONSE']]){
     const ai=createOpenAIChatClient({env:{OPENAI_CHAT_ENABLED:'true',OPENAI_API_KEY:'synthetic',OPENAI_TEXT_MODEL:'mock'},clientFactory:()=>({responses:{async create(){if(error)throw error;return response;}}})});
     await assert.rejects(()=>ai.understand('hi'),e=>e.code===code&&!e.message.includes('secret'));
   }

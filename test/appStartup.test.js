@@ -32,7 +32,10 @@ startServer().then((server) => {
 });
 `;
 
-const start = (mode) => execFileSync(process.execPath, ['-e', CHILD, mode], { encoding: 'utf8', timeout: 20000, env: { ...process.env, APP_ROOT: path.join(__dirname, '..') } })
+// Keep host credentials out of this isolated fixture; the child sets its fake DB config.
+const fixtureEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+  !/authorization|cookie|password|passwd|secret|token|apikey|credential|phone|birthdate|name|smscode|otp/i.test(key.replace(/[^a-z0-9]/gi, ''))));
+const start = (mode) => execFileSync(process.execPath, ['-e', CHILD, mode], { encoding: 'utf8', timeout: 20000, env: { ...fixtureEnv, APP_ROOT: path.join(__dirname, '..') } })
   .split(/\r?\n/).filter((line) => /provider|Server listening|Shutting down/.test(line));
 
 test('startup: the similarity provider is initialized before listening; SIGTERM closes it after the server', () => {

@@ -1,5 +1,7 @@
 # Chat API Spec
 
+> 이 문서의 기본 동작은 legacy 모드다. opt-in hybrid의 필드 추가/오류/배치 준비는 [FRONT_CHAT_HYBRID.md](docs/FRONT_CHAT_HYBRID.md)와 [CHAT_HYBRID_INTEGRATION.md](docs/CHAT_HYBRID_INTEGRATION.md)를 함께 본다. 요청 중 상황 계산 예외는 리뷰 대상이며 기본값은 legacy다.
+
 > **하이브리드 추천(`feat/hybrid-recommendation`) 통합 전 버전** (2026-10-25, `feature/qa-1018` 코드 기준).
 > 통합 때 바뀔 수 있는 부분은 **[통합 시 변경 가능]** 으로 표시했다. 설계·보안 경계 메모는 [docs/CHAT_API.md](docs/CHAT_API.md).
 

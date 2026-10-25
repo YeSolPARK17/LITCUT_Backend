@@ -6,6 +6,13 @@ test('Korean DB genres match English model labels and vice versa, without substr
   assert(matchesGenres('드라마, 코미디', ['Comedy']));
   assert(matchesGenres('Romance | Drama', ['로맨스']));
   assert(matchesGenres(' SF ', ['Science Fiction']));
+  assert(matchesGenres('휴먼·드라마', ['Drama']));
+  assert(matchesGenres('역사·시대극, 다큐', ['History']));
+  assert(matchesGenres('다큐', ['Documentary']));
+  assert(matchesGenres('스릴러', ['Mystery'], 'DRAMA'));
+  assert(matchesGenres('역사·시대극', ['War & Politics'], 'DRAMA'));
+  assert(matchesGenres('SF', ['Sci-Fi & Fantasy'], 'DRAMA'));
+  assert(!matchesGenres('스릴러', ['Mystery'], 'MOVIE'));
   assert(!matchesGenres('Awards', ['War']));
   assert(!matchesGenres('', ['Comedy']));
 });

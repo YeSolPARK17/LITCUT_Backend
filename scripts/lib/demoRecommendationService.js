@@ -1,7 +1,7 @@
 const { execFile } = require('node:child_process');
 const path = require('node:path');
-const { OpenAiServiceError } = require('./openAiChatService');
-const root = path.resolve(__dirname, '..');
+const { OpenAiServiceError } = require('../../services/openAiChatService');
+const root = path.resolve(__dirname, '../..');
 
 // Caller supplies ONLY the authenticated user's records loaded by the backend.
 function recommendForUser({ userId, interactions }, { env = process.env } = {}) {

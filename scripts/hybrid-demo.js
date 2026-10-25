@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
-const { recommendForUser } = require('../services/existingRecommendationService');
+const { recommendForUser } = require('../scripts/lib/demoRecommendationService');
 const { createHybridRecommender } = require('../services/hybridRecommendationService');
 const root = path.resolve(__dirname, '..');
 const port = Number(process.env.HYBRID_DEMO_PORT || 4177);
@@ -14,7 +14,7 @@ const token = randomBytes(32).toString('hex');
 const python = process.env.RECOMMENDATION_PYTHON || path.join(root, 'recommendation/.venv/bin/python');
 const features = process.env.RECOMMENDATION_FEATURE_PATH || path.join(root, 'recommendation/output/content_features.csv');
 const catalog = JSON.parse(execFileSync(python, [path.join(__dirname, 'load_demo_catalog.py'), features], { encoding: 'utf8', timeout: 30000, maxBuffer: 4 * 1024 * 1024 }));
-const run = createHybridRecommender();
+const run = createHybridRecommender({ recommend: recommendForUser });
 let busy = false;
 
 function send(res, status, value) {

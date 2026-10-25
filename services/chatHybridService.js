@@ -1,82 +1,87 @@
-const { createHybridRecommender } = require('./hybridRecommendationService');
+const { createHybridRecommender, validateIntent } = require('./hybridRecommendationService');
 const { createChatHybridRepository } = require('../repositories/chatHybridRepository');
-const { withTmdbDetails } = require('./recommendationMetadata');
+const { createPreparedChatData } = require('./chatPreparedData');
+const { extractWatchIntent, generateGroundedReply } = require('./openAiChatService');
 const { AuthError, fail } = require('../utils/authError');
 const { redactText } = require('../utils/redact');
 
-// Dedicated bounded metadata client; no raw upstream errors are logged or returned.
-function createChatMetadataClient({ env = process.env, fetchImpl = global.fetch } = {}) {
-  const cache = new Map();
-  return async function details(c) {
-    const key = `${c.contentType}:${c.tmdbId}`;
-    const hit = cache.get(key);
-    if (hit && hit.expires > Date.now()) return hit.value;
-    if (!env.TMDB_API_KEY?.trim()) fail(503, 'CHAT_TMDB_NOT_CONFIGURED');
-    const kind = c.contentType === 'MOVIE' ? 'movie' : 'tv';
-    const url = new URL(`https://api.themoviedb.org/3/${kind}/${c.tmdbId}`);
-    url.searchParams.set('api_key', env.TMDB_API_KEY);
-    url.searchParams.set('language', 'ko-KR');
-    const response = await fetchImpl(url, { signal: AbortSignal.timeout(10000) });
-    if (!response.ok) fail(502, 'CHAT_TMDB_UNAVAILABLE');
-    const d = await response.json();
-    if (String(d.id) !== c.tmdbId) fail(502, 'CHAT_TMDB_INVALID_RESPONSE');
-    const value = { source: 'TMDB', content: {
-      contentId: d.id, contentType: c.contentType, title: d.title || d.name,
-      overview: d.overview, genres: d.genres, productionCountries: d.production_countries,
-      runtime: d.runtime, episodeRunTime: d.episode_run_time,
-    } };
-    if (cache.size >= 2000) cache.delete(cache.keys().next().value);
-    cache.set(key, { value, expires: Date.now() + 12 * 60 * 60 * 1000 });
-    return value;
-  };
+function validateChatIntent(value) {
+  try { validateIntent(value); } catch { fail(502, 'OPENAI_INVALID_RESPONSE'); }
+  const bounded = (items, count, length) => Array.isArray(items) && items.length <= count
+    && items.every(s => typeof s === 'string' && s.trim() && s.length <= length);
+  if (!bounded(value.genrePreferences, 5, 80) || !bounded(value.keywords, 5, 80)
+    || !bounded(value.moodPreferences, 10, 200) || !bounded(value.avoidGenres, 10, 80)
+    || !bounded(value.mustHave, 20, 200) || !bounded(value.mustAvoid, 20, 200)
+    || !bounded(value.missingInfo, 20, 200) || !(value.clarificationQuestion === null
+      || (typeof value.clarificationQuestion === 'string' && value.clarificationQuestion.trim()
+        && value.clarificationQuestion.length <= 2000))) fail(502, 'OPENAI_INVALID_RESPONSE');
+  return { ...value, contentType: value.contentType || 'ANY' };
+}
+
+function validateExplanation(value, recommendations) {
+  if (!value || typeof value.reply !== 'string' || !value.reply.trim() || value.reply.length > 2000
+    || !Array.isArray(value.reasons) || value.reasons.length !== recommendations.length) fail(502, 'OPENAI_INVALID_RESPONSE');
+  const ids = new Set(recommendations.map(r => r.contentId));
+  const reasons = new Map();
+  for (const r of value.reasons) {
+    if (!r || !ids.has(r.contentId) || reasons.has(r.contentId) || typeof r.reason !== 'string'
+      || !r.reason.trim() || r.reason.length > 500) fail(502, 'OPENAI_INVALID_RESPONSE');
+    reasons.set(r.contentId, redactText(r.reason));
+  }
+  return { reply: redactText(value.reply), reasons };
 }
 
 function createChatHybridService({ env = process.env, repository = createChatHybridRepository(),
-  details = createChatMetadataClient({ env }), createRecommender = createHybridRecommender } = {}) {
+  prepared = createPreparedChatData({ env }), extract = extractWatchIntent,
+  explain = (args, options) => generateGroundedReply({ ...args, structured: true }, options),
+  createRecommender = createHybridRecommender } = {}) {
   const configuredLimit = Number(env.CHAT_HYBRID_CANDIDATE_LIMIT || 40);
   if (!Number.isInteger(configuredLimit) || configuredLimit < 1 || configuredLimit > 100) fail(503, 'CHAT_CONFIG_INVALID');
-  const generate = createRecommender({ env, loadCatalog: async ({ userId, rows, intent }) => {
-    const eligible = rows.filter(r => String(r.user_id) === userId
-      && ['MOVIE','DRAMA'].includes(r.recommended_type)
-      && /^\d+$/.test(String(r.recommended_tmdb_id))
-      && (!intent.contentType || intent.contentType === 'ANY' || r.recommended_type === intent.contentType));
-    const keys = [...new Map(eligible.map(r => [`${r.recommended_type}:${r.recommended_tmdb_id}`,
-      { contentType: r.recommended_type, tmdbId: String(r.recommended_tmdb_id), score: r.personalized_score }])).values()];
-    if (keys.length > 2000) fail(503,'CHAT_CATALOG_TOO_LARGE');
-    const mapped = await repository.catalog(keys);
-    const scores = new Map(keys.map(k => [`${k.contentType}:${k.tmdbId}`,k.score]));
-    const candidates = mapped.sort((a,b) => (scores.get(`${b.contentType}:${b.tmdbId}`) || 0)
-      - (scores.get(`${a.contentType}:${a.tmdbId}`) || 0)).slice(0, configuredLimit);
-    // Five concurrent requests, maximum 100 candidates. Fail closed on outages.
-    const enriched = [];
-    for (let offset = 0; offset < candidates.length; offset += 5) {
-      enriched.push(...await Promise.all(candidates.slice(offset,offset+5).map(async c => {
-        const result = await details(c);
-        const value = withTmdbDetails(c,result);
-        return { ...value, title: result.content.title || c.title };
-      })));
-    }
-    return enriched;
-  } });
+  const generate = createRecommender({ env, preparedOnly: true,
+    recommend: prepared.recommend,
+    extract: async (args, options) => validateChatIntent(await extract(args, options)),
+    // Explanation is validated and joined by internal ID after deterministic ranking.
+    reply: async () => '',
+    loadCatalog: async ({ userId, rows, intent }) => {
+      const eligible = rows.filter(r => String(r.user_id) === userId
+        && (intent.contentType === 'ANY' || r.recommended_type === intent.contentType));
+      const keys = eligible.map(r => ({ contentType: r.recommended_type,
+        tmdbId: String(r.recommended_tmdb_id), score: r.personalized_score }));
+      if (keys.length > 2000) fail(503, 'CHAT_CATALOG_TOO_LARGE');
+      const mapped = await repository.catalog(keys);
+      const scores = new Map(keys.map(k => [`${k.contentType}:${k.tmdbId}`, k.score]));
+      return prepared.enrich(mapped.sort((a, b) => (scores.get(`${b.contentType}:${b.tmdbId}`) || 0)
+        - (scores.get(`${a.contentType}:${a.tmdbId}`) || 0)).slice(0, configuredLimit));
+    },
+  });
   return {
     async chat(userId, { message, limit }) {
       try {
         const interactions = await repository.interactions(userId);
         const result = await generate({ userId, message, limit, interactions });
+        const explanation = result.recommendations.length
+          ? validateExplanation(await explain({ userMessage: message, intent: result.intent,
+            recommendations: result.recommendations }, { env }), result.recommendations) : null;
         return { ...result, success: true,
-          intent: { ...result.intent, genres: result.intent.genrePreferences || [], keywords: [] },
-          reply: redactText(result.reply),
-          recommendations: result.recommendations.map(r => ({ ...r, reason: redactText(r.reason || ''),
+          intent: { ...result.intent, contentType: result.intent.contentType || 'ANY',
+            genres: result.intent.genrePreferences, keywords: result.intent.keywords },
+          reply: explanation?.reply || redactText(result.reply),
+          recommendations: result.recommendations.map(r => ({ ...r, title: r.title.slice(0, 300),
+            algorithmReason: redactText(String(r.reason || '').slice(0, 500)),
+            reason: explanation.reasons.get(r.contentId),
             detailPath: `/api/contents/${r.contentType}/${r.contentId}/detail`, source: 'TFIDF_PROFILE' })),
           scoring: { mode: 'HYBRID', candidateLimit: configuredLimit },
         };
       } catch (error) {
         if (error instanceof AuthError) throw error;
         if (error.code === 'OPENAI_NOT_CONFIGURED') fail(503, 'OPENAI_NOT_CONFIGURED');
+        if (error.status === 429 && error.code?.startsWith('OPENAI_')) fail(503, 'OPENAI_RATE_LIMITED');
+        if (['OPENAI_INVALID_RESPONSE', 'OPENAI_INVALID_OUTPUT', 'OPENAI_EMPTY_RESPONSE'].includes(error.code)) fail(502, 'OPENAI_INVALID_RESPONSE');
         if (error.code?.startsWith('OPENAI_')) fail(502, 'OPENAI_UNAVAILABLE');
+        if (error.code === 'CHAT_CATALOG_INVALID') fail(503, error.code);
         fail(503, 'HYBRID_RECOMMENDATIONS_UNAVAILABLE');
       }
     },
   };
 }
-module.exports = { createChatHybridService, createChatMetadataClient };
+module.exports = { createChatHybridService, validateChatIntent, validateExplanation };

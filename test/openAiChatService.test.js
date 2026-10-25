@@ -16,6 +16,7 @@ const env = {
 const responseWithText = (text) => ({
   ok: true,
   json: async () => ({
+    status: 'completed',
     output: [{ type: 'message', content: [{ type: 'output_text', text }] }],
   }),
 });
@@ -114,4 +115,22 @@ test('rejects empty input before making a network request', async () => {
     (error) => error instanceof OpenAiServiceError && error.code === 'INVALID_INPUT',
   );
   assert.equal(called, false);
+});
+
+test('hybrid explanation requests strict per-work JSON with internal IDs and bounded metadata', async () => {
+  const explanation={reply:'추천해요',reasons:[{contentId:'9007199254740993',reason:'코미디라서 골랐어요.'}]};
+  let body;
+  assert.deepEqual(await generateGroundedReply({userMessage:'영화 추천',structured:true,
+    recommendations:[{contentId:'9007199254740993',title:'제목',contentType:'MOVIE',genres:'코미디',overview:'x'.repeat(2000),internalUserId:'never-send'}]},
+  {env,fetchImpl:async(_url,options)=>{body=JSON.parse(options.body);return responseWithText(JSON.stringify(explanation));}}),explanation);
+  assert.equal(body.store,false);assert.equal(body.text.format.strict,true);
+  const candidate=JSON.parse(body.input[0].content).verifiedRecommendations[0];
+  assert.equal(candidate.contentId,'9007199254740993');assert.equal(candidate.overview.length,1000);assert(!JSON.stringify(body).includes('never-send'));
+});
+test('malformed, refused and incomplete native Responses output cannot become a chat success',async()=>{
+  for(const response of [{status:'incomplete',output:[]},{status:'completed',output:[{type:'message',content:[{type:'refusal',refusal:'no'}]}]},
+    {status:'completed',output:{bad:'shape'}},{status:'completed',output:[{type:'message',content:[{type:'output_text',text:'not-json'}]}]}]) {
+    await assert.rejects(()=>generateGroundedReply({userMessage:'추천',structured:true},{env,fetchImpl:async()=>({ok:true,json:async()=>response})}),
+      e=>['OPENAI_INVALID_OUTPUT','OPENAI_EMPTY_RESPONSE','OPENAI_INVALID_RESPONSE'].includes(e.code));
+  }
 });

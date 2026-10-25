@@ -26,7 +26,8 @@ const createOpenAIChatClient = ({env=process.env,clientFactory=options=>new Open
         text:{format:{type:'json_schema',name,strict:true,schema}},
       });
       if (response.status !== 'completed' || !response.output_text) fail(502,'OPENAI_INVALID_RESPONSE');
-      return JSON.parse(response.output_text);
+      try { return JSON.parse(response.output_text); }
+      catch { fail(502,'OPENAI_INVALID_RESPONSE'); }
     } catch (error) {
       // Never propagate provider message, request, response or credential details.
       if (error.code === 'OPENAI_INVALID_RESPONSE') throw error;

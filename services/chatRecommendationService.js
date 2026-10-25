@@ -53,7 +53,7 @@ const createChatRecommendationService = ({repository=homeRepository,db=pool,read
     return items.filter(item=>{
       if(seen.has(item.contentId))return false;seen.add(item.contentId);
       const text=`${item.title} ${item.genres}`.toLocaleLowerCase();
-      return matchesGenres(item.genres,intent.genres) &&
+      return matchesGenres(item.genres,intent.genres,item.contentType) &&
         (!intent.keywords.length||intent.keywords.some(k=>text.includes(k.toLocaleLowerCase())));
     }).slice(0,limit);
   },

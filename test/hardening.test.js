@@ -11,7 +11,10 @@ const root = path.join(__dirname, '..');
 const isolated = (script, env = {}) => {
   const result = spawnSync(process.execPath, ['-e', script], {
     cwd: root, encoding: 'utf8', timeout: 15000,
-    env: { ...process.env, ...env },
+    // Host credentials/flags can be short values (e.g. "0") and cause the redactor
+    // to mask synthetic diagnostics. Only explicit fixture secrets belong here.
+    env: { ...Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+      !/authorization|cookie|password|passwd|secret|token|apikey|credential|phone|birthdate|name|smscode|otp/i.test(key.replace(/[^a-z0-9]/gi, '')))), ...env },
   });
   // Do not print child output, which may contain the synthetic leak sentinels.
   assert.equal(result.error, undefined, 'isolated check could not complete');

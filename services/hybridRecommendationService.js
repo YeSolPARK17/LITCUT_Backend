@@ -1,7 +1,8 @@
 const { createHash } = require('node:crypto');
 const { extractWatchIntent, generateGroundedReply, OpenAiServiceError } = require('./openAiChatService');
 const { embedTexts, cosineSimilarity } = require('./openAiEmbeddingService');
-const { recommendForUser } = require('./existingRecommendationService');
+const { createPreparedChatData, validVector } = require('./chatPreparedData');
+const { matchesGenres } = require('./chatGenres');
 
 const WEIGHTS = Object.freeze({ preference: 0.5, situation: 0.3, conditions: 0.2 });
 const round = (n) => Math.round(n * 10000) / 10000;
@@ -27,14 +28,23 @@ function validateIntent(intent) {
 function scoreConditions(content, intent) {
   const c = intent.conditions;
   const checks = [];
-  const add = (name, known, matched, hard) => checks.push({ name, known, matched: known && matched, hard });
+  const add = (name, known, matched, hard, source) => checks.push({ name, known, matched: known && matched, hard, ...(source ? { source } : {}) });
   if (intent.contentType && intent.contentType !== 'ANY') add('contentType', true, content.contentType === intent.contentType, true);
   const m = content.tmdbMetadata;
   const verified = m?.source === 'TMDB' && String(m.tmdbId) === content.tmdbId && m.contentType === content.contentType;
   const genresKnown = verified && Array.isArray(m.genreIds) && m.genreIds.every(Number.isInteger);
-  for (const id of [...new Set(c.requiredGenreIds)]) add(`requiredGenre:${id}`, genresKnown, genresKnown && m.genreIds.includes(id), true);
-  for (const id of [...new Set(c.excludedGenreIds)]) add(`excludedGenre:${id}`, genresKnown, genresKnown && !m.genreIds.includes(id), true);
-  for (const id of [...new Set(c.preferredGenreIds)]) add(`preferredGenre:${id}`, genresKnown, genresKnown && m.genreIds.includes(id), false);
+  const genreCheck = (id, kind, hard, excluded = false) => {
+    // TV romance/history/thriller are team-canonical genres (including keyword backfill),
+    // not raw TMDB TV genre IDs. Do not pretend they were present in a TMDB response.
+    const label = content.contentType === 'DRAMA' && ({10749:'로맨스',36:'역사·시대극',53:'스릴러'})[id];
+    const useDb = Boolean(label && content.genreSource === 'DB');
+    const known = useDb ? Boolean(content.genres?.trim()) : genresKnown;
+    const matched = useDb ? matchesGenres(content.genres, [label]) : genresKnown && m.genreIds.includes(id);
+    add(`${kind}:${id}`, known, excluded ? !matched : matched, hard, useDb ? 'DB_CANONICAL_GENRE' : 'TMDB');
+  };
+  for (const id of [...new Set(c.requiredGenreIds)]) genreCheck(id, 'requiredGenre', true);
+  for (const id of [...new Set(c.excludedGenreIds)]) genreCheck(id, 'excludedGenre', true, true);
+  for (const id of [...new Set(c.preferredGenreIds)]) genreCheck(id, 'preferredGenre', false);
   if (c.countryCodes.length) {
     const known = verified && Array.isArray(m.countryCodes) && m.countryCodes.length > 0;
     add('country', known, known && c.countryCodes.some((s) => m.countryCodes.includes(s)), true);
@@ -71,8 +81,8 @@ function validateCatalog(catalog) {
 }
 
 function createHybridRecommender({ env = process.env, fetchImpl = global.fetch,
-  recommend = recommendForUser, extract = extractWatchIntent, reply = generateGroundedReply,
-  embed = embedTexts, loadCatalog = null } = {}) {
+  recommend = createPreparedChatData({ env }).recommend, extract = extractWatchIntent, reply = generateGroundedReply,
+  embed = embedTexts, loadCatalog = null, preparedOnly = false } = {}) {
   // Public work descriptions only. User messages/vectors are never cached here.
   const cache = new Map();
   const options = { env, fetchImpl };
@@ -92,7 +102,8 @@ function createHybridRecommender({ env = process.env, fetchImpl = global.fetch,
     if (active === null) return clarify('CONDITION_REQUIRED', '영화와 드라마 중 무엇을 찾으세요? 장르나 길이 조건을 알려주셔도 좋아요.', intent);
     const rows = await recommend({ userId, interactions }, { env });
     if (!Array.isArray(rows)) invalid('Invalid model results.');
-    if (!rows.length) return clarify('PREFERENCE_PROFILE_REQUIRED', '취향 점수를 계산하려면 먼저 좋아하거나 본 작품을 기록해 주세요.', intent);
+    if (!rows.length) return clarify(interactions.length ? 'PREFERENCE_BATCH_PENDING' : 'PREFERENCE_PROFILE_REQUIRED',
+      interactions.length ? '기록의 취향 점수가 아직 준비되지 않았어요. 잠시 후 다시 시도해 주세요.' : '취향 점수를 계산하려면 먼저 좋아하거나 본 작품을 기록해 주세요.', intent);
     if (loadCatalog) {
       catalog = await loadCatalog({ userId, rows, intent });
       validateCatalog(catalog);
@@ -108,6 +119,7 @@ function createHybridRecommender({ env = process.env, fetchImpl = global.fetch,
       seen.add(key);
       const c = byKey.get(key);
       if (!c || excluded.has(key)) continue;
+      if (intent.keywords?.length && !intent.keywords.some(k => c.title.toLocaleLowerCase().includes(k.toLocaleLowerCase()))) continue;
       const condition = scoreConditions(c, intent);
       // No fabricated plot: caller must provide a DB/TMDB overview.
       if (!condition.eligible || typeof c.overview !== 'string' || !c.overview.trim()) continue;
@@ -116,14 +128,17 @@ function createHybridRecommender({ env = process.env, fetchImpl = global.fetch,
     if (!candidates.length) return { type: 'NO_RESULTS', code: 'NO_VERIFIABLE_CANDIDATES',
       reply: '현재 취향 기록과 확인 가능한 작품 정보에서 조건에 맞는 결과를 찾지 못했어요. 조건을 조정해 볼까요?', recommendations: [], intent };
     const model = env.OPENAI_EMBEDDING_MODEL || 'text-embedding-3-small';
-    const [queryVector] = await embed([intent.situationSummary.trim() || message.trim()], options);
     const vectors = new Map();
     const missing = [];
     for (const candidate of candidates) {
       candidate.hash = createHash('sha256').update(`${model}\0${candidate.text}`).digest('hex');
-      if (cache.has(candidate.hash)) vectors.set(candidate.hash, cache.get(candidate.hash));
+      const saved = candidate.c.preparedEmbedding;
+      if (saved?.model === model && saved.hash === candidate.hash && validVector(saved.vector)) vectors.set(candidate.hash, saved.vector);
+      else if (preparedOnly) throw new OpenAiServiceError('CHAT_CATALOG_INVALID', 'Prepared content embedding is missing or stale.');
+      else if (cache.has(candidate.hash)) vectors.set(candidate.hash, cache.get(candidate.hash));
       else missing.push(candidate);
     }
+    const [queryVector] = await embed([intent.situationSummary.trim() || message.trim()], options);
     for (let offset = 0; offset < missing.length; offset += 64) {
       const batch = missing.slice(offset, offset + 64);
       const embeddings = await embed(batch.map((c) => c.text), options);
@@ -134,6 +149,9 @@ function createHybridRecommender({ env = process.env, fetchImpl = global.fetch,
       });
     }
     const recommendations = candidates.map(({ c, row, condition, hash }) => {
+      if (!validVector(queryVector) || queryVector.length !== vectors.get(hash)?.length) {
+        throw new OpenAiServiceError('OPENAI_INVALID_RESPONSE', 'Query embedding dimensions do not match the prepared catalog.');
+      }
       const similarity = cosineSimilarity(queryVector, vectors.get(hash));
       return { contentId: c.contentId, tmdbId: c.tmdbId, contentType: c.contentType,
         title: c.title, overview: c.overview, posterUrl: c.posterUrl || null, genres: c.genres || '',

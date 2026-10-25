@@ -1,3 +1,5 @@
+> 운영 Chat API 통합은 [CHAT_HYBRID_INTEGRATION.md](docs/CHAT_HYBRID_INTEGRATION.md)를 우선 참고한다. 아래는 하위 LLM 도구 안내다. 운영 응답에는 구조화된 작품별 reasons 검증을 사용한다.
+
 # OpenAI LLM module handoff
 
 > 백엔드 저장소로 옮긴 문서입니다(원본: Android 저장소 `login-app-team/login-app` 커밋 `cc83b42`, `binge-backend/`). 본문의 `binge-backend/` 경로와 `cd binge-backend`는 이 저장소의 루트를 뜻합니다. 이 모듈은 아직 어떤 API에도 연결되지 않았습니다.

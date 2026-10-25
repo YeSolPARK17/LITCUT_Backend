@@ -1,7 +1,9 @@
 const pool = require('../config/db');
 const { fail } = require('../utils/authError');
+const { createContentSchema } = require('./contentSchema');
+const { genreListSql } = require('./genreListSql');
 const queryOptions = sql => ({ sql, supportBigNumbers: true, bigNumberStrings: true, timeout: 10000 });
-function createChatHybridRepository({ db = pool } = {}) {
+function createChatHybridRepository({ db = pool, schema = createContentSchema({ db }) } = {}) {
   return {
     async interactions(userId) {
       const [rows] = await db.query(queryOptions(`SELECT CAST(s.user_id AS CHAR) AS user_id,
@@ -14,12 +16,14 @@ function createChatHybridRepository({ db = pool } = {}) {
     },
     async catalog(keys) {
       const output = [];
+      if (!keys.length) return output;
+      const genres = genreListSql(await schema.get());
       for (let offset = 0; offset < keys.length; offset += 100) {
         const batch = keys.slice(offset, offset + 100);
         const where = batch.map(() => '(c.content_type=? AND c.tmdb_id=?)').join(' OR ');
         const [rows] = await db.query(queryOptions(`SELECT CAST(c.content_id AS CHAR) AS contentId,
           CAST(c.tmdb_id AS CHAR) AS tmdbId, c.content_type AS contentType,
-          c.title, c.overview, c.poster_url AS posterUrl FROM content c
+          c.title, c.overview, c.poster_url AS posterUrl, ${genres} AS genres FROM content c
           WHERE c.deleted_at IS NULL AND (${where})`), batch.flatMap(k => [k.contentType, k.tmdbId]));
         output.push(...rows);
       }

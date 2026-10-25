@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHybridRecommender, combineScores, scoreConditions } = require('../services/hybridRecommendationService');
 const { embedTexts } = require('../services/openAiEmbeddingService');
-const { recommendForUser } = require('../services/existingRecommendationService');
+const { recommendForUser } = require('../scripts/lib/demoRecommendationService');
 const { withTmdbDetails } = require('../services/recommendationMetadata');
 const intent = () => ({ contentType: 'MOVIE', situationSummary: '따뜻한 저녁', mustHave: [], mustAvoid: [],
   clarificationQuestion: null, conditions: { requiredGenreIds: [], preferredGenreIds: [], excludedGenreIds: [], countryCodes: [], maxRuntimeMinutes: null } });

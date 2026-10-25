@@ -2,7 +2,7 @@
 require('../config/env').loadEnv();
 const { execFileSync } = require('node:child_process');
 const path = require('node:path');
-const { recommendForUser } = require('../services/existingRecommendationService');
+const { recommendForUser } = require('../scripts/lib/demoRecommendationService');
 const { createHybridRecommender } = require('../services/hybridRecommendationService');
 const root = path.resolve(__dirname, '..');
 

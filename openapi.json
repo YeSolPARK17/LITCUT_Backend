@@ -6883,7 +6883,7 @@
           "챗봇"
         ],
         "summary": "JWT 인증 기반 영화·드라마 추천 대화",
-        "description": "OpenAI로 자연어 요청을 해석하고 추천 이유를 설명하며, 추천 후보는 기존 추천 시스템에서 가져옵니다. OPENAI_CHAT_ENABLED=true일 때만 실제 요청을 처리합니다. 대화 이력은 저장하지 않습니다. CHAT_RECOMMENDATION_MODE=hybrid일 때 사용자 기록 기반 TF-IDF 점수, 상황 임베딩, TMDB 조건 점수를 50/30/20으로 합산합니다. 기본값 legacy는 기존 추천을 유지합니다. hybrid 응답에는 type과 scoreBreakdown이 추가됩니다. 기록이 없으면 CLARIFICATION, 조건에 맞는 후보가 없으면 NO_RESULTS입니다. conversationId/대화 저장은 이번 버전에서 지원하지 않습니다.",
+        "description": "OpenAI로 자연어 요청을 해석하고 추천 이유를 설명하며, 추천 후보는 기존 추천 결과(legacy: 개인화 CSV → recommendation 테이블 → 시청 상태 많은 순)에서 가져옵니다. OPENAI_CHAT_ENABLED=true일 때만 실제 요청을 처리합니다. 대화 이력은 저장하지 않습니다(요청마다 독립). 사용자당 60초에 10회(서버 메모리 기준). 응답은 data로 감싸지 않습니다. 상세: CHAT_API_SPEC.md 및 docs/FRONT_CHAT_HYBRID.md. CHAT_RECOMMENDATION_MODE=hybrid일 때 배치 REAL_DB 취향 점수, 현재 메시지 임베딩 유사도, 준비된 TMDB/DB 조건 점수를 50/30/20으로 합산합니다. 기본값 legacy는 기존 추천을 유지합니다. hybrid 응답에는 type과 scoreBreakdown이 추가됩니다. Python/TMDB 조회/작품 임베딩은 요청 중 수행하지 않습니다. 배치 미준비는 503, 사용자별 점수 대기는 CLARIFICATION입니다. 기록이 없으면 CLARIFICATION, 조건에 맞는 후보가 없으면 NO_RESULTS입니다. conversationId/대화 저장은 이번 버전에서 지원하지 않습니다.",
         "security": [
           {
             "bearerAuth": []
@@ -6957,6 +6957,16 @@
               }
             }
           },
+          "409": {
+            "description": "동일 사용자의 이전 하이브리드 추천 요청이 처리 중 (CHAT_IN_PROGRESS)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "413": {
             "description": "PAYLOAD_TOO_LARGE",
             "content": {
@@ -6966,9 +6976,6 @@
                 }
               }
             }
-          },
-          "409": {
-            "description": "동일 사용자의 이전 하이브리드 추천 요청이 처리 중 (CHAT_IN_PROGRESS)"
           },
           "429": {
             "description": "CHAT_RATE_LIMITED(사용자당 60초 10회 초과)",
@@ -7001,7 +7008,7 @@
             }
           },
           "503": {
-            "description": "CHAT_DISABLED(OPENAI_CHAT_ENABLED가 true 아님), OPENAI_NOT_CONFIGURED(키·모델 없음), OPENAI_RATE_LIMITED(OpenAI 429), CHAT_BUSY(제한 대상 사용자 5000명 초과), RECOMMENDATIONS_UNAVAILABLE(추천 후보 조회 실패)",
+            "description": "CHAT_DISABLED(OPENAI_CHAT_ENABLED가 true 아님), OPENAI_NOT_CONFIGURED(키·모델 없음), OPENAI_RATE_LIMITED(OpenAI 429), CHAT_BUSY(제한 대상 사용자 5000명 초과), RECOMMENDATIONS_UNAVAILABLE(추천 후보 조회 실패), CHAT_CONFIG_INVALID, CHAT_BATCH_NOT_READY, CHAT_CATALOG_INVALID, CHAT_SCORES_INVALID, CHAT_CATALOG_TOO_LARGE, CHAT_HISTORY_TOO_LARGE, HYBRID_RECOMMENDATIONS_UNAVAILABLE. hybrid 동시 4요청 초과도 CHAT_BUSY.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7019,7 +7026,7 @@
           "챗봇"
         ],
         "summary": "JWT 인증 기반 영화·드라마 추천 대화",
-        "description": "OpenAI로 자연어 요청을 해석하고 추천 이유를 설명하며, 추천 후보는 기존 추천 시스템에서 가져옵니다. OPENAI_CHAT_ENABLED=true일 때만 실제 요청을 처리합니다. 대화 이력은 저장하지 않습니다. CHAT_RECOMMENDATION_MODE=hybrid일 때 사용자 기록 기반 TF-IDF 점수, 상황 임베딩, TMDB 조건 점수를 50/30/20으로 합산합니다. 기본값 legacy는 기존 추천을 유지합니다. hybrid 응답에는 type과 scoreBreakdown이 추가됩니다. 기록이 없으면 CLARIFICATION, 조건에 맞는 후보가 없으면 NO_RESULTS입니다. conversationId/대화 저장은 이번 버전에서 지원하지 않습니다.",
+        "description": "OpenAI로 자연어 요청을 해석하고 추천 이유를 설명하며, 추천 후보는 기존 추천 결과(legacy: 개인화 CSV → recommendation 테이블 → 시청 상태 많은 순)에서 가져옵니다. OPENAI_CHAT_ENABLED=true일 때만 실제 요청을 처리합니다. 대화 이력은 저장하지 않습니다(요청마다 독립). 사용자당 60초에 10회(서버 메모리 기준). 응답은 data로 감싸지 않습니다. 상세: CHAT_API_SPEC.md 및 docs/FRONT_CHAT_HYBRID.md. CHAT_RECOMMENDATION_MODE=hybrid일 때 배치 REAL_DB 취향 점수, 현재 메시지 임베딩 유사도, 준비된 TMDB/DB 조건 점수를 50/30/20으로 합산합니다. 기본값 legacy는 기존 추천을 유지합니다. hybrid 응답에는 type과 scoreBreakdown이 추가됩니다. Python/TMDB 조회/작품 임베딩은 요청 중 수행하지 않습니다. 배치 미준비는 503, 사용자별 점수 대기는 CLARIFICATION입니다. 기록이 없으면 CLARIFICATION, 조건에 맞는 후보가 없으면 NO_RESULTS입니다. conversationId/대화 저장은 이번 버전에서 지원하지 않습니다.",
         "security": [
           {
             "bearerAuth": []
@@ -7093,6 +7100,16 @@
               }
             }
           },
+          "409": {
+            "description": "동일 사용자의 이전 하이브리드 추천 요청이 처리 중 (CHAT_IN_PROGRESS)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "413": {
             "description": "PAYLOAD_TOO_LARGE",
             "content": {
@@ -7102,9 +7119,6 @@
                 }
               }
             }
-          },
-          "409": {
-            "description": "동일 사용자의 이전 하이브리드 추천 요청이 처리 중 (CHAT_IN_PROGRESS)"
           },
           "429": {
             "description": "CHAT_RATE_LIMITED(사용자당 60초 10회 초과)",
@@ -7137,7 +7151,7 @@
             }
           },
           "503": {
-            "description": "CHAT_DISABLED(OPENAI_CHAT_ENABLED가 true 아님), OPENAI_NOT_CONFIGURED(키·모델 없음), OPENAI_RATE_LIMITED(OpenAI 429), CHAT_BUSY(제한 대상 사용자 5000명 초과), RECOMMENDATIONS_UNAVAILABLE(추천 후보 조회 실패)",
+            "description": "CHAT_DISABLED(OPENAI_CHAT_ENABLED가 true 아님), OPENAI_NOT_CONFIGURED(키·모델 없음), OPENAI_RATE_LIMITED(OpenAI 429), CHAT_BUSY(제한 대상 사용자 5000명 초과), RECOMMENDATIONS_UNAVAILABLE(추천 후보 조회 실패), CHAT_CONFIG_INVALID, CHAT_BATCH_NOT_READY, CHAT_CATALOG_INVALID, CHAT_SCORES_INVALID, CHAT_CATALOG_TOO_LARGE, CHAT_HISTORY_TOO_LARGE, HYBRID_RECOMMENDATIONS_UNAVAILABLE. hybrid 동시 4요청 초과도 CHAT_BUSY.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9982,7 +9996,8 @@
             "type": "boolean"
           },
           "reply": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 2000
           },
           "intent": {
             "type": "object",
@@ -9998,14 +10013,18 @@
               "genres": {
                 "type": "array",
                 "items": {
-                  "type": "string"
-                }
+                  "type": "string",
+                  "maxLength": 80
+                },
+                "maxItems": 5
               },
               "keywords": {
                 "type": "array",
                 "items": {
-                  "type": "string"
-                }
+                  "type": "string",
+                  "maxLength": 80
+                },
+                "maxItems": 5
               }
             },
             "description": "legacy의 contentType/genres/keywords를 유지. hybrid는 conditions, moodPreferences, situationSummary 등 추가 필드 반환."
@@ -10019,7 +10038,8 @@
                   "type": "string"
                 },
                 "title": {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 300
                 },
                 "contentType": {
                   "type": "string",
@@ -10047,7 +10067,8 @@
                   ]
                 },
                 "reason": {
-                  "type": "string"
+                  "type": "string",
+                  "maxLength": 500
                 },
                 "tmdbId": {
                   "type": "string",
@@ -10059,6 +10080,10 @@
                 "evidence": {
                   "type": "object",
                   "description": "기존 점수, 모델 및 조건별 계산 근거"
+                },
+                "algorithmReason": {
+                  "type": "string",
+                  "description": "기존 추천 모델 근거. reason은 LLM의 작품별 한국어 설명."
                 }
               }
             }
