@@ -235,6 +235,7 @@ pm2 restart litcut-backend --update-env
 - 구글 릴리스 키·Play 앱 서명 키 SHA-1 등록, 네이버 검수 요청(출시 전).
 - 패키지 이름이 바뀌면 구글 Android 클라이언트와 네이버 앱 설정을 다시 등록한다.
 - 계정 연결 API 배포 시 이 문서에 단계를 추가한다.
+- TODO: 탈퇴 시 네이버 연동 해제(서버에서 네이버 토큰 삭제 API 호출)를 구현하게 되면, 그때 서버 `.env`에 `NAVER_CLIENT_SECRET`을 추가한다. 이 호출은 Client ID와 Secret이 함께 필요하다. 지금 로그인 검증에는 필요 없어서 넣지 않는다(3절).
 
 ## 9. 정리
 
