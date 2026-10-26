@@ -3,6 +3,9 @@
 // vote_count is written when the column exists (scripts/migrations/proposed_add_content_vote_count.sql).
 // Before that migration the insert fails with ER_BAD_FIELD_ERROR once and is retried without it;
 // the column is then not tried again for a while.
+const contentGenreLinker = require('../services/contentGenreLinker');
+
+// Newly saved contents get their genre links in the background (services/contentGenreLinker.js).
 const RETRY_VOTE_COUNT_AFTER_MS = 1000 * 60 * 10;
 let voteCountMissingUntil = 0;
 
@@ -50,6 +53,12 @@ const upsertTmdbContents = async (db, contents, { now = Date.now } = {}) => {
     voteCountMissingUntil = now() + RETRY_VOTE_COUNT_AFTER_MS;
     await db.query(buildSql(false), [contents.map((content) => toRow(content, false))]);
   }
+  // List items carry genreIds (TMDB genre_ids), details carry genres ([{ id, name }]).
+  contentGenreLinker.enqueue(contents.map((content) => ({
+    tmdbId: content.contentId,
+    contentType: content.contentType,
+    tmdbGenreIds: content.genreIds ?? content.genres,
+  })));
 };
 
 // Tests only.

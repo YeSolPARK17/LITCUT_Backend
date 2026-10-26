@@ -8,6 +8,7 @@ const { extractAgeRating } = require('./ageRating');
 const { logWarning } = require('../utils/logger');
 const { errorCode } = require('../utils/redact');
 const { hasHangul } = require('../utils/contentTitle');
+const { idsOf } = require('./contentGenreLinks');
 
 const CACHE_TTL_MS = 1000 * 60 * 60 * 12;
 // A result with a failed optional part is kept briefly so a TMDB outage is not hit on every request.
@@ -196,7 +197,9 @@ const getContentsFromTmdb = async ({ query, contentType, page, size }) => {
   });
 
   return {
-    contents: filteredResults.slice(0, size).map(toContent),
+    // genreIds: kept for the genre links of newly saved contents (services/contentGenreLinker.js);
+    // the search response is read back from the DB, so it does not carry them.
+    contents: filteredResults.slice(0, size).map((item) => ({ ...toContent(item), genreIds: idsOf(item.genre_ids) })),
     page,
     size,
     totalElements: data.total_results ?? filteredResults.length,
@@ -629,8 +632,22 @@ const getRecommendationsFromTmdb = async ({ contentType, tmdbId }) => {
   return toRecommendationContents({ path, params: { page: 1 }, items, mediaPath });
 };
 
+// Genre and keyword IDs of one title, for linking a newly saved content to its genres
+// (services/contentGenreLinker.js; same TMDB fields as scripts/backfill_tmdb_content_relations.cjs).
+const getGenreAndKeywordIdsFromTmdb = async ({ contentType, tmdbId }) => {
+  const mediaPath = mediaPathByContentType[contentType];
+  if (!mediaPath) throw new Error('contentType must be MOVIE or DRAMA.');
+  const detail = await requestTmdb(`/${mediaPath}/${tmdbId}`, { append_to_response: 'keywords' }, { timeoutMs: DETAIL_TIMEOUT_MS });
+  return {
+    genreIds: idsOf(detail?.genres),
+    // Movies: keywords.keywords, TV: keywords.results.
+    keywordIds: idsOf(detail?.keywords?.keywords || detail?.keywords?.results),
+  };
+};
+
 module.exports = {
   NON_DRAMA_TV_GENRES,
+  getGenreAndKeywordIdsFromTmdb,
   discoverFromTmdb,
   getHomeRowFromTmdb,
   getWatchProviderIdsFromTmdb,

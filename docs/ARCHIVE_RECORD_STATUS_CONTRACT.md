@@ -4,15 +4,16 @@
 
 ## 상태
 
-`archiveStatus`는 인증된 사용자 자신의 `deleted_at IS NULL`인 총평·명장면·회차 기록에서 계산한다. 삭제된 콘텐츠도 목록에서 제외한다. DB에 새 상태를 저장하거나 기존 `watch_status`를 변경하지 않는다.
+`archiveStatus`는 인증된 사용자 자신의 `deleted_at IS NULL`인 총평·명장면·회차 기록과, 총평 없이 완료한 시각(`user_content_status.completed_at`, 2026-10-26 추가)에서 계산한다. 삭제된 콘텐츠도 목록에서 제외한다. 기존 `watch_status`는 변경하지 않는다(상태 행이 없던 작품을 완료하면 새 행의 `watch_status`는 `WATCHED`). 완료 API와 규칙: [FRONT_ARCHIVE_COMPLETE.md](FRONT_ARCHIVE_COMPLETE.md).
 
 유효 기록 | archiveStatus
 --- | ---
 모두 없음 | 목록 제외
-명장면만 / 회차만 / 명장면+회차, 총평 없음 | IN_PROGRESS
-총평 존재(단독 포함) | COMPLETED
-총평 삭제 후 명장면/회차가 남음 | IN_PROGRESS
-모든 기록 삭제 | 목록 제외
+명장면만 / 회차만 / 명장면+회차, 총평 없음, 완료 처리 안 함 | IN_PROGRESS
+총평 없음 + 완료 처리함(`PUT /api/contents/{contentId}/archive-status`, completed_at) | COMPLETED
+총평 존재(단독 포함) | COMPLETED (첫 총평 때 completed_at이 비어 있으면 채움)
+총평 삭제 후 명장면/회차가 남음 | completed_at이 있으면 COMPLETED, 없으면 IN_PROGRESS
+모든 기록 삭제 | 목록 제외(completed_at도 지움)
 
 삭제 API(명장면·총평·회차 단건, `DELETE /api/contents/{contentId}/records` 작품 전체)는 삭제 직후 같은 규칙으로 계산한 상태를 응답 `archive`(`inArchive`, `archiveStatus`, 종류별 개수)에 담는다(2026-10-21). 상태는 여전히 저장하지 않는다.
 
@@ -28,7 +29,7 @@
 - 뒤늦은 기록을 추가해도 기존 최초 시각이 남아 있으면 순서가 유지된다. 초 단위로 같은 시각인 경우 contentId가 결정적 순서를 제공한다.
 - 최초 기록을 삭제하면 남아 있는 유효 기록의 최소 생성 시각으로 재계산하므로 그때는 위치가 달라질 수 있다. 모두 삭제 후 새로 기록하면 새 생성 시각을 사용한다. 삭제된 기록까지 포함한 영구적인 최초 진입 순서는 보장하지 않는다. 이를 보장하려면 별도 이력 저장 정책이 필요하며 이번에는 도입하지 않는다.
 - `latestRecordAt`은 기존과 동일한 최대 생성/수정 시각으로 유지한다. 표시/활동 시각용이며 목록 정렬 키가 아니다.
-- user_content_status의 first_recorded_at/last_recorded_at/completed_at은 새 순서나 완료 여부 계산에 사용하지 않는다.
+- user_content_status의 first_recorded_at/last_recorded_at은 순서나 완료 여부 계산에 사용하지 않는다. completed_at은 2026-10-26부터 완료 여부 계산에 사용한다(위 표).
 
 ## 필터·페이지네이션·호환성
 

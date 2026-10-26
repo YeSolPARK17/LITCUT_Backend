@@ -478,16 +478,17 @@ module.exports = spec => {
   // ── Record deletion (controllers/recordController.js deleteOwnedRecord / deleteContentRecords)
   schemas.ArchiveState = {
     type: 'object',
-    required: ['inArchive', 'archiveStatus', 'overallReviewCount', 'sceneRecordCount', 'episodeRecordCount'],
-    description: '삭제 직후 이 작품의 내 기록 상태. GET /api/records/contents의 archiveStatus와 같은 규칙입니다(남은 총평이 1개 이상이면 COMPLETED, 명장면·회차만 있으면 IN_PROGRESS, 기록이 없으면 목록에서 빠짐).',
+    required: ['inArchive', 'archiveStatus', 'completedAt', 'overallReviewCount', 'sceneRecordCount', 'episodeRecordCount'],
+    description: '이 작품의 내 기록 상태(삭제 직후, 또는 PUT archive-status 직후). GET /api/records/contents의 archiveStatus와 같은 규칙입니다: 총평이 1개 이상 있거나 completedAt이 있으면 COMPLETED, 그 밖에 명장면·회차만 있으면 IN_PROGRESS, 기록이 없으면 목록에서 빠짐(이때 completedAt도 지워짐).',
     properties: {
       inArchive: { type: 'boolean', description: 'false면 기록 탭 목록에서 이 작품을 뺍니다.' },
       archiveStatus: { type: 'string', enum: ['COMPLETED', 'IN_PROGRESS'], nullable: true, description: 'inArchive가 false면 null' },
+      completedAt: { type: 'string', format: 'date-time', nullable: true, description: '총평 없이 완료한 시각 또는 첫 총평 시각(user_content_status.completed_at). 완료한 적 없거나 inArchive가 false면 null (2026-10-26 추가)' },
       overallReviewCount: { type: 'integer', minimum: 0 },
       sceneRecordCount: { type: 'integer', minimum: 0 },
       episodeRecordCount: { type: 'integer', minimum: 0 },
     },
-    example: { inArchive: true, archiveStatus: 'IN_PROGRESS', overallReviewCount: 0, sceneRecordCount: 1, episodeRecordCount: 2 },
+    example: { inArchive: true, archiveStatus: 'IN_PROGRESS', completedAt: null, overallReviewCount: 0, sceneRecordCount: 1, episodeRecordCount: 2 },
   };
   const deleteNote = '소프트 삭제(deleted_at)이며 감정 선택은 그대로 남지만 어디서도 조회되지 않습니다. 삭제와 상태 재계산은 한 트랜잭션입니다. 시청 상태·좋아요(user-state)는 바뀌지 않습니다.';
   for (const [path, id, label, image] of [
@@ -537,6 +538,37 @@ module.exports = spec => {
       403: { description: 'FORBIDDEN: 요청 userId가 토큰 사용자와 다름', ...json(ref('ApiError'), examples(['FORBIDDEN'])) },
       404: { description: 'NOT_FOUND: 이 작품에 내 기록이 없음(이미 모두 삭제된 경우 포함)', ...json(ref('ApiError'), examples(['NOT_FOUND'])) },
       500: { description: 'DB 처리 오류(DATABASE_ERROR). 전부 롤백되어 아무것도 삭제되지 않습니다.', ...json(ref('ApiError'), examples(['DATABASE_ERROR'])) },
+    },
+  };
+
+  // ── Archive completion without an overall review (controllers/recordController.js updateArchiveStatus)
+  const watchStatus = spec.paths['/api/contents/{contentId}/watch-status'].put;
+  spec.paths['/api/contents/{contentId}/archive-status'] = {
+    put: {
+      tags: watchStatus.tags,
+      summary: '기록 완료/기록 중 전환(총평 없이 완료)',
+      description: '기록 탭의 완료 상태를 바꿉니다(2026-10-26). completed=true: 총평 없이 COMPLETED로 바꾸고 완료 시각(completedAt)을 저장합니다. 이미 완료 시각이 있으면 그대로 둡니다. 기록(총평·명장면·회차)이 하나도 없는 작품은 기록 탭에 없으므로 409 ARCHIVE_RECORD_REQUIRED입니다. completed=false: 완료 시각을 지워 IN_PROGRESS로 돌립니다. 총평이 남아 있으면 그것만으로 COMPLETED이므로 409 OVERALL_REVIEW_EXISTS이며 아무것도 바뀌지 않습니다. 첫 총평을 작성해도 완료 시각이 채워지고, 총평을 모두 지워도 완료 시각이 있으면 COMPLETED가 유지됩니다. 작품의 기록이 모두 삭제되면 완료 시각도 지워집니다. 시청 상태(watch-status, user-state의 watchStatus)와는 별개이며 바꾸지 않습니다. 시청 상태 행이 없던 작품을 완료하면 행이 새로 생기고 그 watchStatus는 WATCHED입니다. userId를 보내지 않습니다(토큰 사용자).',
+      security: watchStatus.security,
+      parameters: [{ $ref: '#/components/parameters/contentId' }],
+      requestBody: {
+        required: true,
+        ...json({ type: 'object', required: ['completed'], additionalProperties: false, properties: { completed: { type: 'boolean', description: 'true: 완료, false: 기록 중' } }, example: { completed: true } }),
+      },
+      responses: {
+        200: {
+          description: '변경 성공(같은 상태로 다시 보내도 200)',
+          ...json({
+            type: 'object', required: ['success', 'contentId', 'archive'],
+            properties: { success: { type: 'boolean', enum: [true] }, contentId: { type: 'integer', description: '내부 콘텐츠 ID', example: 25 }, archive: ref('ArchiveState') },
+            example: { success: true, contentId: 25, archive: { inArchive: true, archiveStatus: 'COMPLETED', completedAt: '2026-10-26T09:00:00.000Z', overallReviewCount: 0, sceneRecordCount: 2, episodeRecordCount: 1 } },
+          }),
+        },
+        400: { description: 'INVALID_REQUEST: contentId 형식 오류 또는 completed가 boolean이 아님', ...json(ref('ApiError'), examples(['INVALID_REQUEST'])) },
+        401: { description: '인증 필요', ...json(ref('ApiError'), examples(['AUTHENTICATION_REQUIRED'])) },
+        404: { description: 'NOT_FOUND: 없는(또는 삭제된) 콘텐츠', ...json(ref('ApiError'), examples(['NOT_FOUND'])) },
+        409: { description: 'ARCHIVE_RECORD_REQUIRED: 기록이 없는 작품을 완료하려 함 / OVERALL_REVIEW_EXISTS: 총평이 있는 작품을 기록 중으로 돌리려 함. 둘 다 아무것도 바뀌지 않습니다.', ...json(ref('ApiError'), examples(['ARCHIVE_RECORD_REQUIRED', 'OVERALL_REVIEW_EXISTS'])) },
+        500: { description: 'DB 처리 오류(DATABASE_ERROR). 롤백되어 아무것도 바뀌지 않습니다.', ...json(ref('ApiError'), examples(['DATABASE_ERROR'])) },
+      },
     },
   };
 };

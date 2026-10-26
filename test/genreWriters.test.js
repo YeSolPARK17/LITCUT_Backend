@@ -3,9 +3,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-// content_genre is written only by scripts/backfill_tmdb_content_relations.cjs, and genre rows only by
-// reviewed migrations (docs/RECOMMENDATION_CONTRACT.md). Neither the app's runtime code nor the
-// recommendation batch code (recommendation/, e.g. the TF-IDF writers) may write either table.
+// content_genre is written only through the shared rules of services/contentGenreLinks.js (used by
+// scripts/backfill_tmdb_content_relations.cjs and, for contents without links, by
+// services/contentGenreLinker.js), and genre rows only by reviewed migrations
+// (docs/RECOMMENDATION_CONTRACT.md). No other runtime code and no recommendation batch code
+// (recommendation/, e.g. the TF-IDF writers) may write either table.
 
 const ROOT = path.join(__dirname, '..');
 // recommendation/ may be partly or not at all on a branch (recommendation/writers lives on
@@ -28,12 +30,22 @@ const filesIn = (dir) => {
   });
 };
 
-test('no runtime or recommendation code writes content_genre or genre (the backfill is the only writer)', () => {
+// The one runtime module allowed to write content_genre (inserts only; never genre).
+const SHARED_WRITER = path.join(ROOT, 'services', 'contentGenreLinks.js');
+
+test('no runtime or recommendation code writes content_genre or genre, except the shared genre-link module', () => {
   const offenders = [...CHECKED_DIRS.flatMap((dir) => filesIn(path.join(ROOT, dir))), path.join(ROOT, 'app.js')]
+    .filter((file) => file !== SHARED_WRITER)
     .flatMap((file) => fs.readFileSync(file, 'utf8').split(/\r?\n/)
       .map((line, index) => (writes(line) ? `${path.relative(ROOT, file)}:${index + 1}` : null))
       .filter(Boolean));
   assert.deepEqual(offenders, []);
+});
+
+test('the shared module only inserts content_genre links: no genre writes, no updates or deletes of links', () => {
+  const lines = fs.readFileSync(SHARED_WRITER, 'utf8').split(/\r?\n/).filter(writes);
+  assert.ok(lines.length > 0, 'the shared module is the writer');
+  assert.ok(lines.every((line) => /INSERT(\s+IGNORE)?\s+INTO content_genre/.test(line)), lines.join('\n'));
 });
 
 test('the patterns still see a writer: the backfill SQL and the old TF-IDF writer plan line', () => {

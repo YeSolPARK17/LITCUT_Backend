@@ -32,15 +32,17 @@ function fixture(records, { contents = [{contentId:1,contentType:'MOVIE'}], stat
     const type=sql.includes('c.content_type = ?')?params[cursor++]:undefined;
     const watch=sql.includes('ucs.watch_status = ?')?params[cursor++]:undefined;
     const archive=sql.includes('HAVING')?params[cursor++]:undefined;
-    if(archive) assert.match(sql,/HAVING CASE WHEN SUM\(CASE WHEN r.record_type = 'OVERALL' THEN 1 ELSE 0 END\) > 0 THEN 'COMPLETED' ELSE 'IN_PROGRESS' END = \?/);
+    if(archive) assert.match(sql,/HAVING CASE WHEN SUM\(CASE WHEN r.record_type = 'OVERALL' THEN 1 ELSE 0 END\) > 0 OR MAX\(ucs.completed_at\) IS NOT NULL THEN 'COMPLETED' ELSE 'IN_PROGRESS' END = \?/);
     const rows=[];
     for(const content of contents) {
       const own=records.filter(r=>r.userId===params[0] && r.contentId===content.contentId && !r.deleted);
       if(content.deleted || !own.length || (type && content.contentType!==type)) continue;
-      const status=states.find(s=>s.userId===params[0] && s.contentId===content.contentId && !s.deleted)?.watchStatus ?? null;
+      const state=states.find(s=>s.userId===params[0] && s.contentId===content.contentId && !s.deleted);
+      const status=state?.watchStatus ?? null;
+      const completedAt=state?.completedAt ?? null;
       const overalls=own.filter(r=>r.kind==='OVERALL').length;
-      if((watch && status!==watch) || (archive && (overalls>0?'COMPLETED':'IN_PROGRESS')!==archive)) continue;
-      rows.push({...content,watchStatus:status,totalRecordCount:String(own.length),overallReviewCount:String(overalls),
+      if((watch && status!==watch) || (archive && (overalls>0||completedAt?'COMPLETED':'IN_PROGRESS')!==archive)) continue;
+      rows.push({...content,watchStatus:status,completedAt,totalRecordCount:String(own.length),overallReviewCount:String(overalls),
         sceneRecordCount:String(own.filter(r=>r.kind==='SCENE').length),episodeRecordCount:String(own.filter(r=>r.kind==='EPISODE').length),
         firstRecordAt:own.map(r=>r.createdAt).sort()[0],latestRecordAt:own.map(r=>r.updatedAt ?? r.createdAt).sort().at(-1)});
     }
@@ -225,4 +227,14 @@ test('full, record-only Swagger and saved OpenAPI describe the same independent 
     assert.equal(result.body.code,code);
     assert.equal(invalid.calls.length,0);
   }
+});
+test('completion without an overall review (completedAt) is COMPLETED, also for the archiveStatus filter',async()=>{
+  const f=fixture([record('SCENE'),record('SCENE',{contentId:2})],{
+    contents:[1,2].map(contentId=>({contentId,contentType:'MOVIE'})),
+    states:[{userId:'7',contentId:1,watchStatus:'WATCHING',completedAt:'2026-10-26T09:00:00.000Z'}],
+  });
+  const rows=(await f.get()).body.contents;
+  assert.deepEqual(rows.map(r=>[r.contentId,r.archiveStatus,r.completedAt,r.watchStatus]),[[1,'COMPLETED','2026-10-26T09:00:00.000Z','WATCHING'],[2,'IN_PROGRESS',null,null]]);
+  assert.deepEqual((await f.get({archiveStatus:'COMPLETED'})).body.contents.map(r=>r.contentId),[1]);
+  assert.deepEqual((await f.get({archiveStatus:'IN_PROGRESS'})).body.contents.map(r=>r.contentId),[2]);
 });

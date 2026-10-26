@@ -11,6 +11,7 @@ const errorResponse = require('./utils/errorResponse');
 const { logException, requestLogger } = require('./utils/logger');
 const { errorCode, redactText } = require('./utils/redact');
 const { initializeSimilarityProvider, closeSimilarityProvider, similarityProviderHealth } = require('./services/similarByGroup');
+const contentGenreLinker = require('./services/contentGenreLinker');
 
 const app = express();
 
@@ -201,6 +202,8 @@ const startServer = async () => {
   // a failure is logged ("Similarity provider: tfidf failed(CODE)") and the record-based sections
   // stay EMPTY until a restart.
   await initializeSimilarityProvider();
+  // Genre links for contents saved from now on (background; services/contentGenreLinker.js).
+  contentGenreLinker.start({ db: pool });
 
   const server = app.listen(PORT, HOST, () => {
     const publicBaseUrl = process.env.PUBLIC_BASE_URL || `http://localhost:${PORT}`;

@@ -9,7 +9,8 @@ const deployArgs = ['--target', 'deployment', '--confirm-host', deployEnv.DB_HOS
 const rejects = (fn, pattern) => assert.throws(fn, pattern);
 
 test('default mode is dry-run on the local target; --apply must be explicit', () => {
-  assert.deepEqual(parseArgs([]), { apply: false, target: 'local', confirmDbName: null, confirmHost: null, confirmServer: null, confirmDatabase: null, report: null });
+  assert.deepEqual(parseArgs([]), { apply: false, onlyMissingGenres: false, target: 'local', confirmDbName: null, confirmHost: null, confirmServer: null, confirmDatabase: null, report: null });
+  assert.equal(parseArgs(['--only-missing-genres']).onlyMissingGenres, true);
   assert.equal(parseArgs(deployArgs).apply, false);
   assert.equal(parseArgs([...deployArgs, '--apply']).apply, true);
   assert.equal(parseArgs(['--target=deployment', '--confirm-db=login_db']).target, 'deployment');
@@ -117,7 +118,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 // Full run on synthetic data. schema: which optional columns/tables exist.
-const runBackfill = async ({ apply, schema = ['vote_count', 'sort_order', 'skip_if', 'keywords'], linked = {} }) => {
+const runBackfill = async ({ apply, schema = ['vote_count', 'sort_order', 'skip_if', 'keywords'], linked = {}, extraArgs = [] }) => {
   const writes = [];
   const identity = { database_name: 'login_db', hostname: 'ip-10-0-0-1', port: 3306 };
   const schemaRows = [
@@ -166,7 +167,7 @@ const runBackfill = async ({ apply, schema = ['vote_count', 'sort_order', 'skip_
   };
   const reportPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'backfill-')), 'report.json');
   try {
-    await main({ argv: [...deployArgs, '--report', reportPath, ...(apply ? ['--apply'] : [])], env: deployEnv, createPool: () => pool });
+    await main({ argv: [...deployArgs, '--report', reportPath, ...(apply ? ['--apply'] : []), ...extraArgs], env: deployEnv, createPool: () => pool });
   } finally {
     global.fetch = oldFetch;
   }
@@ -207,4 +208,15 @@ test('before the schema migration: INSERT IGNORE, unconditional mappings, no key
   assert.ok(!queries.some((q) => q.includes('FROM tmdb_keyword_genre_mapping')));
   assert.ok(writes.filter(([s]) => s.startsWith('INSERT') && !s.includes('content_ott')).every(([s]) => s === 'INSERT IGNORE INTO'));
   assert.ok(!writes.some(([s]) => s.startsWith('UPDATE')), 'no vote_count column, no update');
+});
+
+test('--only-missing-genres reads only contents without any genre link and says so in the report', async () => {
+  const { report, queries } = await runBackfill({ apply: false, extraArgs: ['--only-missing-genres'] });
+  assert.equal(report.onlyMissingGenres, true);
+  const contentQuery = queries.find((q) => /FROM content\s+WHERE deleted_at/.test(q));
+  assert.match(contentQuery, /AND NOT EXISTS \(SELECT 1 FROM content_genre cg WHERE cg\.content_id = content\.content_id\)/);
+
+  const all = await runBackfill({ apply: false });
+  assert.equal(all.report.onlyMissingGenres, false);
+  assert.doesNotMatch(all.queries.find((q) => /FROM content\s+WHERE deleted_at/.test(q)), /NOT EXISTS/);
 });

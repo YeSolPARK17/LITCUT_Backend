@@ -3,6 +3,7 @@ const { getContentDetailsFromTmdb } = require('../services/tmdbClient');
 const { getCurrentUserId } = require('../utils/currentUser');
 const errorResponse = require('../utils/errorResponse');
 const databaseError = require('../utils/databaseError');
+const contentGenreLinker = require('../services/contentGenreLinker');
 const identity = req => ({ type: req.params.contentType, id: Number(req.params.tmdbId) });
 const valid = ({type,id}) => ['MOVIE','DRAMA'].includes(type) && Number.isSafeInteger(id) && id > 0;
 const lookup = async (db,type,id) => (await db.execute('SELECT content_id, deleted_at FROM content WHERE content_type=? AND tmdb_id=? LIMIT 1',[type,id]))[0][0];
@@ -38,7 +39,10 @@ const putTmdbState = async (req,res) => {
     if(!content || content.deleted_at){await db.rollback();return errorResponse(res,404,'NOT_FOUND','Content unavailable.');}
     await db.execute(`INSERT INTO user_content_status (user_id,content_id,watch_status,is_favorite)
       VALUES (?,?,'WANT_TO_WATCH',?) ON DUPLICATE KEY UPDATE is_favorite=VALUES(is_favorite),last_recorded_at=last_recorded_at`,[uid,content.content_id,req.body.isFavorite]);
-    await db.commit();return res.json({success:true,contentId:content.content_id,isFavorite:req.body.isFavorite});
+    await db.commit();
+    // A content saved here gets its genre links in the background (services/contentGenreLinker.js).
+    if(!existing)contentGenreLinker.enqueue([{tmdbId:id,contentType:type,tmdbGenreIds:detail.genres}]);
+    return res.json({success:true,contentId:content.content_id,isFavorite:req.body.isFavorite});
   }catch(e){if(db)await db.rollback();return databaseError(res,e,req);}
   finally{if(db)db.release();}
 };
