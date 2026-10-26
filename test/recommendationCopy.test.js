@@ -48,6 +48,9 @@ test('shipped copy renders every home row and explore section title', () => {
   assert.deepEqual(firstCopy.title('explore', 'RECORD_EMOTION', { ...vars, emotion: '통쾌함' }, { emotionId: 4 }), {
     title: '〈무빙〉처럼 속이 뻥 뚫리는 작품', titleId: 'explore.emotionCatharsis.1',
   });
+  assert.deepEqual(firstCopy.title('explore', 'RECORD_EMOTION', { ...vars, emotion: '놀라움' }, { emotionId: 2 }), {
+    title: '〈무빙〉처럼 반전에 놀라게 될 작품', titleId: 'explore.emotionSurprise.1',
+  });
   assert.equal(copy.candidateLimit, 10);
   assert.equal(copy.selectItems([...Array(15).keys()]).length, copy.displayLimit);
 });
@@ -175,6 +178,8 @@ test('team title list: every candidate renders with values with and without a fi
   assert.equal(config.explore.RECORD_EMOTION.byEmotion['4'].titles.length, 3);
   assert.equal(config.explore.recordRequired.titles.length, 1);
   assert.deepEqual(config.explore.RECORD_EMOTION.byEmotion['4'].titles.map((t) => t.id), ['explore.emotionCatharsis.1', 'explore.emotionCatharsis.2', 'explore.emotionCatharsis.3']);
+  assert.deepEqual(config.explore.RECORD_EMOTION.byEmotion['2'].titles.map((t) => t.id), ['explore.emotionSurprise.1', 'explore.emotionSurprise.2', 'explore.emotionSurprise.3']);
+  assert.deepEqual(Object.keys(require('../config/emotionMapping.json').emotions), ['1', '2', '4', '5'], '3 애매해요 has no mapping');
   for (const expected of [
     '액션이 당기는 날엔', '스릴러가 당기는 날엔',
     '〈무빙〉을 좋아한다면 이 작품도', '〈도깨비〉를 좋아한다면 이 작품도',

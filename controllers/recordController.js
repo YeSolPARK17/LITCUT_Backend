@@ -50,12 +50,14 @@ const insertOverallReviewEmotions = async (connection, overallReviewId, emotionI
     [emotionIds.map((emotionId) => [overallReviewId, emotionId])],
   );
 };
+// Chip order on screen (displayOrder 1..5). IDs never change; only names and order do
+// (2026-10-26: 2 인상적이에요 -> 놀랐어요, 3 흥미로워요 -> 애매해요, order 1, 2, 4, 3, 5).
 const EMOTION_OPTIONS = [
-  { emotionId: 1, emotionName: '설레요', chipImageUrl: null },
-  { emotionId: 2, emotionName: '인상적이에요', chipImageUrl: null },
-  { emotionId: 3, emotionName: '흥미로워요', chipImageUrl: null },
-  { emotionId: 4, emotionName: '화나요', chipImageUrl: null },
-  { emotionId: 5, emotionName: '슬퍼요', chipImageUrl: null },
+  { emotionId: 1, emotionName: '설레요', chipImageUrl: null, displayOrder: 1 },
+  { emotionId: 2, emotionName: '놀랐어요', chipImageUrl: null, displayOrder: 2 },
+  { emotionId: 4, emotionName: '화나요', chipImageUrl: null, displayOrder: 3 },
+  { emotionId: 3, emotionName: '애매해요', chipImageUrl: null, displayOrder: 4 },
+  { emotionId: 5, emotionName: '슬퍼요', chipImageUrl: null, displayOrder: 5 },
 ];
 const WATCH_STATUS_OPTIONS = {
   WANT_TO_WATCH: '보고싶어요',
@@ -160,9 +162,17 @@ const getEmotions = async (req, res) => {
       ],
     );
 
+    // Names come from the DB; displayOrder always comes from EMOTION_OPTIONS (no DB column).
+    const emotions = rows.length === EMOTION_OPTIONS.length
+      ? rows.map((row) => ({
+        ...row,
+        displayOrder: EMOTION_OPTIONS.find((emotion) => emotion.emotionId === Number(row.emotionId)).displayOrder,
+      }))
+      : EMOTION_OPTIONS;
+
     return res.status(200).json({
       success: true,
-      emotions: rows.length === EMOTION_OPTIONS.length ? rows : EMOTION_OPTIONS,
+      emotions,
     });
   } catch (error) {
     return databaseError(res,error,req);

@@ -12,7 +12,7 @@
 | 작품별 OTT | `content_ott(content_id, ott_id)`는 있으나 채우는 코드 없음. 상세 API의 watch/providers는 12시간 메모리 캐시만 함 | 5절의 요청 시점 확인 + write-through |
 | TMDB↔내부 OTT 매핑 | `tmdb_ott_provider_mapping` 제안 seed에 넷플릭스 광고형(1796) 없음 | 코드에서 `ottProviderLinks.json`의 mergeIntoProviderId(1796→8)를 먼저 적용 |
 | 내부 장르 | 9개. DRAMA에는 로맨스 매핑 없음(TMDB TV에 Romance 장르 없음) | 홈 4줄·탭 1번은 결과가 있는 장르를 고름. 드라마 로맨스 키워드 보완은 후속 |
-| 감정 | 1 설레요, 2 인상적이에요, 3 흥미로워요, 4 화나요, 5 슬퍼요. 회차·총평에 단일 선택 | Android 아이콘→ID 매핑(RecordRepository.kt `EMOTION_IDS`)이 추정값이라 확정 필요 |
+| 감정 | 1 설레요, 2 놀랐어요, 3 애매해요, 4 화나요, 5 슬퍼요(2026-10-26 이름 변경, 화면 순서 1·2·4·3·5). 회차·총평에 단일 선택 | Android 아이콘→ID 매핑(RecordRepository.kt `EMOTION_IDS` = [1,2,4,3,5]) 확정. [FRONT_EMOTION_RENAME.md](FRONT_EMOTION_RENAME.md) |
 | 조사 | homeService `withParticle`(과/와)만 있음 | `utils/koreanParticle.js`로 옮겨 을/를·이/가·은/는 추가, 기존 결과 동일 |
 | 기록 제외 | 기존 `buildExclusion`은 user_content_status만 | 새 경로는 총평·회차·명장면까지 제외. 기존 홈 필드 동작은 바꾸지 않음 |
 
@@ -125,12 +125,12 @@ stub 동작: 항상 `[]`. 기록이 있는 사용자도 2~4번은 EMPTY로 나�
 | ID | 감정 | 명사형 | MOVIE 장르 | DRAMA 장르 | 키워드(TMDB ID) |
 |---|---|---|---|---|---|
 | 1 | 설레요 | 설렘 | 10749, 35 | 18, 35 | romance 9840, first love 157303, love triangle 128, romantic comedy 386551, office romance 182325 |
-| 2 | 인상적이에요 | 깊은 여운 | 18, 36, 10752 | 18, 10768 | based on true story 9672, biography 5565, coming of age 10683 |
-| 3 | 흥미로워요 | 흥미진진함 | 9648, 53, 878, 80 | 9648, 80, 10765 | plot twist 275311, investigation 5340, conspiracy 10410, time travel 4379 |
+| 2 | 놀랐어요 | 놀라움 | 9648, 53, 80 | 9648, 80 | plot twist 275311, conspiracy 10410, investigation 5340 |
+| 3 | 애매해요 | — | — | — | 매핑 없음: 감정 섹션의 근거 감정으로 쓰지 않는다 |
 | 4 | 화나요 | 통쾌함 | 80, 53, 28 | 80, 10759 | revenge 9748, corruption 417, injustice 163119 |
 | 5 | 슬퍼요 | 먹먹함 | 18, 10751, 10749 | 18, 10751 | tearjerker 156924, grief 9872, terminal illness 6564, family relationships 10235 |
 
-"인상적이에요"는 vote_average ≥ 7.5, vote_count ≥ 50(영화)/20(TV)을 함께 건다.
+2026-10-26 변경: 2번은 "인상적이에요(깊은 여운, 실화·전기 키워드, vote_average ≥ 7.5)"에서 "놀랐어요(놀라움)"로 바뀌어, 이전 3번(흥미로워요)의 미스터리·스릴러·범죄 설정을 SF·time travel 없이 쓴다. 3번은 "애매해요"가 되어 매핑에서 뺐다. 감정이 여러 개인 기록은 매핑이 있는 감정으로 근거가 된다.
 
 ## 7. 문구·후보 구조
 
@@ -151,9 +151,10 @@ stub 동작: 항상 `[]`. 기록이 있는 사용자도 2~4번은 EMPTY로 나�
 | explore.RECORD_STORY | 〈{work}〉{work\|과와} 이야기가 닮은 작품 |
 | explore.RECORD_GENRE | 〈{work}〉처럼 {genre}{genre\|이가} 끌린다면 |
 | explore.RECORD_EMOTION | 〈{work}〉에서 느낀 {emotion}{emotion\|을를} 다시 |
+| explore.RECORD_EMOTION.byEmotion.2 | 〈{work}〉처럼 반전에 놀라게 될 작품 |
 | explore.RECORD_EMOTION.byEmotion.4 | 〈{work}〉처럼 속이 뻥 뚫리는 작품 |
 
-감정별 템플릿(`byEmotion`)이 있으면 기본 템플릿 대신 쓴다. 지금은 화나요(4)만 있다.
+감정별 템플릿(`byEmotion`)이 있으면 기본 템플릿 대신 쓴다. 지금은 놀랐어요(2)와 화나요(4)에 있다.
 
 ## 8. 배치 전후
 
@@ -169,7 +170,7 @@ stub 동작: 항상 `[]`. 기록이 있는 사용자도 2~4번은 EMPTY로 나�
 - HomeActivity: `rows`가 있으면 줄별 제목·카드, 없으면 기존 화면. OK가 아닌 줄은 숨김.
 - ExploreActivity: `getContents` 2회 호출을 신규 API로 교체. 1번 섹션은 hero 캐러셀, 나머지는 가로 줄. 카드 reason, 헤더 OTT 문구, UNKNOWN 배지, RECORD_REQUIRED 엠티뷰(+기록/검색 CTA). 더미 포스터는 네트워크 실패에만.
 - 토글: "타인 기반 추천" 토글 숨김.
-- 감정 아이콘→ID 매핑 확정.
+- 감정 아이콘→ID 매핑 확정(2026-10-26, [FRONT_EMOTION_RENAME.md](FRONT_EMOTION_RENAME.md)).
 
 ## 10. 구현 순서
 

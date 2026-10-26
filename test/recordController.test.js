@@ -83,13 +83,14 @@ test('createSceneRecord allows movie scene without episodeNumber', async () => {
   assert.equal(calls[0].params[2], null);
 });
 
-test('getEmotions returns emotion options', async () => {
-  const { controller } = loadController({
+test('getEmotions returns DB names in screen order with displayOrder', async () => {
+  // The query sorts by FIELD(emotion_id, 1, 2, 4, 3, 5); the mock returns rows in that order.
+  const { controller, calls } = loadController({
     queryRows: [
       { emotionId: 1, emotionName: '설레요', chipImageUrl: null },
-      { emotionId: 2, emotionName: '인상적이에요', chipImageUrl: null },
-      { emotionId: 3, emotionName: '흥미로워요', chipImageUrl: null },
+      { emotionId: 2, emotionName: '놀랐어요', chipImageUrl: null },
       { emotionId: 4, emotionName: '화나요', chipImageUrl: null },
+      { emotionId: 3, emotionName: '애매해요', chipImageUrl: null },
       { emotionId: 5, emotionName: '슬퍼요', chipImageUrl: 'https://example.com/sad.png' },
     ],
   });
@@ -98,12 +99,13 @@ test('getEmotions returns emotion options', async () => {
   await controller.getEmotions({}, res);
 
   assert.equal(res.statusCode, 200);
+  assert.deepEqual(calls[0].params, [1, 2, 4, 3, 5, 1, 2, 4, 3, 5]);
   assert.deepEqual(res.body.emotions, [
-    { emotionId: 1, emotionName: '설레요', chipImageUrl: null },
-    { emotionId: 2, emotionName: '인상적이에요', chipImageUrl: null },
-    { emotionId: 3, emotionName: '흥미로워요', chipImageUrl: null },
-    { emotionId: 4, emotionName: '화나요', chipImageUrl: null },
-    { emotionId: 5, emotionName: '슬퍼요', chipImageUrl: 'https://example.com/sad.png' },
+    { emotionId: 1, emotionName: '설레요', chipImageUrl: null, displayOrder: 1 },
+    { emotionId: 2, emotionName: '놀랐어요', chipImageUrl: null, displayOrder: 2 },
+    { emotionId: 4, emotionName: '화나요', chipImageUrl: null, displayOrder: 3 },
+    { emotionId: 3, emotionName: '애매해요', chipImageUrl: null, displayOrder: 4 },
+    { emotionId: 5, emotionName: '슬퍼요', chipImageUrl: 'https://example.com/sad.png', displayOrder: 5 },
   ]);
 });
 
@@ -120,11 +122,11 @@ test('getEmotions falls back to fixed five options when DB is not synced', async
 
   assert.equal(res.statusCode, 200);
   assert.deepEqual(res.body.emotions, [
-    { emotionId: 1, emotionName: '설레요', chipImageUrl: null },
-    { emotionId: 2, emotionName: '인상적이에요', chipImageUrl: null },
-    { emotionId: 3, emotionName: '흥미로워요', chipImageUrl: null },
-    { emotionId: 4, emotionName: '화나요', chipImageUrl: null },
-    { emotionId: 5, emotionName: '슬퍼요', chipImageUrl: null },
+    { emotionId: 1, emotionName: '설레요', chipImageUrl: null, displayOrder: 1 },
+    { emotionId: 2, emotionName: '놀랐어요', chipImageUrl: null, displayOrder: 2 },
+    { emotionId: 4, emotionName: '화나요', chipImageUrl: null, displayOrder: 3 },
+    { emotionId: 3, emotionName: '애매해요', chipImageUrl: null, displayOrder: 4 },
+    { emotionId: 5, emotionName: '슬퍼요', chipImageUrl: null, displayOrder: 5 },
   ]);
 });
 

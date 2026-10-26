@@ -207,6 +207,6 @@ test('fresh schema covers runtime columns, preserves constraints, and separates 
   assert.equal(legacy.slice(legacy.indexOf('CREATE TABLE')).trim(), schema.slice(schema.indexOf('CREATE TABLE `user_content_status`')).trim());
   assert(!/^tj\s*$/m.test(legacy));
   const seed = fs.readFileSync(path.join(root, 'scripts/seeds/reference-data.sql'), 'utf8');
-  for (const [id, name] of ['설레요','인상적이에요','흥미로워요','화나요','슬퍼요'].entries()) assert(seed.includes(`(${id + 1}, '${name}')`));
+  for (const [id, name] of ['설레요','놀랐어요','애매해요','화나요','슬퍼요'].entries()) assert(seed.includes(`(${id + 1}, '${name}')`));
   assert(!/INSERT INTO `?user\b|ON DUPLICATE|INSERT IGNORE/i.test(seed));
 });

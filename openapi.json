@@ -9554,6 +9554,11 @@
           "chipImageUrl": {
             "type": "string",
             "nullable": true
+          },
+          "displayOrder": {
+            "type": "integer",
+            "example": 1,
+            "description": "화면에 놓는 순서(1부터). 목록은 이 순서로 정렬되어 온다."
           }
         }
       },

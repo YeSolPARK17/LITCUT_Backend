@@ -244,6 +244,63 @@ test('emotion section: newest mapped emotion, discover with the emotion genres o
   assert.deepEqual(emotion.items[0].ottNames, ['넷플릭스'], 'one user OTT: its name is known');
 });
 
+test('emotion section: 놀랐어요(2) uses the mystery/thriller/crime set and its own title', async () => {
+  const contents = [card(1, 'DRAMA', { title: '시그널' }), ...[61, 62, 63].map((id) => card(id, 'DRAMA')), card(64, 'MOVIE')];
+  const discoverCalls = [];
+  const world = makeWorld({
+    contents,
+    recorded: [1],
+    onboarding: completed({ genreIds: [] }),
+    emotionRecords: [{ content_id: 1, emotion_id: 2, title: '시그널', content_type: 'DRAMA' }],
+  });
+  const view = await service(world, {
+    discover: async ({ contentType, params }) => {
+      discoverCalls.push({ contentType, params });
+      return contentType === 'DRAMA'
+        ? [61, 62, 63].map((id) => ({ contentId: 5000 + id, contentType, title: `C${id}`, genreIds: [9648] }))
+        : [{ contentId: 5064, contentType, title: 'C64', genreIds: [53] }];
+    },
+  }).getExploreView({ userId: '7' });
+
+  const emotion = sectionOf(view, 'RECORD_EMOTION');
+  assert.equal(emotion.status, 'OK');
+  assert.equal(emotion.title, '〈시그널〉처럼 반전에 놀라게 될 작품');
+  assert.equal(emotion.titleId, 'explore.emotionSurprise.1');
+  const drama = discoverCalls.find((c) => c.contentType === 'DRAMA').params;
+  const movie = discoverCalls.find((c) => c.contentType === 'MOVIE').params;
+  assert.equal(drama.with_genres, '9648|80');
+  assert.equal(movie.with_genres, '9648|53|80');
+  assert.equal(drama.with_keywords, '275311|10410|5340');
+  assert.equal(drama['vote_average.gte'], undefined, 'the old 인상적이에요 rating floor is gone');
+});
+
+test('emotion section: 애매해요(3) is never the anchor', async () => {
+  const contents = [card(1, 'DRAMA', { title: '애매한 작품' }), card(2, 'DRAMA', { title: '더 글로리' }), ...[61, 62, 63].map((id) => card(id, 'DRAMA'))];
+  const discover = async ({ contentType }) => (contentType === 'DRAMA'
+    ? [61, 62, 63].map((id) => ({ contentId: 5000 + id, contentType, title: `C${id}`, genreIds: [80] }))
+    : []);
+
+  const onlyAmbiguous = makeWorld({
+    contents, recorded: [1], onboarding: completed({ genreIds: [] }),
+    emotionRecords: [{ content_id: 1, emotion_id: 3, title: '애매한 작품', content_type: 'DRAMA' }],
+  });
+  const empty = await service(onlyAmbiguous, { discover }).getExploreView({ userId: '7' });
+  assert.equal(sectionOf(empty, 'RECORD_EMOTION').status, 'EMPTY');
+
+  // Newest record is 애매해요; the older 화나요 record becomes the anchor.
+  const mixed = makeWorld({
+    contents, recorded: [1, 2], onboarding: completed({ genreIds: [] }),
+    emotionRecords: [
+      { content_id: 1, emotion_id: 3, title: '애매한 작품', content_type: 'DRAMA' },
+      { content_id: 2, emotion_id: 4, title: '더 글로리', content_type: 'DRAMA' },
+    ],
+  });
+  const view = await service(mixed, { discover }).getExploreView({ userId: '7' });
+  const emotion = sectionOf(view, 'RECORD_EMOTION');
+  assert.equal(emotion.status, 'OK');
+  assert.deepEqual(emotion.anchor, { contentId: 2, title: '더 글로리' });
+});
+
 test('home items are skipped only when enough remain; a failing section does not fail the others', async () => {
   const contents = [71, 72, 73, 74].map((id) => card(id, 'DRAMA', { genre_ids: [6] }));
   const contentOtt = Object.fromEntries([71, 72, 73, 74].map((id) => [id, ['1']]));

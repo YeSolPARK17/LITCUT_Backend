@@ -230,6 +230,22 @@
         }
       ],
       "byEmotion": {
+        "2": {
+          "titles": [
+            {
+              "id": "explore.emotionSurprise.1",
+              "template": "〈{work}〉처럼 반전에 놀라게 될 작품"
+            },
+            {
+              "id": "explore.emotionSurprise.2",
+              "template": "예상 못 한 반전이 필요한 날엔"
+            },
+            {
+              "id": "explore.emotionSurprise.3",
+              "template": "〈{work}〉만큼 뒤통수 치는 작품"
+            }
+          ]
+        },
         "4": {
           "titles": [
             {

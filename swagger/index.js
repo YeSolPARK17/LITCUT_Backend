@@ -356,7 +356,7 @@ const swaggerSpec = {
       get: {
         tags: ['회차 기록'],
         summary: '감정 칩 목록 조회',
-        description: '회차 기록 작성 시 선택할 수 있는 감정 칩 5종 목록을 반환합니다. (설레요, 인상적이에요, 흥미로워요, 화나요, 슬퍼요)',
+        description: '회차 기록 작성 시 선택할 수 있는 감정 칩 5종 목록을 화면 순서(displayOrder)대로 반환합니다. (설레요, 놀랐어요, 화나요, 애매해요, 슬퍼요 — ID 1, 2, 4, 3, 5)',
         responses: {
           200: {
             description: '감정 목록 반환 성공',
@@ -782,6 +782,7 @@ const swaggerSpec = {
           emotionId: { type: 'integer', example: 1 },
           emotionName: { type: 'string', example: '설레요' },
           chipImageUrl: { type: 'string', nullable: true },
+          displayOrder: { type: 'integer', example: 1, description: '화면에 놓는 순서(1부터). 목록은 이 순서로 정렬되어 온다.' },
         },
       },
       ContentSummary: {
