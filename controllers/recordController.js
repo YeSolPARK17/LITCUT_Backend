@@ -90,6 +90,13 @@ const parseSceneEndTime = (value) => {
   return Number.isFinite(parsed) ? { value: parsed } : { error: true };
 };
 
+// Manual drag-to-reorder within one content (scene_record.display_order, 0 = first). Rows without a
+// position (content never reordered, or cleared with null) follow, newest first. New scenes of an
+// ordered content get MAX + 1 in createSceneRecord, so they go last.
+// Column: scripts/migrations/20261026-scene-record-display-order.sql
+const SCENE_RECORD_ORDER = 'ORDER BY display_order IS NULL, display_order ASC, created_at DESC, scene_record_id DESC';
+const MAX_DISPLAY_ORDER = 2147483647;
+
 const validateRecordId = (res, idName, id) => {
   if (!id) {
     errorResponse(res, 400, 'INVALID_REQUEST', `${idName} must be an integer greater than or equal to 1.`);
@@ -316,13 +323,14 @@ const getContentRecords = async (req, res) => {
         scene_end_time AS sceneEndTime,
         image_url AS imageUrl,
         one_line_review AS oneLineReview,
+        display_order AS displayOrder,
         created_at AS createdAt,
         updated_at AS updatedAt
       FROM scene_record
       WHERE content_id = ?
         AND user_id = ?
         AND deleted_at IS NULL
-      ORDER BY created_at DESC, scene_record_id DESC
+      ${SCENE_RECORD_ORDER}
       LIMIT ?
     `;
 
@@ -537,6 +545,9 @@ const createSceneRecord = async (req, res) => {
   }
 
   try {
+    // Once the user has ordered this content's scenes, a new scene goes last (MAX + 1). Before
+    // that, MAX is NULL and so is the new display_order (newest-first order is kept). The MAX is
+    // read in a derived table because MySQL does not allow a subquery on the insert target.
     const sql = `
       INSERT INTO scene_record (
         user_id,
@@ -546,9 +557,17 @@ const createSceneRecord = async (req, res) => {
         scene_time,
         scene_end_time,
         image_url,
-        one_line_review
+        one_line_review,
+        display_order
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, LEAST(current_order.max_order + 1, ${MAX_DISPLAY_ORDER})
+      FROM (
+        SELECT MAX(display_order) AS max_order
+        FROM scene_record
+        WHERE user_id = ?
+          AND content_id = ?
+          AND deleted_at IS NULL
+      ) AS current_order
     `;
 
     const [result] = await pool.execute(sql, [
@@ -560,6 +579,8 @@ const createSceneRecord = async (req, res) => {
       endTime.value,
       imageUrl || null,
       oneLineReview || null,
+      userId,
+      contentId,
     ]);
 
     return res.status(201).json({
@@ -603,11 +624,12 @@ const getSceneRecords = async (req, res) => {
         scene_end_time AS sceneEndTime,
         image_url AS imageUrl,
         one_line_review AS oneLineReview,
+        display_order AS displayOrder,
         created_at AS createdAt,
         updated_at AS updatedAt
       FROM scene_record
       WHERE ${where.join(' AND ')}
-      ORDER BY created_at DESC, scene_record_id DESC
+      ${SCENE_RECORD_ORDER}
       LIMIT ? OFFSET ?
     `;
 
@@ -696,6 +718,25 @@ const updateSceneRecord = async (req, res) => {
     params.push(isBlank(req.body.oneLineReview) ? null : req.body.oneLineReview);
   }
 
+  // A request that only moves the record (displayOrder) keeps updated_at, so reordering never
+  // changes the home "recent record" or the archive dates. updated_at is ON UPDATE
+  // CURRENT_TIMESTAMP, so it has to be assigned to itself explicitly.
+  const touchesContent = updates.length > 0;
+
+  if (hasOwn(req.body, 'displayOrder')) {
+    const { displayOrder } = req.body;
+    const parsedDisplayOrder = displayOrder === null || displayOrder === '' ? null : Number(displayOrder);
+
+    if (parsedDisplayOrder !== null
+      && (!['number', 'string'].includes(typeof displayOrder) || !Number.isInteger(parsedDisplayOrder)
+        || parsedDisplayOrder < 0 || parsedDisplayOrder > MAX_DISPLAY_ORDER)) {
+      return errorResponse(res, 400, 'INVALID_REQUEST', 'displayOrder must be an integer greater than or equal to 0, or null.');
+    }
+
+    updates.push('display_order = ?');
+    params.push(parsedDisplayOrder);
+  }
+
   if (updates.length === 0) {
     return errorResponse(res, 400, 'INVALID_REQUEST', 'At least one field is required.');
   }
@@ -727,7 +768,7 @@ const updateSceneRecord = async (req, res) => {
         UPDATE scene_record
         SET
           ${updates.join(',\n          ')},
-          updated_at = CURRENT_TIMESTAMP
+          updated_at = ${touchesContent ? 'CURRENT_TIMESTAMP' : 'updated_at'}
         WHERE scene_record_id = ?
           AND user_id = ?
           AND deleted_at IS NULL
@@ -1399,7 +1440,7 @@ const ownedRecord = ({table,id,param,fields,emotions=false,overallEmotions=false
   }
 };
 const getSceneRecord = ownedRecord({table:'scene_record',id:'scene_record_id',param:'sceneRecordId',
-  fields:'r.episode_number AS episodeNumber, r.scene_title AS sceneTitle, r.scene_time AS sceneTime, r.scene_end_time AS sceneEndTime, r.image_url AS imageUrl, r.one_line_review AS oneLineReview'});
+  fields:'r.episode_number AS episodeNumber, r.scene_title AS sceneTitle, r.scene_time AS sceneTime, r.scene_end_time AS sceneEndTime, r.image_url AS imageUrl, r.one_line_review AS oneLineReview, r.display_order AS displayOrder'});
 const getOverallReview = ownedRecord({table:'overall_review',id:'overall_review_id',param:'overallReviewId',overallEmotions:true,fields:'r.review_text AS reviewText'});
 const getEpisodeRecord = ownedRecord({table:'episode_record',id:'episode_record_id',param:'episodeRecordId',emotions:true,
   fields:'r.episode_number AS episodeNumber, r.review_text AS reviewText, GROUP_CONCAT(DISTINCT ere.emotion_id ORDER BY ere.emotion_id) AS emotionIds'});

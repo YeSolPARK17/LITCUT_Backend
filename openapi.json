@@ -10293,6 +10293,12 @@
             "description": "한줄 감상",
             "example": "가장 기억에 남는 장면"
           },
+          "displayOrder": {
+            "type": "integer",
+            "nullable": true,
+            "description": "사용자가 드래그로 정한 순서(0이 맨 앞). 작품의 순서를 정한 적 없으면 null. 순서를 정한 작품에 새로 만든 명장면은 MAX+1(맨 뒤). 목록은 displayOrder 오름차순, null은 뒤에 최신순 (2026-10-26 추가)",
+            "example": 0
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -12363,6 +12369,12 @@
                   "type": "string",
                   "nullable": true,
                   "description": "한줄 감상"
+                },
+                "displayOrder": {
+                  "type": "integer",
+                  "nullable": true,
+                  "minimum": 0,
+                  "description": "드래그 정렬 순서(0이 맨 앞), null이면 해제. displayOrder만 보내면 updatedAt이 바뀌지 않아 홈 \"최근 기록\"에 영향이 없다. 0 이상 정수가 아니면 400 INVALID_REQUEST"
                 }
               }
             }

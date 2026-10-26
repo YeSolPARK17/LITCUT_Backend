@@ -355,6 +355,14 @@ Response:
 GET /api/contents/{contentId}/scene-records
 ```
 
+Rows are ordered by `displayOrder` ascending first; rows without one (`null`: the content was never
+reordered, or the order was cleared) follow, newest first (`createdAt` desc). Each row includes
+`displayOrder` (number or `null`). `GET /api/contents/{contentId}/records` uses the same order.
+
+A new scene record (`POST`) gets `displayOrder = MAX + 1` over the user's active scene records of
+that content, so it goes last once the user has reordered that content. If none of them has a
+`displayOrder`, the new one is `null` too (newest-first order is kept).
+
 ### Query Parameters
 
 | Name | Type | Required | Default | Description |
@@ -432,6 +440,7 @@ Nullable fields can be cleared by sending `null` or an empty string.
 | `sceneEndTime` | number or null | No | Scene end time in seconds. Omitted = unchanged, `null` = clear. The resulting end time must be `>= sceneTime`; when only one of the two is sent it is compared with the stored other value (`400 INVALID_REQUEST` otherwise). |
 | `imageUrl` | string | Yes | Scene image URL. |
 | `oneLineReview` | string | Yes | Short scene review. |
+| `displayOrder` | number or null | Yes | Manual position within the content for drag-to-reorder (`0` = first). Integer `>= 0`, otherwise `400 INVALID_REQUEST`; `null` clears it. A request with **only** `displayOrder` does not change `updatedAt`, so reordering never changes the home "recent record". To save a new order, PATCH each record of the content with its index. |
 
 ### Request Example
 
@@ -929,4 +938,5 @@ Response:
 - Branch error handling by `code`, not exact `message`.
 - `sceneTime` and `sceneEndTime` are stored as seconds (`scene_record.scene_time`, `scene_end_time`). Omitting them in PATCH never clears them.
 - `sceneEndTime` requires the DB migration `scripts/migrations/20261021-social-email-and-scene-end-time.sql` before deploying.
+- `displayOrder` (scene records) requires the DB migration `scripts/migrations/20261026-scene-record-display-order.sql` before deploying.
 - Delete APIs are soft deletes. Deleted rows are excluded from list APIs.

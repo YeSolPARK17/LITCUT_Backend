@@ -312,6 +312,7 @@ const recordSwaggerSpec = {
           sceneTime: { type: 'integer', example: 3600 },
           imageUrl: { type: 'string', nullable: true },
           oneLineReview: { type: 'string', nullable: true },
+          displayOrder: { type: 'integer', nullable: true, example: 0, description: '드래그 정렬 순서(0이 맨 앞). 작품의 순서를 정한 적 없으면 null, 정한 작품에 새로 만든 명장면은 MAX+1(맨 뒤)' },
           createdAt: { type: 'string', format: 'date-time' },
           updatedAt: { type: 'string', format: 'date-time' },
         },
@@ -402,7 +403,7 @@ const recordSwaggerSpec = {
       },
       SceneRecordPatch: {
         required: true,
-        content: { 'application/json': { schema: { type: 'object', properties: { episodeNumber: { type: 'integer', nullable: true }, sceneTitle: { type: 'string' }, sceneTime: { type: 'integer' }, imageUrl: { type: 'string', nullable: true }, oneLineReview: { type: 'string', nullable: true } } } } },
+        content: { 'application/json': { schema: { type: 'object', properties: { episodeNumber: { type: 'integer', nullable: true }, sceneTitle: { type: 'string' }, sceneTime: { type: 'integer' }, imageUrl: { type: 'string', nullable: true }, oneLineReview: { type: 'string', nullable: true }, displayOrder: { type: 'integer', nullable: true, minimum: 0, description: '드래그 정렬 순서(0이 맨 앞), null이면 해제. 이것만 보내면 updatedAt 유지' } } } } },
       },
       OverallReview: {
         required: true,
