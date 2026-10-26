@@ -97,17 +97,20 @@ POST /api/auth/email/password/reset           { "verificationToken": "...", "pas
 - 발송 응답은 가입 여부와 관계없이 같다. 실제 메일은 **이메일로 가입한 계정**에만 간다. 소셜로만 가입한 계정은 비밀번호가 없어서 재설정 대상이 아니다.
 - 재설정이 끝나면 `{ "success": true }`. 그 계정의 **모든 기기 로그인이 해지**된다. 앱은 로그인 화면으로 보낸다.
 
-## 4. 메일 발송 수단이 없을 때 (현재 상태)
+## 4. 메일 발송 (2026-10-26: Gmail SMTP)
 
-실제 메일 발송 수단은 아직 정하지 않았다. 서버 정책은 다음과 같다.
+인증번호는 Gmail SMTP로 보낸다(서버 `AUTH_MAIL_PROVIDER=smtp`, 설정: [DEPLOY_MAIL_SMTP.md](DEPLOY_MAIL_SMTP.md)). API는 그대로다.
 
 | 상황 | 동작 |
 |---|---|
+| SMTP 설정 완료 | 인증번호 메일 발송. 제목 "[LITCUT] 이메일 인증 코드 안내"(가입) / "[LITCUT] 비밀번호 재설정 인증 코드 안내"(재설정), 발신자 이름 LITCUT. 스팸함에 들어갈 수 있으니 화면에 "메일이 안 오면 스팸함도 확인해 주세요"를 안내한다 |
 | 개발 서버(`NODE_ENV=development`, `AUTH_MAIL_PROVIDER=log`) | 인증번호를 메일 대신 **서버 콘솔에 출력**(주소는 가림). 시험용 |
-| 그 밖(운영 포함), 발송 수단 없음 | 인증번호 발송이 **503 `MAIL_NOT_CONFIGURED`**. 이메일 가입·비밀번호 재설정은 진행되지 않는다. 이미 있는 이메일 계정의 로그인은 된다 |
+| 설정 없음·불완전 | 인증번호 발송이 **503 `MAIL_NOT_CONFIGURED`**. 이메일 가입·비밀번호 재설정은 진행되지 않는다. 이미 있는 이메일 계정의 로그인은 된다 |
+| 메일 서버 오류(로그인 실패, 10초 타임아웃 등) | **503 `MAIL_DELIVERY_FAILED`**. 인증번호는 저장되지 않으므로 잠시 후 다시 요청하면 된다 |
+| 서버 하루 발송 한도 초과(기본 400통) | **503 `MAIL_DAILY_LIMIT_REACHED`**. 다음 날 다시 |
 
-- 앱은 503 `MAIL_NOT_CONFIGURED`를 받으면 "이메일 가입은 준비 중이에요. 카카오·구글·네이버로 로그인해 주세요"를 보여 준다.
-- 발송 수단이 정해지면 서버 설정만 바뀌고 API는 그대로다.
+- 앱 안내: `MAIL_NOT_CONFIGURED` → "이메일 가입은 준비 중이에요. 카카오·구글·네이버로 로그인해 주세요", `MAIL_DELIVERY_FAILED` → "메일을 보내지 못했어요. 잠시 후 다시 시도해 주세요", `MAIL_DAILY_LIMIT_REACHED` → "오늘은 인증 메일을 더 보낼 수 없어요. 내일 다시 시도하거나 카카오·구글·네이버로 로그인해 주세요".
+- 발송 제한: 같은 이메일·목적은 60초 간격(429 `OTP_RESEND_LIMITED`)과 시간당 5회, 같은 이메일은 가입·재설정 합쳐 하루 10회(429 `RATE_LIMITED`).
 
 ## 5. 에러 코드 요약
 
@@ -125,8 +128,9 @@ POST /api/auth/email/password/reset           { "verificationToken": "...", "pas
 | 409 | `NICKNAME_UNAVAILABLE` | 가입 | 닉네임 중복 |
 | 429 | `OTP_RESEND_LIMITED` | 발송 | 재발송 간격 |
 | 429 | `LOGIN_LOCKED` | 로그인 | 5회 실패 잠금(`retryAfterSeconds`) |
-| 429 | `RATE_LIMITED` | 전체 | 요청 과다(IP·이메일별) |
-| 503 | `MAIL_NOT_CONFIGURED` / `MAIL_DELIVERY_FAILED` | 발송 | 메일 발송 불가 |
+| 429 | `RATE_LIMITED` | 전체 | 요청 과다(IP·이메일별). 발송은 같은 이메일 시간당 5회(목적별), 하루 10회(합산) |
+| 503 | `MAIL_NOT_CONFIGURED` / `MAIL_DELIVERY_FAILED` | 발송 | 메일 발송 불가(설정 없음 / 메일 서버 오류) |
+| 503 | `MAIL_DAILY_LIMIT_REACHED` | 발송 | 서버 하루 발송 한도 초과 |
 
 ## 6. 시험 체크리스트 (개발 서버, 인증번호는 서버 콘솔에서 확인)
 

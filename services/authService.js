@@ -267,6 +267,9 @@ const createAuthService = ({ repository: repo, config, sms, mail = () => { fail(
       if (!EMAIL_PURPOSES.includes(purpose)) fail(400,'INVALID_PURPOSE');
       const email = v.email(body.email);
       await service.rate(`email-send-${purpose}`,email,5,3600);
+      // Per address per day, all purposes together (429 RATE_LIMITED); the resend interval below
+      // stays per purpose. Gmail caps the account's daily sends, see the server-wide cap below.
+      await service.rate('email-send-day',email,config.emailDailySendLimit,86400);
       const provider = mail(); // resolve before DB mutation: without a provider nothing is stored
       await repo.transaction(async db => {
         const previous = await repo.emailChallenge(email,purpose,db);
@@ -275,8 +278,18 @@ const createAuthService = ({ repository: repo, config, sms, mail = () => { fail(
         const code = String(crypto.randomInt(0,1000000)).padStart(6,'0');
         await repo.invalidateEmailProofs(email,purpose,db);
         await repo.saveEmailChallenge(email,purpose,emailCodeHash(email,purpose,code),expiry(config.emailCodeSeconds),clock(),db);
-        try { await provider.sendVerificationCode({ email,code,purpose }); }
-        catch { fail(503,'MAIL_DELIVERY_FAILED'); }
+        // Server-wide mails per day, counted only for mails actually attempted (Gmail account quota).
+        const globalKey = crypto.createHmac('sha256',config.otpSecret).update('email-send-global:all').digest('hex');
+        if (!await repo.rate(globalKey,config.mailDailyLimit,86400,clock())) {
+          logWarning('mail_daily_limit_reached', { limit: config.mailDailyLimit });
+          fail(503,'MAIL_DAILY_LIMIT_REACHED');
+        }
+        try { await provider.sendVerificationCode({ email,code,purpose,expiresInSeconds:config.emailCodeSeconds }); }
+        catch (error) {
+          // Never the code, the address or the provider message: only what went wrong.
+          logWarning('mail_delivery_failed', { purpose, category: error?.category || 'SEND', smtpCode: error?.smtpCode ?? null, responseCode: error?.responseCode ?? null });
+          fail(503,'MAIL_DELIVERY_FAILED');
+        }
       });
       return { accepted:true, expiresIn:config.emailCodeSeconds, resendAfter:config.resendSeconds };
     },

@@ -149,7 +149,7 @@ rm /tmp/email_auth.sql
 | `GOOGLE_ALLOWED_AUDIENCES` | 선택 | 다른 클라이언트도 허용해야 할 때만, 쉼표 구분. 보통 비워 둔다 |
 | `NAVER_CLIENT_ID` | 네이버 쓰려면 필수 | 네이버 개발자 센터 Client ID |
 | `NAVER_CLIENT_SECRET` | 넣지 않음 | 서버는 쓰지 않는다(프로필 API는 액세스 토큰만 받음). 비워 둔다 |
-| `AUTH_MAIL_PROVIDER` | 비워 둠 | 운영에서는 비워 둔다. `log`는 개발 서버 전용이다. 비어 있으면 이메일 가입·재설정은 503 `MAIL_NOT_CONFIGURED`(정책) |
+| `AUTH_MAIL_PROVIDER` | 비워 둠 → 2026-10-26부터 `smtp` | Gmail SMTP 발송은 [DEPLOY_MAIL_SMTP.md](DEPLOY_MAIL_SMTP.md)를 따른다. `log`는 개발 서버 전용이다. 비어 있으면 이메일 가입·재설정은 503 `MAIL_NOT_CONFIGURED` |
 | `AUTH_EMAIL_CODE_TTL_SECONDS` | 선택 | 인증번호 유효 시간, 기본 600 |
 | `AUTH_LOGIN_MAX_FAILURES` | 선택 | 로그인 실패 허용 횟수, 기본 5 |
 | `AUTH_LOGIN_FAILURE_WINDOW_SECONDS` | 선택 | 실패를 세는 창이자 잠금 시간, 기본 900 |

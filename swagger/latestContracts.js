@@ -54,11 +54,11 @@ module.exports = spec => {
     example: { success: false, code: 'LOGIN_LOCKED', message: 'LOGIN_LOCKED', retryAfterSeconds: 540 },
   };
   const emailOp = (path) => spec.paths[`/api/auth/email${path}`].post;
-  const mailError = { description: 'MAIL_NOT_CONFIGURED(메일 발송 수단 없음: 운영에서는 이메일 가입·재설정 불가) / MAIL_DELIVERY_FAILED / AUTH_NOT_CONFIGURED', ...json(ref('AuthError'), examples(['MAIL_NOT_CONFIGURED', 'MAIL_DELIVERY_FAILED'])) };
+  const mailError = { description: 'MAIL_NOT_CONFIGURED(메일 발송 수단 없음: AUTH_MAIL_PROVIDER=smtp와 SMTP_HOST·SMTP_PORT·SMTP_USER·SMTP_PASS가 모두 있어야 함) / MAIL_DELIVERY_FAILED(SMTP 로그인 실패·10초 타임아웃·연결 실패·거부. 인증번호는 저장되지 않으며 다시 요청 가능) / MAIL_DAILY_LIMIT_REACHED(서버 하루 발송 한도 AUTH_MAIL_DAILY_LIMIT, 기본 400. 다음 날 다시) / AUTH_NOT_CONFIGURED', ...json(ref('AuthError'), examples(['MAIL_NOT_CONFIGURED', 'MAIL_DELIVERY_FAILED', 'MAIL_DAILY_LIMIT_REACHED'])) };
   for (const path of ['/signup/send-code', '/password/send-code']) {
     const op = emailOp(path);
     op.responses['400'] = { description: 'INVALID_EMAIL', ...json(ref('AuthError'), examples(['INVALID_EMAIL'])) };
-    op.responses['429'] = { description: 'OTP_RESEND_LIMITED(재발송 간격) / RATE_LIMITED', ...json(ref('AuthError'), examples(['OTP_RESEND_LIMITED', 'RATE_LIMITED'])) };
+    op.responses['429'] = { description: 'OTP_RESEND_LIMITED(같은 이메일·목적 재발송 간격 AUTH_OTP_RESEND_SECONDS, 기본 60초) / RATE_LIMITED(같은 이메일·목적 시간당 5회, 또는 같은 이메일 하루 AUTH_EMAIL_DAILY_SEND_LIMIT회, 기본 10회, 가입·재설정 합산)', ...json(ref('AuthError'), examples(['OTP_RESEND_LIMITED', 'RATE_LIMITED'])) };
     op.responses['503'] = mailError;
   }
   emailOp('/signup/send-code').description = '이메일로 6자리 인증번호를 보냅니다. 응답은 가입 여부와 관계없이 같습니다(이미 가입된 이메일은 인증번호 확인 단계에서 409). 재발송 간격 AUTH_OTP_RESEND_SECONDS, 유효 시간은 응답 expiresIn(초).';

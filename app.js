@@ -12,6 +12,7 @@ const { logException, requestLogger } = require('./utils/logger');
 const { errorCode, redactText } = require('./utils/redact');
 const { initializeSimilarityProvider, closeSimilarityProvider, similarityProviderHealth } = require('./services/similarByGroup');
 const contentGenreLinker = require('./services/contentGenreLinker');
+const { initializeMailProvider } = require('./services/mail/mailProvider');
 
 const app = express();
 
@@ -204,6 +205,9 @@ const startServer = async () => {
   await initializeSimilarityProvider();
   // Genre links for contents saved from now on (background; services/contentGenreLinker.js).
   contentGenreLinker.start({ db: pool });
+  // "Mail provider: smtp (ready)" / "disabled" ...; the SMTP check runs in the background (at most
+  // 10 s) and never stops the startup. Credentials are never printed.
+  initializeMailProvider().catch(() => {});
 
   const server = app.listen(PORT, HOST, () => {
     const publicBaseUrl = process.env.PUBLIC_BASE_URL || `http://localhost:${PORT}`;
