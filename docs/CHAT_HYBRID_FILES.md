@@ -44,4 +44,4 @@
 - `test/hybridRecommendationService.test.js`
 - `test/openAiChatService.test.js`
 
-검증: Node.js v25.9.0, `npm test` 539/539 통과(2026-10-26), `npm run docs:openapi`, `git diff --check`. 자동 검증은 모의 DB/AI와 로컬 JWT HTTP 검사이며 운영 DB/TMDB/OpenAI 호출 검증은 별도다.
+검증: Node.js v25.9.0, `npm test` 635/635 통과(2026-10-28), `npm run docs:openapi`, `git diff --check`. 자동 검증은 모의 DB/AI와 로컬 JWT HTTP 검사이며 운영 DB/TMDB/OpenAI 호출 검증은 별도다.
