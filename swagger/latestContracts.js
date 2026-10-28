@@ -31,6 +31,60 @@ module.exports = spec => {
     }
   }
   spec.paths['/api/auth/social/kakao'].post.description = '카카오 SDK accessToken을 서버에서 검증합니다. 연결된 활성 회원은 Tokens, 미가입 카카오 계정은 requiresSignup=true와 일회용 socialSignupToken을 반환합니다. 클라이언트 userId로 로그인하지 않습니다. 온보딩 상태는 이 응답에 포함되지 않으며 로그인 후 GET /api/onboarding으로 조회합니다.';
+  // Google sign-in (services/social/providerVerifier.js, docs/FRONT_GOOGLE_LOGIN.md).
+  schemas.EmailConflict = {
+    type: 'object', required: ['success', 'code', 'message', 'existingLoginMethods'],
+    properties: {
+      success: { type: 'boolean', enum: [false] },
+      code: { type: 'string', enum: ['EMAIL_ALREADY_REGISTERED'] },
+      message: { type: 'string' },
+      existingLoginMethods: { type: 'array', items: { type: 'string', enum: ['KAKAO', 'NAVER', 'GOOGLE', 'EMAIL', 'PHONE'] }, description: '그 이메일을 쓰는 기존 계정의 로그인 방식. 이 방식으로 로그인하도록 안내합니다' },
+    },
+    example: { success: false, code: 'EMAIL_ALREADY_REGISTERED', message: 'EMAIL_ALREADY_REGISTERED', existingLoginMethods: ['KAKAO'] },
+  };
+  const naverLogin = spec.paths['/api/auth/social/naver'].post;
+  naverLogin.description = '네이버 로그인 SDK가 준 accessToken을 서버에서 네이버 프로필 API(/v1/nid/me)로 검증합니다. 회원 식별은 네이버가 애플리케이션마다 따로 발급하는 response.id입니다. 네이버 프로필 이메일(제공 정보 「이메일 주소」)을 계정 이메일로 씁니다. 연결된 활성 회원은 Tokens, 처음이면 requiresSignup=true와 socialSignupToken(이후 POST /api/auth/social/signup, 카카오와 같은 흐름). 새 네이버 계정의 이메일을 다른 활성 회원이 이미 쓰면 구글과 같이 409 EMAIL_ALREADY_REGISTERED와 existingLoginMethods를 반환합니다(자동 연결 없음).';
+  naverLogin.responses['409'] = { description: 'EMAIL_ALREADY_REGISTERED: 네이버 이메일을 다른 활성 회원이 사용 중. existingLoginMethods로 로그인 후 계정 연결 안내', ...json(ref('EmailConflict')) };
+  naverLogin.responses['401'] = { description: 'INVALID_SOCIAL_CREDENTIAL: 토큰 무효·만료(네이버 401 resultcode 024), 결과 코드 이상, accessToken 형식 오류', ...json(ref('AuthError'), examples(['INVALID_SOCIAL_CREDENTIAL'])) };
+  naverLogin.responses['503'] = { description: 'SOCIAL_NOT_CONFIGURED(서버에 NAVER_CLIENT_ID 없음) / SOCIAL_PROVIDER_UNAVAILABLE(네이버 5xx·네트워크·시간 초과). 잠시 후 다시 시도', ...json(ref('AuthError'), examples(['SOCIAL_NOT_CONFIGURED', 'SOCIAL_PROVIDER_UNAVAILABLE'])) };
+  // Email sign-in (services/authService.js email*, docs/FRONT_EMAIL_LOGIN.md).
+  schemas.LoginLocked = {
+    type: 'object', required: ['success', 'code', 'message', 'retryAfterSeconds'],
+    properties: { success: { type: 'boolean', enum: [false] }, code: { type: 'string', enum: ['LOGIN_LOCKED'] }, message: { type: 'string' }, retryAfterSeconds: { type: 'integer', description: '잠금이 풀릴 때까지 남은 초' } },
+    example: { success: false, code: 'LOGIN_LOCKED', message: 'LOGIN_LOCKED', retryAfterSeconds: 540 },
+  };
+  const emailOp = (path) => spec.paths[`/api/auth/email${path}`].post;
+  const mailError = { description: 'MAIL_NOT_CONFIGURED(메일 발송 수단 없음: AUTH_MAIL_PROVIDER=smtp와 SMTP_HOST·SMTP_PORT·SMTP_USER·SMTP_PASS가 모두 있어야 함) / MAIL_DELIVERY_FAILED(SMTP 로그인 실패·10초 타임아웃·연결 실패·거부. 인증번호는 저장되지 않으며 다시 요청 가능) / MAIL_DAILY_LIMIT_REACHED(서버 하루 발송 한도 AUTH_MAIL_DAILY_LIMIT, 기본 400. 다음 날 다시) / AUTH_NOT_CONFIGURED', ...json(ref('AuthError'), examples(['MAIL_NOT_CONFIGURED', 'MAIL_DELIVERY_FAILED', 'MAIL_DAILY_LIMIT_REACHED'])) };
+  for (const path of ['/signup/send-code', '/password/send-code']) {
+    const op = emailOp(path);
+    op.responses['400'] = { description: 'INVALID_EMAIL', ...json(ref('AuthError'), examples(['INVALID_EMAIL'])) };
+    op.responses['429'] = { description: 'OTP_RESEND_LIMITED(같은 이메일·목적 재발송 간격 AUTH_OTP_RESEND_SECONDS, 기본 60초) / RATE_LIMITED(같은 이메일·목적 시간당 5회, 또는 같은 이메일 하루 AUTH_EMAIL_DAILY_SEND_LIMIT회, 기본 10회, 가입·재설정 합산)', ...json(ref('AuthError'), examples(['OTP_RESEND_LIMITED', 'RATE_LIMITED'])) };
+    op.responses['503'] = mailError;
+  }
+  emailOp('/signup/send-code').description = '이메일로 6자리 인증번호를 보냅니다. 응답은 가입 여부와 관계없이 같습니다(이미 가입된 이메일은 인증번호 확인 단계에서 409). 재발송 간격 AUTH_OTP_RESEND_SECONDS, 유효 시간은 응답 expiresIn(초).';
+  emailOp('/password/send-code').description = '비밀번호 재설정 인증번호를 보냅니다. 이메일로 가입한 계정(비밀번호 있음)일 때만 실제로 발송하고, 응답은 항상 같습니다.';
+  for (const path of ['/signup/verify-code', '/password/verify-code']) {
+    emailOp(path).responses['400'] = { description: 'INVALID_EMAIL / INVALID_CODE / INVALID_OR_EXPIRED_CODE(틀림·만료·시도 초과)', ...json(ref('AuthError'), examples(['INVALID_CODE', 'INVALID_OR_EXPIRED_CODE'])) };
+  }
+  emailOp('/signup/verify-code').description = '인증번호를 확인하고 가입용 verificationToken을 줍니다. 그 이메일을 이미 다른 활성 회원이 쓰면(소셜 가입 포함) 409 EMAIL_ALREADY_REGISTERED와 existingLoginMethods.';
+  emailOp('/signup/verify-code').responses['409'] = { description: 'EMAIL_ALREADY_REGISTERED: 이미 가입된 이메일. existingLoginMethods로 안내', ...json(ref('EmailConflict')) };
+  emailOp('/password/verify-code').description = '인증번호를 확인하고 재설정용 verificationToken을 줍니다.';
+  emailOp('/signup').description = 'verificationToken(가입용), password, passwordConfirm, nickname으로 가입합니다(201 Tokens, 이메일 인증 완료 상태). name/birthDate/gender는 선택.';
+  emailOp('/signup').responses['400'] = { description: 'INVALID_PASSWORD / PASSWORD_MISMATCH / INVALID_NICKNAME', ...json(ref('AuthError'), examples(['INVALID_PASSWORD', 'PASSWORD_MISMATCH', 'INVALID_NICKNAME'])) };
+  emailOp('/signup').responses['403'] = { description: 'EMAIL_VERIFICATION_REQUIRED: verificationToken 만료·사용됨·용도 다름', ...json(ref('AuthError'), examples(['EMAIL_VERIFICATION_REQUIRED'])) };
+  emailOp('/signup').responses['409'] = { description: 'NICKNAME_UNAVAILABLE 또는 EMAIL_ALREADY_REGISTERED(existingLoginMethods 포함)', ...json({ oneOf: [ref('AuthError'), ref('EmailConflict')] }) };
+  emailOp('/login').description = '이메일로 가입한 계정의 로그인. 이메일·비밀번호가 틀리면(가입되지 않은 이메일, 소셜 전용 계정 포함) 모두 401 INVALID_LOGIN. 같은 이메일로 AUTH_LOGIN_FAILURE_WINDOW_SECONDS(기본 900초) 안에 AUTH_LOGIN_MAX_FAILURES(기본 5)회 틀리면 그 창이 끝날 때까지 429 LOGIN_LOCKED. 성공하면 실패 횟수를 초기화합니다.';
+  emailOp('/login').responses['401'] = { description: 'INVALID_LOGIN', ...json(ref('AuthError'), examples(['INVALID_LOGIN'])) };
+  emailOp('/login').responses['429'] = { description: 'LOGIN_LOCKED(retryAfterSeconds 포함) 또는 RATE_LIMITED(IP 제한)', ...json({ oneOf: [ref('LoginLocked'), ref('AuthError')] }) };
+  emailOp('/password/reset').description = '재설정용 verificationToken과 새 비밀번호로 바꿉니다. 그 계정의 모든 세션을 해지하고 로그인 실패 횟수를 초기화합니다. 응답은 항상 success=true.';
+  emailOp('/password/reset').responses['400'] = { description: 'INVALID_PASSWORD / PASSWORD_MISMATCH', ...json(ref('AuthError'), examples(['INVALID_PASSWORD', 'PASSWORD_MISMATCH'])) };
+  emailOp('/password/reset').responses['403'] = { description: 'EMAIL_VERIFICATION_REQUIRED', ...json(ref('AuthError'), examples(['EMAIL_VERIFICATION_REQUIRED'])) };
+  const googleLogin = spec.paths['/api/auth/social/google'].post;
+  googleLogin.description = 'Android Credential Manager로 받은 Google ID 토큰(idToken)을 서버에서 검증합니다: Google 공개키 서명, aud(GOOGLE_WEB_CLIENT_ID·GOOGLE_ALLOWED_AUDIENCES), iss, exp. 이메일은 email_verified=true일 때만 씁니다. 연결된 활성 회원은 Tokens, 처음이면 requiresSignup=true와 socialSignupToken(이후 POST /api/auth/social/signup, 카카오와 같은 흐름). 새 Google 계정의 확인된 이메일을 다른 활성 회원이 이미 쓰면 자동으로 연결하지 않고 409 EMAIL_ALREADY_REGISTERED와 기존 로그인 방식(existingLoginMethods)을 반환합니다.';
+  googleLogin.responses['401'] = { description: 'INVALID_SOCIAL_CREDENTIAL: 서명·aud·iss·만료 검증 실패 또는 idToken 형식 오류', ...json(ref('AuthError'), examples(['INVALID_SOCIAL_CREDENTIAL'])) };
+  googleLogin.responses['503'] = { description: 'SOCIAL_NOT_CONFIGURED(서버에 클라이언트 ID 없음) / SOCIAL_PROVIDER_UNAVAILABLE(Google 공개키를 받지 못함). 잠시 후 다시 시도', ...json(ref('AuthError'), examples(['SOCIAL_NOT_CONFIGURED', 'SOCIAL_PROVIDER_UNAVAILABLE'])) };
+  googleLogin.responses['409'] = { description: 'EMAIL_ALREADY_REGISTERED: 확인된 이메일을 다른 활성 회원이 사용 중. existingLoginMethods로 로그인 후 계정 연결 안내', ...json(ref('EmailConflict')) };
+  spec.paths['/api/auth/social/signup'].post.responses['409'] = { description: 'NICKNAME_UNAVAILABLE(닉네임 중복) 또는 EMAIL_ALREADY_REGISTERED(구글·네이버 로그인 후 가입 전에 같은 이메일이 다른 계정에 등록됨, existingLoginMethods 포함)', ...json({ oneOf: [ref('AuthError'), ref('EmailConflict')] }) };
   spec.paths['/api/auth/social/signup'].post.description = '미가입 소셜 로그인에서 받은 socialSignupToken과 nickname으로 가입합니다(201 Tokens). SMS 인증은 필수가 아닙니다. name/birthDate/gender는 선택 필드이며 null을 허용합니다. grant는 만료·일회성이고 닉네임 중복은 409 NICKNAME_UNAVAILABLE입니다. 가입 직후 온보딩 프로필이 없으므로 GET /api/onboarding은 REQUIRED입니다.';
   const refresh = spec.paths['/api/auth/token/refresh'].post;
   refresh.description = '43자 base64url refreshToken을 보내 새 accessToken/refreshToken으로 교체합니다. 이미 사용한 refreshToken을 다시 보내면 세션을 해지하고 INVALID_REFRESH_TOKEN(401)을 반환합니다. 형식 오류는 INVALID_TOKEN(401)입니다.';
@@ -227,7 +281,7 @@ module.exports = spec => {
       items: { type: 'array', maxItems: 5, items: ref('HomeRowItem'), description: '후보 최대 10개 중 요청마다 무작위 5개(원래 순서 유지). 후보가 5개 이하면 전부' },
     },
     example: {
-      key: 'INTERESTED_SIMILAR', title: '〈사랑의 불시착〉을 좋아한다면 이 작품도', titleId: 'home.interestedSimilar.1', status: 'OK',
+      key: 'INTERESTED_SIMILAR', title: '〈사랑의 불시착〉을 좋아한다면, 이 작품도', titleId: 'home.interestedSimilar.1', status: 'OK',
       anchor: { contentId: 30, title: '사랑의 불시착' }, items: [],
     },
   };
@@ -424,16 +478,17 @@ module.exports = spec => {
   // ── Record deletion (controllers/recordController.js deleteOwnedRecord / deleteContentRecords)
   schemas.ArchiveState = {
     type: 'object',
-    required: ['inArchive', 'archiveStatus', 'overallReviewCount', 'sceneRecordCount', 'episodeRecordCount'],
-    description: '삭제 직후 이 작품의 내 기록 상태. GET /api/records/contents의 archiveStatus와 같은 규칙입니다(남은 총평이 1개 이상이면 COMPLETED, 명장면·회차만 있으면 IN_PROGRESS, 기록이 없으면 목록에서 빠짐).',
+    required: ['inArchive', 'archiveStatus', 'completedAt', 'overallReviewCount', 'sceneRecordCount', 'episodeRecordCount'],
+    description: '이 작품의 내 기록 상태(삭제 직후, 또는 PUT archive-status 직후). GET /api/records/contents의 archiveStatus와 같은 규칙입니다: 총평이 1개 이상 있거나 completedAt이 있으면 COMPLETED, 그 밖에 명장면·회차만 있으면 IN_PROGRESS, 기록이 없으면 목록에서 빠짐(이때 completedAt도 지워짐).',
     properties: {
       inArchive: { type: 'boolean', description: 'false면 기록 탭 목록에서 이 작품을 뺍니다.' },
       archiveStatus: { type: 'string', enum: ['COMPLETED', 'IN_PROGRESS'], nullable: true, description: 'inArchive가 false면 null' },
+      completedAt: { type: 'string', format: 'date-time', nullable: true, description: '총평 없이 완료한 시각 또는 첫 총평 시각(user_content_status.completed_at). 완료한 적 없거나 inArchive가 false면 null (2026-10-26 추가)' },
       overallReviewCount: { type: 'integer', minimum: 0 },
       sceneRecordCount: { type: 'integer', minimum: 0 },
       episodeRecordCount: { type: 'integer', minimum: 0 },
     },
-    example: { inArchive: true, archiveStatus: 'IN_PROGRESS', overallReviewCount: 0, sceneRecordCount: 1, episodeRecordCount: 2 },
+    example: { inArchive: true, archiveStatus: 'IN_PROGRESS', completedAt: null, overallReviewCount: 0, sceneRecordCount: 1, episodeRecordCount: 2 },
   };
   const deleteNote = '소프트 삭제(deleted_at)이며 감정 선택은 그대로 남지만 어디서도 조회되지 않습니다. 삭제와 상태 재계산은 한 트랜잭션입니다. 시청 상태·좋아요(user-state)는 바뀌지 않습니다.';
   for (const [path, id, label, image] of [
@@ -483,6 +538,37 @@ module.exports = spec => {
       403: { description: 'FORBIDDEN: 요청 userId가 토큰 사용자와 다름', ...json(ref('ApiError'), examples(['FORBIDDEN'])) },
       404: { description: 'NOT_FOUND: 이 작품에 내 기록이 없음(이미 모두 삭제된 경우 포함)', ...json(ref('ApiError'), examples(['NOT_FOUND'])) },
       500: { description: 'DB 처리 오류(DATABASE_ERROR). 전부 롤백되어 아무것도 삭제되지 않습니다.', ...json(ref('ApiError'), examples(['DATABASE_ERROR'])) },
+    },
+  };
+
+  // ── Archive completion without an overall review (controllers/recordController.js updateArchiveStatus)
+  const watchStatus = spec.paths['/api/contents/{contentId}/watch-status'].put;
+  spec.paths['/api/contents/{contentId}/archive-status'] = {
+    put: {
+      tags: watchStatus.tags,
+      summary: '기록 완료/기록 중 전환(총평 없이 완료)',
+      description: '기록 탭의 완료 상태를 바꿉니다(2026-10-26). completed=true: 총평 없이 COMPLETED로 바꾸고 완료 시각(completedAt)을 저장합니다. 이미 완료 시각이 있으면 그대로 둡니다. 기록(총평·명장면·회차)이 하나도 없는 작품은 기록 탭에 없으므로 409 ARCHIVE_RECORD_REQUIRED입니다. completed=false: 완료 시각을 지워 IN_PROGRESS로 돌립니다. 총평이 남아 있으면 그것만으로 COMPLETED이므로 409 OVERALL_REVIEW_EXISTS이며 아무것도 바뀌지 않습니다. 첫 총평을 작성해도 완료 시각이 채워지고, 총평을 모두 지워도 완료 시각이 있으면 COMPLETED가 유지됩니다. 작품의 기록이 모두 삭제되면 완료 시각도 지워집니다. 시청 상태(watch-status, user-state의 watchStatus)와는 별개이며 바꾸지 않습니다. 시청 상태 행이 없던 작품을 완료하면 행이 새로 생기고 그 watchStatus는 WATCHED입니다. userId를 보내지 않습니다(토큰 사용자).',
+      security: watchStatus.security,
+      parameters: [{ $ref: '#/components/parameters/contentId' }],
+      requestBody: {
+        required: true,
+        ...json({ type: 'object', required: ['completed'], additionalProperties: false, properties: { completed: { type: 'boolean', description: 'true: 완료, false: 기록 중' } }, example: { completed: true } }),
+      },
+      responses: {
+        200: {
+          description: '변경 성공(같은 상태로 다시 보내도 200)',
+          ...json({
+            type: 'object', required: ['success', 'contentId', 'archive'],
+            properties: { success: { type: 'boolean', enum: [true] }, contentId: { type: 'integer', description: '내부 콘텐츠 ID', example: 25 }, archive: ref('ArchiveState') },
+            example: { success: true, contentId: 25, archive: { inArchive: true, archiveStatus: 'COMPLETED', completedAt: '2026-10-26T09:00:00.000Z', overallReviewCount: 0, sceneRecordCount: 2, episodeRecordCount: 1 } },
+          }),
+        },
+        400: { description: 'INVALID_REQUEST: contentId 형식 오류 또는 completed가 boolean이 아님', ...json(ref('ApiError'), examples(['INVALID_REQUEST'])) },
+        401: { description: '인증 필요', ...json(ref('ApiError'), examples(['AUTHENTICATION_REQUIRED'])) },
+        404: { description: 'NOT_FOUND: 없는(또는 삭제된) 콘텐츠', ...json(ref('ApiError'), examples(['NOT_FOUND'])) },
+        409: { description: 'ARCHIVE_RECORD_REQUIRED: 기록이 없는 작품을 완료하려 함 / OVERALL_REVIEW_EXISTS: 총평이 있는 작품을 기록 중으로 돌리려 함. 둘 다 아무것도 바뀌지 않습니다.', ...json(ref('ApiError'), examples(['ARCHIVE_RECORD_REQUIRED', 'OVERALL_REVIEW_EXISTS'])) },
+        500: { description: 'DB 처리 오류(DATABASE_ERROR). 롤백되어 아무것도 바뀌지 않습니다.', ...json(ref('ApiError'), examples(['DATABASE_ERROR'])) },
+      },
     },
   };
 };

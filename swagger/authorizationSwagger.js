@@ -1,6 +1,6 @@
 const privatePath = (path) => path === '/home' || path === '/favorites' || path === '/records/contents' ||
   /^\/contents\/tmdb\/\{contentType\}\/\{tmdbId\}\/user-state$/.test(path) ||
-  /^\/contents\/\{contentId\}\/(records|watch-status|user-state|scene-records|overall-reviews|episode-records)$/.test(path) ||
+  /^\/contents\/\{contentId\}\/(records|watch-status|archive-status|user-state|scene-records|overall-reviews|episode-records)$/.test(path) ||
   /^\/(scene-records|overall-reviews|episode-records)\//.test(path) || path.endsWith('/me');
 
 const removeIdentityInput = (schema) => {

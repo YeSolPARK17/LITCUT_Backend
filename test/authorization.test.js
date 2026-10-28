@@ -39,12 +39,14 @@ async function fixture(env = {}) {
       return /COUNT\(\*\)/.test(sql) ? [[{totalElements:0}]] : [[]];
     }
     if (/LEFT JOIN user_content_status/.test(sql)) return [[]]; // public popularity aggregate
-    // Archive state after a delete: one SELECT with three owner-scoped COUNT subqueries.
+    // Archive state after a delete: one SELECT with three owner-scoped COUNT subqueries and the
+    // owner's completion time.
     if (/AS overallReviewCount/.test(sql)) {
-      assert.equal((sql.match(/user_id = \? AND content_id = \?/g)||[]).length,3);
+      assert.equal((sql.match(/user_id = \? AND content_id = \?/g)||[]).length,4);
       const [uid,cid]=params;
+      assert.deepEqual(params,[uid,cid,uid,cid,uid,cid,uid,cid]);
       const count=(name)=>records[name].filter(r=>r.userId===uid&&r.contentId===cid&&!r.deleted).length;
-      return [[{overallReviewCount:count('overall_review'),sceneRecordCount:count('scene_record'),episodeRecordCount:count('episode_record')}]];
+      return [[{overallReviewCount:count('overall_review'),sceneRecordCount:count('scene_record'),episodeRecordCount:count('episode_record'),completedAt:null}]];
     }
     const table=resources.find(([,table]) => new RegExp(`(?:FROM|UPDATE|INTO) ${table}(?:\\s|$)`).test(sql));
     if (/FOR UPDATE/.test(sql)) {
@@ -70,6 +72,8 @@ async function fixture(env = {}) {
       return [{affectedRows:found?1:0}];
     }
     if (/INSERT INTO (scene_record|overall_review|episode_record)/.test(sql)) {assert.equal(params[0],'1');return [{insertId:44,affectedRows:1}];}
+    // Archive completion cleared after a delete: scoped to the caller (user_id, content_id).
+    if (/UPDATE user_content_status\s+SET completed_at = NULL/.test(sql)) {assert.match(sql,/WHERE user_id = \? AND content_id = \?/);assert(['1','2'].includes(params[0]));return [{affectedRows:0}];}
     if (/user_content_status/.test(sql)) {assert.match(sql,/user_id/);assert(params.includes('1'));return /INSERT/.test(sql)?[{affectedRows:1}]:[[{watchStatus:'WATCHED',isFavorite:1}]];}
     if(table) {
       assert.match(sql,/(?:\w+\.)?user_id = \?/);
@@ -146,7 +150,7 @@ test('DELETE /contents/:contentId/records removes only the caller\'s records; ot
     const res=await f.request('DELETE','/contents/25/records');
     assert.equal(res.status,200);
     assert.deepEqual(res.body,{success:true,contentId:25,deletedCounts:{overallReviewCount:1,sceneRecordCount:1,episodeRecordCount:1},
-      archive:{inArchive:false,archiveStatus:null,overallReviewCount:0,sceneRecordCount:0,episodeRecordCount:0}});
+      archive:{inArchive:false,archiveStatus:null,completedAt:null,overallReviewCount:0,sceneRecordCount:0,episodeRecordCount:0}});
     for(const [,table] of resources) {
       assert.equal(f.records[table][0].deleted,true,`${table} own row deleted`);
       assert.equal(f.records[table][1].deleted,false,`${table} other user's row kept`);
@@ -184,7 +188,7 @@ for(const [path,table,id,field]of resources) {
       assert.equal(res.status,200);assert.equal(res.body[id],11);assert.equal(res.body.contentId,25);
       // Caller 1 still has the other two record kinds for content 25; caller 2's rows never count.
       const left={overallReviewCount:1,sceneRecordCount:1,episodeRecordCount:1,[{'scene-records':'sceneRecordCount','overall-reviews':'overallReviewCount','episode-records':'episodeRecordCount'}[path]]:0};
-      assert.deepEqual(res.body.archive,{inArchive:true,archiveStatus:left.overallReviewCount?'COMPLETED':'IN_PROGRESS',...left});
+      assert.deepEqual(res.body.archive,{inArchive:true,archiveStatus:left.overallReviewCount?'COMPLETED':'IN_PROGRESS',completedAt:null,...left});
       assert(f.calls.some(c=>c.sql==='COMMIT'));
     }finally{await f.close();}
   });

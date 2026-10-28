@@ -8,6 +8,7 @@ const homeService = require('../services/homeService');
 const exploreService = require('../services/exploreService');
 const pool = require('../config/db');
 const { upsertTmdbContents } = require('../repositories/contentUpsert');
+const contentGenreLinker = require('../services/contentGenreLinker');
 const { createContentSchema } = require('../repositories/contentSchema');
 const { firstGenre, genreListSql, genreNameColumn } = require('../repositories/genreListSql');
 const errorResponse = require('../utils/errorResponse');
@@ -536,11 +537,12 @@ const createContent = async (req, res) => {
 
     const contentId = result.insertId;
 
-    // Genres are not written here: scripts/backfill_tmdb_content_relations.cjs is the only writer of
-    // content_genre (mappings, keyword rules, order), and genre rows come only from migrations.
-    // A `genres` field in the body is ignored.
+    // A `genres` field in the body is ignored: genre links come from TMDB with the mapping rules,
+    // in the background after the response (services/contentGenreLinker.js), and genre rows only
+    // from migrations.
 
     await connection.commit();
+    contentGenreLinker.enqueue([{ tmdbId, contentType }]);
 
     return res.status(201).json({
       success: true,

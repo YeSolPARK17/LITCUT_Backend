@@ -94,6 +94,7 @@ CREATE TABLE `scene_record` (
   `scene_end_time` int DEFAULT NULL,
   `image_url` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `one_line_review` varchar(500) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `display_order` int DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   `deleted_at` datetime DEFAULT NULL,

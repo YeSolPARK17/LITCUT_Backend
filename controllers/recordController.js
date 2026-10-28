@@ -50,12 +50,14 @@ const insertOverallReviewEmotions = async (connection, overallReviewId, emotionI
     [emotionIds.map((emotionId) => [overallReviewId, emotionId])],
   );
 };
+// Chip order on screen (displayOrder 1..5). IDs never change; only names and order do
+// (2026-10-26: 2 인상적이에요 -> 놀랐어요, 3 흥미로워요 -> 애매해요, order 1, 2, 4, 3, 5).
 const EMOTION_OPTIONS = [
-  { emotionId: 1, emotionName: '설레요', chipImageUrl: null },
-  { emotionId: 2, emotionName: '인상적이에요', chipImageUrl: null },
-  { emotionId: 3, emotionName: '흥미로워요', chipImageUrl: null },
-  { emotionId: 4, emotionName: '화나요', chipImageUrl: null },
-  { emotionId: 5, emotionName: '슬퍼요', chipImageUrl: null },
+  { emotionId: 1, emotionName: '설레요', chipImageUrl: null, displayOrder: 1 },
+  { emotionId: 2, emotionName: '놀랐어요', chipImageUrl: null, displayOrder: 2 },
+  { emotionId: 4, emotionName: '화나요', chipImageUrl: null, displayOrder: 3 },
+  { emotionId: 3, emotionName: '애매해요', chipImageUrl: null, displayOrder: 4 },
+  { emotionId: 5, emotionName: '슬퍼요', chipImageUrl: null, displayOrder: 5 },
 ];
 const WATCH_STATUS_OPTIONS = {
   WANT_TO_WATCH: '보고싶어요',
@@ -87,6 +89,13 @@ const parseSceneEndTime = (value) => {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? { value: parsed } : { error: true };
 };
+
+// Manual drag-to-reorder within one content (scene_record.display_order, 0 = first). Rows without a
+// position (content never reordered, or cleared with null) follow, newest first. New scenes of an
+// ordered content get MAX + 1 in createSceneRecord, so they go last.
+// Column: scripts/migrations/20261026-scene-record-display-order.sql
+const SCENE_RECORD_ORDER = 'ORDER BY display_order IS NULL, display_order ASC, created_at DESC, scene_record_id DESC';
+const MAX_DISPLAY_ORDER = 2147483647;
 
 const validateRecordId = (res, idName, id) => {
   if (!id) {
@@ -160,9 +169,17 @@ const getEmotions = async (req, res) => {
       ],
     );
 
+    // Names come from the DB; displayOrder always comes from EMOTION_OPTIONS (no DB column).
+    const emotions = rows.length === EMOTION_OPTIONS.length
+      ? rows.map((row) => ({
+        ...row,
+        displayOrder: EMOTION_OPTIONS.find((emotion) => emotion.emotionId === Number(row.emotionId)).displayOrder,
+      }))
+      : EMOTION_OPTIONS;
+
     return res.status(200).json({
       success: true,
-      emotions: rows.length === EMOTION_OPTIONS.length ? rows : EMOTION_OPTIONS,
+      emotions,
     });
   } catch (error) {
     return databaseError(res,error,req);
@@ -306,13 +323,14 @@ const getContentRecords = async (req, res) => {
         scene_end_time AS sceneEndTime,
         image_url AS imageUrl,
         one_line_review AS oneLineReview,
+        display_order AS displayOrder,
         created_at AS createdAt,
         updated_at AS updatedAt
       FROM scene_record
       WHERE content_id = ?
         AND user_id = ?
         AND deleted_at IS NULL
-      ORDER BY created_at DESC, scene_record_id DESC
+      ${SCENE_RECORD_ORDER}
       LIMIT ?
     `;
 
@@ -390,8 +408,9 @@ const getRecordContents = async (req, res) => {
     archiveParams.push(watchStatus);
   }
   const archiveWhere = archiveFilters.length > 0 ? `AND ${archiveFilters.join(' AND ')}` : '';
-  // Record completion is independent of the user's viewing status.
-  const archiveStatusSql = "CASE WHEN SUM(CASE WHEN r.record_type = 'OVERALL' THEN 1 ELSE 0 END) > 0 THEN 'COMPLETED' ELSE 'IN_PROGRESS' END";
+  // Record completion is independent of the user's viewing status: any overall review, or
+  // completion marked without one (user_content_status.completed_at, PUT .../archive-status).
+  const archiveStatusSql = "CASE WHEN SUM(CASE WHEN r.record_type = 'OVERALL' THEN 1 ELSE 0 END) > 0 OR MAX(ucs.completed_at) IS NOT NULL THEN 'COMPLETED' ELSE 'IN_PROGRESS' END";
   const archiveHaving = archiveStatus === undefined ? '' : `HAVING ${archiveStatusSql} = ?`;
   const archiveStatusParams = archiveStatus === undefined ? [] : [archiveStatus];
 
@@ -424,6 +443,7 @@ const getRecordContents = async (req, res) => {
         c.poster_url AS posterUrl,
         ${genreListSql(await recordSchema.get())} AS genres,
         ucs.watch_status AS watchStatus,
+        MAX(ucs.completed_at) AS completedAt,
         COUNT(*) AS totalRecordCount,
         SUM(CASE WHEN r.record_type = 'OVERALL' THEN 1 ELSE 0 END) AS overallReviewCount,
         SUM(CASE WHEN r.record_type = 'SCENE' THEN 1 ELSE 0 END) AS sceneRecordCount,
@@ -480,7 +500,8 @@ const getRecordContents = async (req, res) => {
         genre: firstGenre(row.genres),
         genres: row.genres || null,
         overview: row.overview || '',
-        archiveStatus: Number(row.overallReviewCount) > 0 ? 'COMPLETED' : 'IN_PROGRESS',
+        archiveStatus: Number(row.overallReviewCount) > 0 || row.completedAt ? 'COMPLETED' : 'IN_PROGRESS',
+        completedAt: row.completedAt || null,
         totalRecordCount: Number(row.totalRecordCount),
         overallReviewCount: Number(row.overallReviewCount),
         sceneRecordCount: Number(row.sceneRecordCount),
@@ -527,6 +548,9 @@ const createSceneRecord = async (req, res) => {
   }
 
   try {
+    // Once the user has ordered this content's scenes, a new scene goes last (MAX + 1). Before
+    // that, MAX is NULL and so is the new display_order (newest-first order is kept). The MAX is
+    // read in a derived table because MySQL does not allow a subquery on the insert target.
     const sql = `
       INSERT INTO scene_record (
         user_id,
@@ -536,9 +560,17 @@ const createSceneRecord = async (req, res) => {
         scene_time,
         scene_end_time,
         image_url,
-        one_line_review
+        one_line_review,
+        display_order
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      SELECT ?, ?, ?, ?, ?, ?, ?, ?, LEAST(current_order.max_order + 1, ${MAX_DISPLAY_ORDER})
+      FROM (
+        SELECT MAX(display_order) AS max_order
+        FROM scene_record
+        WHERE user_id = ?
+          AND content_id = ?
+          AND deleted_at IS NULL
+      ) AS current_order
     `;
 
     const [result] = await pool.execute(sql, [
@@ -550,6 +582,8 @@ const createSceneRecord = async (req, res) => {
       endTime.value,
       imageUrl || null,
       oneLineReview || null,
+      userId,
+      contentId,
     ]);
 
     return res.status(201).json({
@@ -593,11 +627,12 @@ const getSceneRecords = async (req, res) => {
         scene_end_time AS sceneEndTime,
         image_url AS imageUrl,
         one_line_review AS oneLineReview,
+        display_order AS displayOrder,
         created_at AS createdAt,
         updated_at AS updatedAt
       FROM scene_record
       WHERE ${where.join(' AND ')}
-      ORDER BY created_at DESC, scene_record_id DESC
+      ${SCENE_RECORD_ORDER}
       LIMIT ? OFFSET ?
     `;
 
@@ -686,6 +721,25 @@ const updateSceneRecord = async (req, res) => {
     params.push(isBlank(req.body.oneLineReview) ? null : req.body.oneLineReview);
   }
 
+  // A request that only moves the record (displayOrder) keeps updated_at, so reordering never
+  // changes the home "recent record" or the archive dates. updated_at is ON UPDATE
+  // CURRENT_TIMESTAMP, so it has to be assigned to itself explicitly.
+  const touchesContent = updates.length > 0;
+
+  if (hasOwn(req.body, 'displayOrder')) {
+    const { displayOrder } = req.body;
+    const parsedDisplayOrder = displayOrder === null || displayOrder === '' ? null : Number(displayOrder);
+
+    if (parsedDisplayOrder !== null
+      && (!['number', 'string'].includes(typeof displayOrder) || !Number.isInteger(parsedDisplayOrder)
+        || parsedDisplayOrder < 0 || parsedDisplayOrder > MAX_DISPLAY_ORDER)) {
+      return errorResponse(res, 400, 'INVALID_REQUEST', 'displayOrder must be an integer greater than or equal to 0, or null.');
+    }
+
+    updates.push('display_order = ?');
+    params.push(parsedDisplayOrder);
+  }
+
   if (updates.length === 0) {
     return errorResponse(res, 400, 'INVALID_REQUEST', 'At least one field is required.');
   }
@@ -717,7 +771,7 @@ const updateSceneRecord = async (req, res) => {
         UPDATE scene_record
         SET
           ${updates.join(',\n          ')},
-          updated_at = CURRENT_TIMESTAMP
+          updated_at = ${touchesContent ? 'CURRENT_TIMESTAMP' : 'updated_at'}
         WHERE scene_record_id = ?
           AND user_id = ?
           AND deleted_at IS NULL
@@ -780,6 +834,8 @@ const createOverallReview = async (req, res) => {
       [userId, contentId, reviewText],
     );
     await insertOverallReviewEmotions(connection, result.insertId, emotionIds);
+    // Completion time = the first overall review, unless the content was marked completed before.
+    await markArchiveCompleted(connection, userId, contentId);
     await connection.commit();
 
     return res.status(201).json({
@@ -1170,31 +1226,132 @@ const updateEpisodeRecord = async (req, res) => {
 };
 
 
-// ── Record deletion (soft delete) ──
-// Same rules as GET /api/records/contents: any overall review -> COMPLETED, other records only ->
-// IN_PROGRESS, no records -> not in the archive list. Computed from the rows, never stored.
+// ── Archive state (records tab) ──
+// Same rules as GET /api/records/contents: any overall review, or completed_at set -> COMPLETED;
+// other records only -> IN_PROGRESS; no records -> not in the archive list. completed_at
+// (user_content_status) is the only stored part; it is set by PUT .../archive-status
+// { completed: true } and by the first overall review, and cleared by { completed: false } or when
+// the content has no record left.
 const readArchiveState = async (db, userId, contentId) => {
   const [[row]] = await db.execute(
     `
       SELECT
         (SELECT COUNT(*) FROM overall_review WHERE user_id = ? AND content_id = ? AND deleted_at IS NULL) AS overallReviewCount,
         (SELECT COUNT(*) FROM scene_record WHERE user_id = ? AND content_id = ? AND deleted_at IS NULL) AS sceneRecordCount,
-        (SELECT COUNT(*) FROM episode_record WHERE user_id = ? AND content_id = ? AND deleted_at IS NULL) AS episodeRecordCount
+        (SELECT COUNT(*) FROM episode_record WHERE user_id = ? AND content_id = ? AND deleted_at IS NULL) AS episodeRecordCount,
+        (SELECT completed_at FROM user_content_status WHERE user_id = ? AND content_id = ? AND deleted_at IS NULL LIMIT 1) AS completedAt
     `,
-    [userId, contentId, userId, contentId, userId, contentId],
+    [userId, contentId, userId, contentId, userId, contentId, userId, contentId],
   );
   const overallReviewCount = Number(row?.overallReviewCount || 0);
   const sceneRecordCount = Number(row?.sceneRecordCount || 0);
   const episodeRecordCount = Number(row?.episodeRecordCount || 0);
+  const completedAt = row?.completedAt || null;
   const inArchive = overallReviewCount + sceneRecordCount + episodeRecordCount > 0;
 
   return {
     inArchive,
-    archiveStatus: inArchive ? (overallReviewCount > 0 ? 'COMPLETED' : 'IN_PROGRESS') : null,
+    archiveStatus: inArchive ? (overallReviewCount > 0 || completedAt ? 'COMPLETED' : 'IN_PROGRESS') : null,
+    completedAt: inArchive ? completedAt : null,
     overallReviewCount,
     sceneRecordCount,
     episodeRecordCount,
   };
+};
+
+// Sets completed_at once (an earlier completion time is kept). A content without a status row
+// gets one; watch_status is NOT NULL there, so that new row says WATCHED. An existing row keeps
+// its watch status and favorite. last_recorded_at is left as it is (as in the favorite toggle).
+const markArchiveCompleted = (db, userId, contentId) => db.execute(
+  `
+    INSERT INTO user_content_status (user_id, content_id, watch_status, completed_at)
+    VALUES (?, ?, 'WATCHED', CURRENT_TIMESTAMP)
+    ON DUPLICATE KEY UPDATE
+      completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP),
+      last_recorded_at = last_recorded_at
+  `,
+  [userId, contentId],
+);
+
+const clearArchiveCompleted = (db, userId, contentId) => db.execute(
+  `
+    UPDATE user_content_status
+    SET completed_at = NULL, last_recorded_at = last_recorded_at
+    WHERE user_id = ? AND content_id = ? AND deleted_at IS NULL AND completed_at IS NOT NULL
+  `,
+  [userId, contentId],
+);
+
+// After a deletion: a content with no record left leaves the archive, and its completion goes too
+// (recording it again starts IN_PROGRESS). With records left, completion stays.
+const archiveStateAfterDelete = async (db, userId, contentId) => {
+  const archive = await readArchiveState(db, userId, contentId);
+  if (!archive.inArchive) await clearArchiveCompleted(db, userId, contentId);
+  return archive;
+};
+
+// PUT /api/contents/{contentId}/archive-status { completed: true | false }
+// true: completes the content without an overall review (completed_at). Only a content with at
+//   least one record (it is in the records tab); otherwise 409 ARCHIVE_RECORD_REQUIRED.
+// false: back to IN_PROGRESS. Not possible while an overall review exists (that alone makes it
+//   COMPLETED): 409 OVERALL_REVIEW_EXISTS and nothing changes.
+// Watch status (watch-status / user-state) is independent and never changed by this API.
+const updateArchiveStatus = async (req, res) => {
+  const userId = getCurrentUserId(req,res);
+  if (userId === null) return;
+  const contentId = toPositiveInteger(req.params.contentId);
+
+  if (!validateContentId(res, contentId)) {
+    return;
+  }
+  const completed = req.body?.completed;
+  if (typeof completed !== 'boolean') {
+    return errorResponse(res, 400, 'INVALID_REQUEST', 'completed must be true or false.');
+  }
+
+  let connection;
+  let archive;
+  try {
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+
+    // Serializes with other completion changes of this content.
+    const [[content]] = await connection.execute(
+      'SELECT content_id FROM content WHERE content_id = ? AND deleted_at IS NULL FOR UPDATE',
+      [contentId],
+    );
+    if (!content) {
+      await connection.rollback();
+      return errorResponse(res, 404, 'NOT_FOUND', 'Content was not found.');
+    }
+
+    const before = await readArchiveState(connection, userId, contentId);
+    if (completed && !before.inArchive) {
+      await connection.rollback();
+      return errorResponse(res, 409, 'ARCHIVE_RECORD_REQUIRED', 'Only a content with at least one record can be completed.');
+    }
+    if (!completed && before.overallReviewCount > 0) {
+      await connection.rollback();
+      return errorResponse(res, 409, 'OVERALL_REVIEW_EXISTS', 'A content with an overall review stays completed. Delete its overall reviews to mark it in progress.');
+    }
+
+    if (completed) await markArchiveCompleted(connection, userId, contentId);
+    else await clearArchiveCompleted(connection, userId, contentId);
+
+    archive = await readArchiveState(connection, userId, contentId);
+    await connection.commit();
+  } catch (error) {
+    if (connection) await connection.rollback();
+    return databaseError(res,error,req);
+  } finally {
+    connection?.release();
+  }
+
+  return res.status(200).json({
+    success: true,
+    contentId,
+    archive,
+  });
 };
 
 // Runs after the DB commit. A failure never fails the request; it is logged for manual cleanup.
@@ -1256,7 +1413,7 @@ const deleteOwnedRecord = ({ table, idColumn, idName, notFoundMessage, hasImage 
       [recordId, userId],
     );
 
-    archive = await readArchiveState(connection, userId, owned.contentId);
+    archive = await archiveStateAfterDelete(connection, userId, owned.contentId);
     await connection.commit();
   } catch (error) {
     if (connection) await connection.rollback();
@@ -1289,7 +1446,8 @@ const deleteEpisodeRecord = deleteOwnedRecord({
 });
 
 // All of the caller's records for one content, in one transaction. Watch status and favorite
-// (user_content_status) are kept: they are not records.
+// (user_content_status) are kept: they are not records. The archive completion (completed_at) is
+// cleared, as the content leaves the archive.
 const deleteContentRecords = async (req, res) => {
   const userId = getCurrentUserId(req,res);
   if (userId === null) return;
@@ -1337,7 +1495,7 @@ const deleteContentRecords = async (req, res) => {
       );
     }
 
-    archive = await readArchiveState(connection, userId, contentId);
+    archive = await archiveStateAfterDelete(connection, userId, contentId);
     await connection.commit();
 
     sceneImages = sceneRows.map((row) => row.imageUrl);
@@ -1389,7 +1547,7 @@ const ownedRecord = ({table,id,param,fields,emotions=false,overallEmotions=false
   }
 };
 const getSceneRecord = ownedRecord({table:'scene_record',id:'scene_record_id',param:'sceneRecordId',
-  fields:'r.episode_number AS episodeNumber, r.scene_title AS sceneTitle, r.scene_time AS sceneTime, r.scene_end_time AS sceneEndTime, r.image_url AS imageUrl, r.one_line_review AS oneLineReview'});
+  fields:'r.episode_number AS episodeNumber, r.scene_title AS sceneTitle, r.scene_time AS sceneTime, r.scene_end_time AS sceneEndTime, r.image_url AS imageUrl, r.one_line_review AS oneLineReview, r.display_order AS displayOrder'});
 const getOverallReview = ownedRecord({table:'overall_review',id:'overall_review_id',param:'overallReviewId',overallEmotions:true,fields:'r.review_text AS reviewText'});
 const getEpisodeRecord = ownedRecord({table:'episode_record',id:'episode_record_id',param:'episodeRecordId',emotions:true,
   fields:'r.episode_number AS episodeNumber, r.review_text AS reviewText, GROUP_CONCAT(DISTINCT ere.emotion_id ORDER BY ere.emotion_id) AS emotionIds'});
@@ -1412,6 +1570,7 @@ module.exports = {
   getOverallReviews,
   getRecordContents,
   getSceneRecords,
+  updateArchiveStatus,
   updateWatchStatus,
   updateUserContentState,
   updateEpisodeRecord,

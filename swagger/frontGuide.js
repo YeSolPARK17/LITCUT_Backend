@@ -77,6 +77,10 @@ Binge(LITCUT) 영화·드라마 감상 기록 앱의 REST API입니다. **이 �
 
 | 날짜 | 내용 |
 | --- | --- |
+| 2026-10-26 | **이메일 로그인**: \`/api/auth/email/*\` 7개(가입 인증번호 발송·확인 → 가입, 로그인, 비밀번호 재설정 3단계). 비밀번호 8자 이상 영문+숫자. 이미 가입된 이메일은 인증번호 확인 단계에서 409 \`EMAIL_ALREADY_REGISTERED\`. 5회 실패 시 429 \`LOGIN_LOCKED\`. 메일 발송 수단이 없으면 503 \`MAIL_NOT_CONFIGURED\`. 상세: docs/FRONT_EMAIL_LOGIN.md |
+| 2026-10-25 | **네이버 로그인**: \`POST /api/auth/social/naver\`에 네이버 SDK의 \`accessToken\` 전송. 흐름은 카카오와 같음. 네이버 이메일을 계정 이메일로 쓰고, 다른 회원이 쓰는 이메일이면 구글과 같은 409 \`EMAIL_ALREADY_REGISTERED\`. 상세: docs/FRONT_NAVER_LOGIN.md |
+| 2026-10-25 | **구글 로그인**: \`POST /api/auth/social/google\`에 Credential Manager의 \`idToken\` 전송. 흐름은 카카오와 같음(\`requiresSignup\` → \`/social/signup\`). 확인된 이메일이 다른 계정에 있으면 409 \`EMAIL_ALREADY_REGISTERED\` + \`existingLoginMethods\`(자동 연결 안 함). 상세: docs/FRONT_GOOGLE_LOGIN.md |
+| 2026-10-25 | **회차 러닝타임**: 상세 \`content.episodes\` 추가(통산 번호 ↔ 시즌·화, 회차별 \`runtime\` 분). 넷플릭스 남은 시간 → 현재 시간 계산용. 시즌 조회 실패·값 없음은 runtime null(\`episodeRunTime\` 참고). 영화는 기존 \`content.runtime\`. 기존 필드 변경 없음 |
 | 2026-10-21 | **선호 작품 기반 추천**: 홈 추천에 \`INTERESTED_SIMILAR\` 단계 추가(기록 기반 다음, 온보딩 장르·OTT 앞), \`origins\`에 \`INTERESTED_SIMILAR\` 추가. 상세 \`similarContents\`가 TMDB /similar 대신 /recommendations(한국 작품 우선) |
 | 2026-10-21 | **QA 소규모**: \`GET /api/auth/me\`에 \`email\` 추가(카카오 확인 이메일, 없으면 null). 명장면 \`sceneEndTime\` 추가(생성·수정·목록·상세). 회차 기록 목록은 이미 \`emotionIds\`를 내려줌(앱 카드 표시 필요) |
 | 2026-10-21 | **유사 콘텐츠 이동**: \`GET /api/contents/tmdb/{contentType}/{tmdbId}/detail\` 추가(경로 ID는 항상 TMDB ID). \`similarContents\` 항목에 \`tmdbId\`·\`detailPath\` 추가, 항목의 \`contentId\`는 TMDB ID이므로 이동에 쓰지 않음 |
@@ -95,6 +99,8 @@ const notes = {
   'get /api/onboarding/options': '온보딩 설문 화면 진입 시 호출합니다. 장르·OTT는 이름순이므로 화면 순서가 필요하면 앱에서 정렬하고, 분위기는 받은 순서대로 표시합니다. 화면에는 `displayName`을 보여 주고 요청에는 `id`(문자열)를 그대로 보냅니다.',
   'put /api/onboarding': '설문 완료 버튼에서 호출합니다. 5개 필드를 모두 보내 전체 교체하며, 성공(`COMPLETED`)한 뒤에만 홈으로 이동합니다. ID는 options에서 받은 문자열 그대로 보냅니다(숫자형·한글 라벨은 400).',
   'post /api/auth/social/kakao': '카카오 SDK 로그인 직후 호출합니다. 기존 회원이면 토큰이 바로 오고, `requiresSignup: true`이면 닉네임 입력 화면을 거쳐 `POST /api/auth/social/signup`을 호출합니다. 로그인 성공 뒤에는 `GET /api/onboarding`으로 다음 화면을 정합니다.',
+  'post /api/auth/social/naver': '네이버 로그인 SDK `authenticate` 성공 직후 `NaverIdLoginSDK.getAccessToken()` 값을 보냅니다. 기존 회원이면 토큰이 바로 오고, `requiresSignup: true`이면 닉네임 입력 후 `POST /api/auth/social/signup`.',
+  'post /api/auth/social/google': 'Credential Manager로 Google 로그인 직후 idToken을 보냅니다(serverClientId = 웹 클라이언트 ID). 기존 회원이면 토큰이 바로 오고, `requiresSignup: true`이면 닉네임 입력 후 `POST /api/auth/social/signup`. 409 `EMAIL_ALREADY_REGISTERED`이면 `existingLoginMethods`의 방식(예: 카카오)으로 로그인하라고 안내합니다.',
   'post /api/auth/social/signup': '카카오 로그인에서 `requiresSignup: true`를 받은 뒤 닉네임 입력 화면에서 호출합니다. 가입 직후 온보딩 상태는 `REQUIRED`이므로 온보딩 설문으로 보냅니다.',
   'post /api/auth/token/refresh': '다른 API가 401 `INVALID_ACCESS_TOKEN`을 주거나 앱 재시작으로 accessToken이 없을 때 호출합니다. 받은 refreshToken으로 교체 저장하고 원래 요청을 한 번만 재시도합니다. 이 API도 401이면 로그인 화면으로 보냅니다.',
   'get /api/auth/me': '마이페이지·내 정보 수정 화면 진입 시 초기값을 채울 때 호출합니다. Android `AuthInterceptor`는 `/auth/` 경로에 토큰을 자동으로 붙이지 않으므로 호출부에서 Authorization 헤더를 넣어야 합니다.',
@@ -107,7 +113,7 @@ const notes = {
   'get /api/favorites': '마이페이지 좋아요 목록 화면에서 호출합니다. 페이지 나누기 없이 전체가 오며 `contents: []`만 정상적인 빈 목록입니다(오류를 빈 목록으로 처리하지 않기).',
   'put /api/contents/{contentId}/view-history': '작품 상세 화면에 작품 정보가 **표시된 뒤** 1회, 상세 응답의 `content.contentId`(내부 ID)로 호출합니다. TMDB ID를 넣지 않습니다. 실패해도 상세 화면은 그대로 두고 사용자에게 오류를 보이지 않습니다. 404는 다른 ID로 재시도하지 않습니다. 저장 시 30일이 지난 내 기록과 100개를 넘는 오래된 기록이 함께 정리됩니다.',
   'get /api/recent-contents': '마이페이지 「최근 본 콘텐츠」 화면에서 호출합니다. 최근 본 순서로 최대 `limit`개(기본 20, 최대 50)가 오고 같은 작품은 한 번만 나옵니다. `posterUrl`은 null일 수 있습니다. 503 `RECENT_CONTENT_DISABLED`면 "준비 중" 안내를 보여 줍니다. 계정 전환·로그아웃 시 화면 캐시를 비워 주세요.',
-  'get /api/contents/{contentType}/{contentId}/detail': '작품 상세 화면 진입 시 호출합니다. 미등록 작품이면 서버가 등록한 뒤 응답 `content.contentId`에 내부 ID를 넣어 주므로, 표시가 끝나면 그 ID로 `PUT /api/contents/{contentId}/view-history`를 호출합니다. OTT 로고 영역에는 「시청 제공 정보: JustWatch」 출처 표기가 필요합니다. 예고편은 응답 `videos`를 그대로 쓰면 되며 `GET /api/videos`를 따로 부를 필요가 없습니다. `videos`가 비어 있으면 예고편 영역을 숨깁니다. 영상 열기는 `appUrlAndroid` 실행을 시도하고 실패하면 `webUrl`을 엽니다. OTT 클릭은 `linkUrl`(= `watchUrl`)로 엽니다. 드라마 회차 선택지는 `content.totalEpisodes`(통산 번호)와 `content.seasons`로 만듭니다.',
+  'get /api/contents/{contentType}/{contentId}/detail': '작품 상세 화면 진입 시 호출합니다. 미등록 작품이면 서버가 등록한 뒤 응답 `content.contentId`에 내부 ID를 넣어 주므로, 표시가 끝나면 그 ID로 `PUT /api/contents/{contentId}/view-history`를 호출합니다. OTT 로고 영역에는 「시청 제공 정보: JustWatch」 출처 표기가 필요합니다. 예고편은 응답 `videos`를 그대로 쓰면 되며 `GET /api/videos`를 따로 부를 필요가 없습니다. `videos`가 비어 있으면 예고편 영역을 숨깁니다. 영상 열기는 `appUrlAndroid` 실행을 시도하고 실패하면 `webUrl`을 엽니다. OTT 클릭은 `linkUrl`(= `watchUrl`)로 엽니다. 드라마 회차 선택지는 `content.totalEpisodes`(통산 번호)와 `content.seasons`로 만듭니다. "시즌 2 · 5화"를 통산 번호로 바꾸거나 회차 러닝타임(분)이 필요하면 `content.episodes`(absoluteNumber·seasonNumber·episodeNumber·runtime)를 씁니다. 영화 러닝타임은 `content.runtime`.',
   'delete /api/scene-records/{sceneRecordId}': '명장면 상세(편집) 화면의 삭제 아이콘에서 확인 다이얼로그 후 호출합니다. 성공 후 `archive.inArchive`가 false면 기록 탭 목록으로, true면 기록보기 화면으로 돌아가 새로고침합니다. 404는 이미 삭제된 것으로 보고 목록을 새로고침합니다.',
   'delete /api/overall-reviews/{overallReviewId}': '총평 상세 화면의 삭제 아이콘에서 호출합니다. 남은 총평이 없으면 `archive.archiveStatus`가 IN_PROGRESS(기록 중)로 바뀝니다. 확인·이동·404 처리는 명장면 삭제와 같습니다.',
   'delete /api/episode-records/{episodeRecordId}': '회차 기록 상세 화면의 삭제 아이콘에서 호출합니다. 확인·이동·404 처리는 명장면 삭제와 같습니다.',

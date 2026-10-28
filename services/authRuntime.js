@@ -3,9 +3,10 @@ const { createAuthRepository } = require('../repositories/authRepository');
 const { createAuthService } = require('./authService');
 const { getSmsProvider } = require('./sms/smsProvider');
 const { createProviderVerifier } = require('./social/providerVerifier');
+const { getMailProvider } = require('./mail/mailProvider');
 let instance;
 const getAuthService = () => {
-  instance ||= createAuthService({ repository:createAuthRepository(require('../config/db')),config:getAuthConfig(),sms:getSmsProvider,verifier:createProviderVerifier() });
+  instance ||= createAuthService({ repository:createAuthRepository(require('../config/db')),config:getAuthConfig(),sms:getSmsProvider,mail:getMailProvider,verifier:createProviderVerifier() });
   return instance;
 };
 module.exports = { getAuthService };

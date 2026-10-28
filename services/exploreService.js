@@ -60,6 +60,11 @@ const anchorReuseRatioFrom = (value, warn) => {
 };
 // Preferred genres tried for the genre section.
 const MAX_GENRES_TRIED = 3;
+// RECORD_GENRE fallback while TF-IDF is not active: recorded contents looked at (newest first),
+// tried as anchors, and same-genre candidates read per anchor.
+const GENRE_FALLBACK_RECORDS = 10;
+const GENRE_FALLBACK_ANCHORS = 3;
+const GENRE_FALLBACK_CANDIDATES = 60;
 const MAX_HEADER_OTTS = 3;
 const DEFAULT_NICKNAME = '회원';
 const CONTENT_TYPES = ['MOVIE', 'DRAMA'];
@@ -168,6 +173,9 @@ const createExploreService = ({
   // Provider phase per record section (getSimilarByGroup calls, including the retry).
   similarityTimeoutMs = SIMILARITY_SECTION_TIMEOUT_MS,
   anchorReuseRatio = process.env.EXPLORE_ANCHOR_REUSE_RATIO,
+  // true while the real similarity provider (TF-IDF) answers; then RECORD_GENRE never uses the
+  // DB genre fallback. Stub (SIMILARITY_PROVIDER unset/stub) or a provider not ready: false.
+  similarityActive = () => similarByGroup.similarityProviderHealth() === 'available',
   warn = logWarning,
 } = {}) => {
   anchorReuseRatio = anchorReuseRatioFrom(anchorReuseRatio, warn);
@@ -310,6 +318,77 @@ const createExploreService = ({
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
   };
 
+  // Mapped emotion records, newest first, read once per request.
+  const emotionRecordsOf = (ctx) => {
+    if (!ctx.emotionRecords) {
+      ctx.emotionRecords = explore.getEmotionRecords(ctx.userId)
+        .then((rows) => rows.filter((record) => emotionMapping.emotions[String(record.emotion_id)]));
+    }
+    return ctx.emotionRecords;
+  };
+
+  // RECORD_GENRE without TF-IDF: a recorded content (anchor) and DB contents sharing its genres
+  // (content_genre), most shared genres first, then by popularity. The broad 휴먼·드라마 is used only
+  // when the anchor has no other genre. The anchor the emotion section will use is avoided when
+  // another recorded content fills the section. Same filters (finalize), title and reason format
+  // as the TF-IDF GENRE section.
+  const buildGenreFallback = async (ctx, key) => {
+    const anchors = await explore.getRecordAnchors(ctx.userId, GENRE_FALLBACK_RECORDS);
+    if (!anchors.length) return section({ key, status: SECTION_STATUS.EMPTY });
+
+    let emotionAnchor = null;
+    try {
+      const records = await emotionRecordsOf(ctx);
+      const next = records.find((record) => !ctx.usedAnchors.has(String(record.content_id))) || records[0];
+      emotionAnchor = next ? String(next.content_id) : null;
+    } catch (error) {
+      logSectionFailure('genre_fallback_emotion_anchor', error);
+    }
+    const avoid = new Set([...ctx.usedAnchors, ...(emotionAnchor ? [emotionAnchor] : [])]);
+    const tried = [
+      ...anchors.filter((anchor) => !avoid.has(String(anchor.content_id))),
+      ...anchors.filter((anchor) => avoid.has(String(anchor.content_id))),
+    ].slice(0, GENRE_FALLBACK_ANCHORS);
+    const genreRows = await explore.getContentGenres(tried.map((anchor) => String(anchor.content_id)));
+
+    let status = SECTION_STATUS.EMPTY;
+    for (const anchor of tried) {
+      const own = genreRows.filter((row) => String(row.content_id) === String(anchor.content_id) && row.genre_name);
+      const specific = own.filter((row) => !BROAD_GENRES.has(row.genre_name.trim().toLowerCase()));
+      const matching = specific.length ? specific : own;
+      if (!matching.length) continue;
+      const names = matching.map((row) => row.genre_name);
+      const candidates = await explore.getSameGenreContentIds({
+        genreIds: matching.map((row) => String(row.genre_id)),
+        excludeIds: [...ctx.excluded, ...ctx.used, String(anchor.content_id)],
+        limit: GENRE_FALLBACK_CANDIDATES,
+      });
+      if (!candidates.length) continue;
+      const cards = await repository.getCardsByIds(candidates.map((row) => String(row.content_id)));
+      const items = await finalize(ctx, cards, {
+        // The anchor genres this card shares ("스릴러 · 액션"), like the TF-IDF reason.
+        reasonOf: (row) => {
+          const cardGenres = String(row.genres || row.genre || '').split(',').map((name) => name.trim());
+          const shared = names.filter((name) => cardGenres.includes(name));
+          return shared.length ? shared.join(' · ') : null;
+        },
+      });
+      if (!items) {
+        status = SECTION_STATUS.INSUFFICIENT;
+        continue;
+      }
+      ctx.usedAnchors.add(String(anchor.content_id));
+      return section({
+        key,
+        status: SECTION_STATUS.OK,
+        anchor: { contentId: Number(anchor.content_id), title: anchor.title },
+        items,
+        ...ctx.copy.title('explore', key, { work: anchor.title, genre: titleGenre(names) }),
+      });
+    }
+    return section({ key, status });
+  };
+
   // 2-4. getSimilarByGroup (Codex TF-IDF; stub returns []). One anchor per section, so the title can
   // name it. STORY/GENRE: the anchor of the best result. PEOPLE: results grouped by (anchor, person);
   // among the groups of 3 or more, the one with the highest score sum (ties: the one with the
@@ -346,7 +425,11 @@ const createExploreService = ({
       if (!fresh.length) return any;
       return any.length && fresh[0].score < anchorReuseRatio * any[0].score ? any : fresh;
     })());
-    if (!results.length) return section({ key, status: SECTION_STATUS.EMPTY });
+    if (!results.length) {
+      // Only GENRE has a fallback, and only while TF-IDF is not active (PEOPLE/STORY stay hidden).
+      if (group === 'GENRE' && !similarityActive()) return buildGenreFallback(ctx, key);
+      return section({ key, status: SECTION_STATUS.EMPTY });
+    }
 
     const groups = group === 'PEOPLE'
       ? peopleGroups(results).slice(0, MAX_PEOPLE_GROUPS)
@@ -381,8 +464,7 @@ const createExploreService = ({
     const key = 'RECORD_EMOTION';
     if (!ctx.hasRecords) return section({ key, status: SECTION_STATUS.RECORD_REQUIRED, emptyMessage: ctx.recordRequiredMessage });
 
-    const records = (await explore.getEmotionRecords(ctx.userId))
-      .filter((record) => emotionMapping.emotions[String(record.emotion_id)]);
+    const records = await emotionRecordsOf(ctx);
     const anchor = records.find((record) => !ctx.usedAnchors.has(String(record.content_id))) || records[0];
     if (!anchor) return section({ key, status: SECTION_STATUS.EMPTY });
 

@@ -189,7 +189,7 @@ test('fresh schema covers runtime columns, preserves constraints, and separates 
     content: ['content_id','tmdb_id','title','content_type','release_year','release_date','overview','poster_url','popularity','vote_average','created_at','updated_at','deleted_at'],
     user: ['user_id','nickname','email','password','status','deleted_at'],
     user_content_status: ['user_content_id','user_id','content_id','watch_status','is_favorite','first_recorded_at','last_recorded_at','completed_at','deleted_at','active_user_id','active_content_id'],
-    scene_record: ['scene_record_id','user_id','content_id','episode_number','scene_title','scene_time','scene_end_time','image_url','one_line_review','created_at','updated_at','deleted_at'],
+    scene_record: ['scene_record_id','user_id','content_id','episode_number','scene_title','scene_time','scene_end_time','image_url','one_line_review','display_order','created_at','updated_at','deleted_at'],
     overall_review: ['overall_review_id','user_id','content_id','review_text','created_at','updated_at','deleted_at'],
     episode_record: ['episode_record_id','user_id','content_id','episode_number','review_text','created_at','updated_at','deleted_at'],
     episode_record_emotion: ['episode_record_id','emotion_id'], emotion: ['emotion_id','emotion_name','chip_image_url'],
@@ -210,6 +210,6 @@ test('fresh schema covers runtime columns, preserves constraints, and separates 
   assert.equal(legacy.slice(legacy.indexOf('CREATE TABLE')).trim(), schema.slice(schema.indexOf('CREATE TABLE `user_content_status`')).trim());
   assert(!/^tj\s*$/m.test(legacy));
   const seed = fs.readFileSync(path.join(root, 'scripts/seeds/reference-data.sql'), 'utf8');
-  for (const [id, name] of ['설레요','인상적이에요','흥미로워요','화나요','슬퍼요'].entries()) assert(seed.includes(`(${id + 1}, '${name}')`));
+  for (const [id, name] of ['설레요','놀랐어요','애매해요','화나요','슬퍼요'].entries()) assert(seed.includes(`(${id + 1}, '${name}')`));
   assert(!/INSERT INTO `?user\b|ON DUPLICATE|INSERT IGNORE/i.test(seed));
 });

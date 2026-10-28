@@ -8,6 +8,7 @@ const { extractAgeRating } = require('./ageRating');
 const { logWarning } = require('../utils/logger');
 const { errorCode } = require('../utils/redact');
 const { hasHangul } = require('../utils/contentTitle');
+const { idsOf } = require('./contentGenreLinks');
 
 const CACHE_TTL_MS = 1000 * 60 * 60 * 12;
 // A result with a failed optional part is kept briefly so a TMDB outage is not hit on every request.
@@ -119,6 +120,59 @@ const mediaPathByContentType = {
   DRAMA: 'tv',
 };
 
+// Episode runtimes (minutes) come from /tv/{id}/season/{n}, one request per regular season, cached
+// like the detail. At most this many seasons are looked up (later seasons keep runtime null), this
+// many at a time.
+const MAX_RUNTIME_SEASONS = 30;
+const SEASON_CONCURRENCY = 4;
+
+const positiveMinutes = (value) => (Number.isInteger(value) && value > 0 ? value : null);
+
+// Map episode_number -> runtime for one season, or null when the request failed (not cached).
+const getSeasonRuntimes = async ({ tvId, seasonNumber }) => {
+  const cacheKey = `tmdb-season-runtimes:v1:${tvId}:${seasonNumber}`;
+  const cached = cache.get(cacheKey);
+  if (cached) return new Map(cached);
+  const season = await requestTmdb(`/tv/${tvId}/season/${seasonNumber}`, {}, { timeoutMs: DETAIL_TIMEOUT_MS });
+  const episodes = requireArray(season?.episodes, 'season_episodes');
+  const entries = episodes
+    .filter((episode) => Number.isInteger(episode?.episode_number) && episode.episode_number > 0)
+    .map((episode) => [episode.episode_number, positiveMinutes(episode.runtime)]);
+  cache.set(cacheKey, entries, CACHE_TTL_MS);
+  return new Map(entries);
+};
+
+// content.episodes: every episode in the running numbering (1..totalEpisodes) with its season,
+// episode number within the season and runtime. Built from seasons[].episodeCount, the same
+// source as totalEpisodes; a season whose lookup failed keeps runtime null (partial = true).
+const toEpisodes = async ({ tvId, seasons, contentType }) => {
+  const looked = seasons.slice(0, MAX_RUNTIME_SEASONS);
+  const runtimes = new Map();
+  let partial = false;
+  for (let i = 0; i < looked.length; i += SEASON_CONCURRENCY) {
+    await Promise.all(looked.slice(i, i + SEASON_CONCURRENCY).map(async ({ seasonNumber }) => {
+      try {
+        runtimes.set(seasonNumber, await getSeasonRuntimes({ tvId, seasonNumber }));
+      } catch (error) {
+        partial = true;
+        logPartFailure({ part: `season_${seasonNumber}`, contentType, contentId: tvId, error });
+      }
+    }));
+  }
+  const episodes = [];
+  for (const { seasonNumber, episodeCount } of seasons) {
+    for (let episodeNumber = 1; episodeNumber <= episodeCount; episodeNumber += 1) {
+      episodes.push({
+        absoluteNumber: episodes.length + 1,
+        seasonNumber,
+        episodeNumber,
+        runtime: runtimes.get(seasonNumber)?.get(episodeNumber) ?? null,
+      });
+    }
+  }
+  return { episodes, partial };
+};
+
 const getContentsFromTmdb = async ({ query, contentType, page, size }) => {
   const tmdbPage = page + 1;
 
@@ -143,7 +197,9 @@ const getContentsFromTmdb = async ({ query, contentType, page, size }) => {
   });
 
   return {
-    contents: filteredResults.slice(0, size).map(toContent),
+    // genreIds: kept for the genre links of newly saved contents (services/contentGenreLinker.js);
+    // the search response is read back from the DB, so it does not carry them.
+    contents: filteredResults.slice(0, size).map((item) => ({ ...toContent(item), genreIds: idsOf(item.genre_ids) })),
     page,
     size,
     totalElements: data.total_results ?? filteredResults.length,
@@ -280,7 +336,7 @@ const getContentPageDetailFromTmdb = async ({
     throw new Error('contentType must be MOVIE or DRAMA.');
   }
 
-  const cacheKey = `tmdb-page-detail:v5:${contentType}:${contentId}:${castLimit}:${videoLimit}:${similarLimit}:${watchRegion}`;
+  const cacheKey = `tmdb-page-detail:v6:${contentType}:${contentId}:${castLimit}:${videoLimit}:${similarLimit}:${watchRegion}`;
   const cached = cache.get(cacheKey);
 
   if (cached) {
@@ -319,11 +375,19 @@ const getContentPageDetailFromTmdb = async ({
 
   const providerData = optionalPart('watch_providers', () => validateProviderResponse(detail['watch/providers']), null);
 
+  const detailContent = toDetailContent({ mediaPath, detail, overview });
+  // Dramas only; movies use content.runtime.
+  const runtimeResult = mediaPath === 'tv' && detailContent.seasons.length
+    ? await toEpisodes({ tvId: contentId, seasons: detailContent.seasons, contentType })
+    : { episodes: [], partial: false };
+  if (runtimeResult.partial) partial = true;
+
   const content = {
-    ...toDetailContent({ mediaPath, detail, overview }),
+    ...detailContent,
     // Same field as before; now the raw value of ageRating (KR first, then US).
     watchGrade: ageRating?.raw ?? null,
     ageRating,
+    episodes: runtimeResult.episodes,
   };
 
   const ottProviders = providerData ? toOttProviders(providerData, { title: content.title }) : [];
@@ -568,8 +632,22 @@ const getRecommendationsFromTmdb = async ({ contentType, tmdbId }) => {
   return toRecommendationContents({ path, params: { page: 1 }, items, mediaPath });
 };
 
+// Genre and keyword IDs of one title, for linking a newly saved content to its genres
+// (services/contentGenreLinker.js; same TMDB fields as scripts/backfill_tmdb_content_relations.cjs).
+const getGenreAndKeywordIdsFromTmdb = async ({ contentType, tmdbId }) => {
+  const mediaPath = mediaPathByContentType[contentType];
+  if (!mediaPath) throw new Error('contentType must be MOVIE or DRAMA.');
+  const detail = await requestTmdb(`/${mediaPath}/${tmdbId}`, { append_to_response: 'keywords' }, { timeoutMs: DETAIL_TIMEOUT_MS });
+  return {
+    genreIds: idsOf(detail?.genres),
+    // Movies: keywords.keywords, TV: keywords.results.
+    keywordIds: idsOf(detail?.keywords?.keywords || detail?.keywords?.results),
+  };
+};
+
 module.exports = {
   NON_DRAMA_TV_GENRES,
+  getGenreAndKeywordIdsFromTmdb,
   discoverFromTmdb,
   getHomeRowFromTmdb,
   getWatchProviderIdsFromTmdb,

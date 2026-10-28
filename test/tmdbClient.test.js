@@ -22,7 +22,7 @@ const dramaDetail = {
   tagline: '',
 };
 
-test('page detail uses one TMDB request with append_to_response and maps drama fields', async (t) => {
+test('page detail uses one TMDB detail request with append_to_response and maps drama fields', async (t) => {
   await withTmdbDetail(t, {
     detail: dramaDetail,
     parts: {
@@ -36,7 +36,8 @@ test('page detail uses one TMDB request with append_to_response and maps drama f
   }, async (client, calls) => {
     const result = await client.getContentPageDetailFromTmdb({ contentId: 11, contentType: 'DRAMA', similarLimit: 5 });
 
-    assert.equal(calls.length, 1);
+    // One detail request with every sub-resource, plus one season request per regular season (runtimes).
+    assert.deepEqual(calls.map((c) => c.pathname).sort(), ['/3/tv/11', '/3/tv/11/season/1', '/3/tv/11/season/2']);
     assert.equal(calls[0].pathname, '/3/tv/11');
     assert.equal(calls[0].searchParams.get('language'), 'ko-KR');
     assert.deepEqual(calls[0].searchParams.get('append_to_response').split(',').sort(),
@@ -75,6 +76,8 @@ test('movie detail has no seasons and null totalEpisodes; uses release_dates', a
     assert.ok(calls[0].searchParams.get('append_to_response').includes('release_dates'));
     assert.deepEqual(result.content.seasons, []);
     assert.equal(result.content.totalEpisodes, null);
+    assert.deepEqual(result.content.episodes, [], 'movies: no episodes, runtime is content.runtime');
+    assert.equal(calls.length, 1, 'no season request for a movie');
     assert.deepEqual(result.content.ageRating, { code: '12', source: 'KR', raw: '12' });
   });
 });
@@ -229,5 +232,85 @@ test('English overview timeout only empties the overview (partial), the page sti
     assert.equal(result.content.overviewLanguage, null);
     advance(6 * MINUTE);
     assert.equal((await client.getContentPageDetailFromTmdb(args)).source, 'TMDB', 'partial result expires after 5 minutes');
+  });
+});
+
+const seasonBody = (runtimes) => ({ episodes: runtimes.map((runtime, i) => ({ episode_number: i + 1, runtime })) });
+
+test('drama episodes: running number <-> (season, episode) with per-episode runtime from the season details', async (t) => {
+  await withTmdbDetail(t, {
+    detail: { ...dramaDetail, seasons: [
+      { id: 100, season_number: 0, episode_count: 1 },
+      { id: 101, season_number: 1, episode_count: 3 },
+      { id: 102, season_number: 2, episode_count: 2 },
+    ] },
+    seasons: { 0: seasonBody([99]), 1: seasonBody([62, 58, null]), 2: { episodes: [{ episode_number: 2, runtime: 70 }, { episode_number: 1, runtime: 0 }] } },
+  }, async (client, calls) => {
+    const { content } = await client.getContentPageDetailFromTmdb({ contentId: 11, contentType: 'DRAMA' });
+    assert.deepEqual(content.episodes, [
+      { absoluteNumber: 1, seasonNumber: 1, episodeNumber: 1, runtime: 62 },
+      { absoluteNumber: 2, seasonNumber: 1, episodeNumber: 2, runtime: 58 },
+      { absoluteNumber: 3, seasonNumber: 1, episodeNumber: 3, runtime: null },
+      { absoluteNumber: 4, seasonNumber: 2, episodeNumber: 1, runtime: null },
+      { absoluteNumber: 5, seasonNumber: 2, episodeNumber: 2, runtime: 70 },
+    ]);
+    assert.equal(content.episodes.length, content.totalEpisodes);
+    assert.ok(!calls.some((c) => c.pathname.endsWith('/season/0')), 'specials are not looked up');
+    // Existing fields unchanged.
+    assert.deepEqual(content.seasons.map((s) => [s.seasonNumber, s.episodeCount]), [[1, 3], [2, 2]]);
+  });
+});
+
+test('a failed season keeps its runtimes null, the page still succeeds and is cached briefly; seasons are cached', async (t) => {
+  let failSeason2 = true;
+  await withTmdbDetail(t, {
+    detail: { ...dramaDetail, seasons: [{ id: 101, season_number: 1, episode_count: 2 }, { id: 102, season_number: 2, episode_count: 1 }] },
+    onFetch: (url) => {
+      if (url.pathname.endsWith('/season/2') && failSeason2) throw new Error('synthetic season failure');
+      if (url.pathname.endsWith('/season/2')) return { ok: true, json: async () => seasonBody([45]) };
+      return null;
+    },
+    seasons: { 1: seasonBody([60, 61]) },
+  }, async (client, calls, { advance }) => {
+    const first = await client.getContentPageDetailFromTmdb({ contentId: 11, contentType: 'DRAMA' });
+    assert.deepEqual(first.content.episodes.map((e) => e.runtime), [60, 61, null]);
+
+    calls.length = 0;
+    await client.getContentPageDetailFromTmdb({ contentId: 11, contentType: 'DRAMA' });
+    assert.equal(calls.length, 0, 'within the partial cache time: no request');
+
+    failSeason2 = false;
+    advance(6 * MINUTE);
+    calls.length = 0;
+    const again = await client.getContentPageDetailFromTmdb({ contentId: 11, contentType: 'DRAMA' });
+    assert.deepEqual(again.content.episodes.map((e) => e.runtime), [60, 61, 45]);
+    assert.deepEqual(calls.map((c) => c.pathname).filter((p) => p.includes('/season/')), ['/3/tv/11/season/2'], 'season 1 from its own cache (12h)');
+
+    advance(13 * HOUR);
+    calls.length = 0;
+    await client.getContentPageDetailFromTmdb({ contentId: 11, contentType: 'DRAMA' });
+    assert.equal(calls.filter((c) => c.pathname.includes('/season/')).length, 2, 'season cache expires with the detail TTL');
+  });
+});
+
+test('season lookups are capped at 30 seasons, 4 at a time', async (t) => {
+  let active = 0;
+  let peak = 0;
+  await withTmdbDetail(t, {
+    detail: { seasons: Array.from({ length: 32 }, (_, i) => ({ id: 200 + i, season_number: i + 1, episode_count: 1 })) },
+    onFetch: async (url) => {
+      if (!url.pathname.includes('/season/')) return null;
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise((resolve) => { setImmediate(resolve); });
+      active -= 1;
+      return { ok: true, json: async () => seasonBody([50]) };
+    },
+  }, async (client, calls) => {
+    const { content } = await client.getContentPageDetailFromTmdb({ contentId: 5, contentType: 'DRAMA' });
+    assert.equal(calls.filter((c) => c.pathname.includes('/season/')).length, 30);
+    assert.ok(peak <= 4, `peak ${peak}`);
+    assert.equal(content.episodes.length, 32);
+    assert.deepEqual(content.episodes.slice(29).map((e) => e.runtime), [50, null, null]);
   });
 });

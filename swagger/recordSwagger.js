@@ -23,7 +23,7 @@ const recordSwaggerSpec = {
       get: {
         tags: ['감상 기록'],
         summary: '감정 선택지 조회',
-        description: '회차 감상 기록에서 사용하는 감정 칩 5종을 반환합니다.',
+        description: '회차 감상 기록에서 사용하는 감정 칩 5종을 화면 순서(displayOrder)대로 반환합니다. 설레요(1), 놀랐어요(2), 화나요(4), 애매해요(3), 슬퍼요(5).',
         responses: {
           200: {
             description: '감정 선택지 목록 반환 성공',
@@ -298,6 +298,7 @@ const recordSwaggerSpec = {
           emotionId: { type: 'integer', example: 1 },
           emotionName: { type: 'string', example: '설레요' },
           chipImageUrl: { type: 'string', nullable: true, example: 'https://example.com/emotions/excited.png' },
+          displayOrder: { type: 'integer', example: 1, description: '화면에 놓는 순서(1부터). 목록은 이 순서로 정렬되어 온다.' },
         },
       },
       SceneRecord: {
@@ -311,6 +312,7 @@ const recordSwaggerSpec = {
           sceneTime: { type: 'integer', example: 3600 },
           imageUrl: { type: 'string', nullable: true },
           oneLineReview: { type: 'string', nullable: true },
+          displayOrder: { type: 'integer', nullable: true, example: 0, description: '드래그 정렬 순서(0이 맨 앞). 작품의 순서를 정한 적 없으면 null, 정한 작품에 새로 만든 명장면은 MAX+1(맨 뒤)' },
           createdAt: { type: 'string', format: 'date-time' },
           updatedAt: { type: 'string', format: 'date-time' },
         },
@@ -401,7 +403,7 @@ const recordSwaggerSpec = {
       },
       SceneRecordPatch: {
         required: true,
-        content: { 'application/json': { schema: { type: 'object', properties: { episodeNumber: { type: 'integer', nullable: true }, sceneTitle: { type: 'string' }, sceneTime: { type: 'integer' }, imageUrl: { type: 'string', nullable: true }, oneLineReview: { type: 'string', nullable: true } } } } },
+        content: { 'application/json': { schema: { type: 'object', properties: { episodeNumber: { type: 'integer', nullable: true }, sceneTitle: { type: 'string' }, sceneTime: { type: 'integer' }, imageUrl: { type: 'string', nullable: true }, oneLineReview: { type: 'string', nullable: true }, displayOrder: { type: 'integer', nullable: true, minimum: 0, description: '드래그 정렬 순서(0이 맨 앞), null이면 해제. 이것만 보내면 updatedAt 유지' } } } } },
       },
       OverallReview: {
         required: true,

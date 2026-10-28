@@ -32,6 +32,20 @@ const profile = (body, now = new Date()) => {
   if (!['MALE','FEMALE','OTHER','UNSPECIFIED'].includes(body.gender)) fail(400, 'INVALID_GENDER');
   return { name, nickname: nick, phone: number, birthDate: birth, gender: body.gender };
 };
+// Email sign-in: trimmed and lower-cased; at most 254 characters, local@domain.tld.
+const email = value => {
+  if (typeof value !== 'string') fail(400, 'INVALID_EMAIL');
+  const address = value.trim().toLowerCase();
+  if (address.length > 254 || /[\x00-\x1f\x7f\s]/.test(address) || !/^[^@]+@[^@]+\.[^@.]+$/.test(address)) fail(400, 'INVALID_EMAIL');
+  return address;
+};
+// Email account password: 8 characters or more with a letter and a digit, at most 72 UTF-8 bytes
+// (bcrypt). The phone-era rule (password above) is unchanged.
+const emailPassword = (value, confirmation) => {
+  if (typeof value !== 'string' || value.length < 8 || Buffer.byteLength(value) > 72 || !/[A-Za-z]/.test(value) || !/\d/.test(value)) fail(400, 'INVALID_PASSWORD');
+  if (value !== confirmation) fail(400, 'PASSWORD_MISMATCH');
+  return value;
+};
 const token = value => {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(value)) fail(401, 'INVALID_TOKEN');
   return value;
@@ -87,4 +101,4 @@ const profileUpdate = (body, now = new Date()) => {
   if (has('profileImageUrl')) changes.profileImageUrl = body.profileImageUrl === null ? null : profileImageUrl(body.profileImageUrl);
   return changes;
 };
-module.exports = { phone, nickname, password, profile, signupProfile, profileUpdate, token };
+module.exports = { phone, nickname, password, profile, signupProfile, profileUpdate, token, email, emailPassword };

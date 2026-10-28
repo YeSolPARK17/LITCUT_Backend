@@ -33,3 +33,28 @@ test('auth transactions commit successful work, roll back errors, always release
   assert.equal(await repo.transaction(async db=>{assert.equal(db,connection);return 7;}),7);
   await assert.rejects(()=>repo.transaction(async()=>{throw new Error('synthetic');}));assert.deepEqual(events,['begin','commit','release','begin','rollback','release']);
 });
+
+test('loginMethods: EMAIL for an email account; before the email migration (no email_verified_at) EMAIL is skipped, not an error', async () => {
+  const pool = (hasColumn, row) => ({ async execute(options) {
+    if (/user_social_account/.test(options.sql)) return [[{ provider: 'KAKAO' }]];
+    if (/email_verified_at/.test(options.sql) && !hasColumn) throw Object.assign(new Error('Unknown column'), { code: 'ER_BAD_FIELD_ERROR' });
+    return [[row]];
+  } });
+  assert.deepEqual(await createAuthRepository(pool(true, { phone: '01000000000', email_account: 1 })).loginMethods('1'), ['KAKAO', 'EMAIL', 'PHONE']);
+  assert.deepEqual(await createAuthRepository(pool(true, { phone: null, email_account: 0 })).loginMethods('1'), ['KAKAO']);
+  assert.deepEqual(await createAuthRepository(pool(false, { phone: null, email_account: 0 })).loginMethods('1'), ['KAKAO']);
+  const broken = { async execute(options) { if (/user_social_account/.test(options.sql)) return [[]]; throw Object.assign(new Error('down'), { code: 'ECONNRESET' }); } };
+  await assert.rejects(createAuthRepository(broken).loginMethods('1'), (e) => e.code === 'ECONNRESET');
+});
+
+test('email repository SQL: createEmailUser marks the email verified; codes and proofs bind values', async () => {
+  const calls = [];
+  const repo = createAuthRepository({ async execute(options, args) { calls.push({ sql: options.sql, args }); return [{ insertId: 5 }]; } });
+  const user = await repo.createEmailUser({ nickname: 'n', email: 'a@mail.test', name: null, birthDate: null, gender: null }, '$2b$12$hash');
+  assert.equal(user.user_id, '5');
+  assert.match(calls[0].sql, /email_verified_at.*UTC_TIMESTAMP\(3\)/s);
+  assert.deepEqual(calls[0].args, [null, 'n', 'a@mail.test', '$2b$12$hash', null, null]);
+  await repo.addEmailProof('h', "x' OR 1=1 --", 'SIGNUP', new Date('2026-10-26T00:00:00.000Z'));
+  assert.ok(!calls[1].sql.includes('OR 1=1'));
+  assert.equal(calls[1].args[3], '2026-10-26 00:00:00.000');
+});

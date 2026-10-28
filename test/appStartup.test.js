@@ -10,7 +10,8 @@ const path = require('path');
 const root = process.env.APP_ROOT;
 const mode = process.argv[1] || 'ready';
 
-Object.assign(process.env, { DB_HOST: '127.0.0.1', DB_PORT: '3306', DB_USER: 'fixture', DB_PASSWORD: 'fixture', DB_NAME: 'fixture', PORT: '0', HOST: '127.0.0.1' });
+// AUTH_MAIL_PROVIDER set (empty) so a local .env cannot make startup open an SMTP connection.
+Object.assign(process.env, { DB_HOST: '127.0.0.1', DB_PORT: '3306', DB_USER: 'fixture', DB_PASSWORD: 'fixture', DB_NAME: 'fixture', PORT: '0', HOST: '127.0.0.1', AUTH_MAIL_PROVIDER: '' });
 const run = async () => [[]];
 require.cache[require.resolve(path.join(root, 'config/db'))] = { exports: { query: run, execute: run, getConnection: async () => ({ query: run, execute: run, release() {} }) } };
 
@@ -36,7 +37,7 @@ startServer().then((server) => {
 const fixtureEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !/authorization|cookie|password|passwd|secret|token|apikey|credential|phone|birthdate|name|smscode|otp/i.test(key.replace(/[^a-z0-9]/gi, ''))));
 const start = (mode) => execFileSync(process.execPath, ['-e', CHILD, mode], { encoding: 'utf8', timeout: 20000, env: { ...fixtureEnv, APP_ROOT: path.join(__dirname, '..') } })
-  .split(/\r?\n/).filter((line) => /provider|Server listening|Shutting down/.test(line));
+  .split(/\r?\n/).filter((line) => /provider|Server listening|Shutting down/.test(line) && !line.startsWith('Mail provider:'));
 
 test('startup: the similarity provider is initialized before listening; SIGTERM closes it after the server', () => {
   const lines = start('ready');

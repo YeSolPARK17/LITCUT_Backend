@@ -21,6 +21,8 @@ login-app/
 *.pdf
 *.html
 !scripts/hybrid-demo.html
+# The human evaluation page is source, not a generated spec.
+!tools/human-eval/index.html
 api-spec-pdf.css
 
 # Python scripts

@@ -74,6 +74,65 @@ const createExploreRepository = (db = pool) => {
     }
   };
 
+  // GENRE fallback (no TF-IDF): the user's recorded contents (any active overall review, episode
+  // or scene record), the most recently recorded first.
+  const getRecordAnchors = async (userId, limit = 10) => {
+    const [rows] = await db.query(
+      `SELECT r.content_id, c.title, c.content_type, MAX(r.recorded_at) AS recorded_at
+       FROM (
+         SELECT content_id, updated_at AS recorded_at FROM overall_review WHERE user_id = ? AND deleted_at IS NULL
+         UNION ALL SELECT content_id, updated_at FROM episode_record WHERE user_id = ? AND deleted_at IS NULL
+         UNION ALL SELECT content_id, updated_at FROM scene_record WHERE user_id = ? AND deleted_at IS NULL
+       ) r
+       INNER JOIN content c ON c.content_id = r.content_id AND c.deleted_at IS NULL
+       GROUP BY r.content_id, c.title, c.content_type
+       ORDER BY recorded_at DESC, r.content_id DESC
+       LIMIT ?`,
+      [userId, userId, userId, limit],
+    );
+    return rows;
+  };
+
+  // Genres of the given contents in display order (content_genre.sort_order, then name; by name
+  // only before the sort_order migration).
+  const getContentGenres = async (contentIds) => {
+    if (!contentIds.length) return [];
+    const select = (order) => db.query(
+      `SELECT cg.content_id, g.genre_id, g.genre_name
+       FROM content_genre cg
+       INNER JOIN genre g ON g.genre_id = cg.genre_id
+       WHERE cg.content_id IN (${inList(contentIds)})
+       ORDER BY cg.content_id, ${order}`,
+      contentIds,
+    );
+    try {
+      const [rows] = await select('cg.sort_order IS NULL, cg.sort_order, g.genre_name');
+      return rows;
+    } catch (error) {
+      if (error.code !== 'ER_BAD_FIELD_ERROR') throw error;
+      const [rows] = await select('g.genre_name');
+      return rows;
+    }
+  };
+
+  // Active contents sharing at least one of genreIds, most shared genres first, then by popularity.
+  // excludeIds are left out here already, so the limit is spent on usable candidates.
+  const getSameGenreContentIds = async ({ genreIds, excludeIds = [], limit }) => {
+    if (!genreIds.length) return [];
+    const exclusion = excludeIds.length ? `AND c.content_id NOT IN (${inList(excludeIds)})` : '';
+    const [rows] = await db.query(
+      `SELECT c.content_id, COUNT(DISTINCT cg.genre_id) AS shared_genres
+       FROM content_genre cg
+       INNER JOIN content c ON c.content_id = cg.content_id AND c.deleted_at IS NULL
+       WHERE cg.genre_id IN (${inList(genreIds)}) ${exclusion}
+       GROUP BY c.content_id, c.popularity
+       ORDER BY shared_genres DESC, c.popularity IS NULL, c.popularity DESC, c.content_id DESC
+       LIMIT ?`,
+      [...genreIds, ...excludeIds, limit],
+    );
+    return rows;
+  };
+
   // Records with an emotion, newest first: episode records, and overall reviews when the
   // overall_review_emotion table exists. Only active contents.
   const getEmotionRecords = async (userId, limit = 20) => {
@@ -103,7 +162,10 @@ const createExploreRepository = (db = pool) => {
   return {
     getContentOttRows,
     getEmotionRecords,
+    getContentGenres,
     getGenres,
+    getRecordAnchors,
+    getSameGenreContentIds,
     getOttProviders,
     getTmdbGenreMapping,
     getTmdbOttMapping,

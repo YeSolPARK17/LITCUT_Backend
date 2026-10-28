@@ -29,6 +29,14 @@ const createAuthRouter = (getService = getAuthService) => {
   router.post('/social/link/send-code',authenticate,controller.action('sendCode','LINK'));
   router.post('/social/link/verify-code',authenticate,controller.action('verifyCode','LINK'));
   router.post('/social/link',authenticate,controller.action('linkSocial'));
+  // Email sign-in (docs/FRONT_EMAIL_LOGIN.md).
+  router.post('/email/signup/send-code',controller.action('emailSendCode','SIGNUP'));
+  router.post('/email/signup/verify-code',controller.action('emailVerifyCode','SIGNUP'));
+  router.post('/email/signup',controller.action('emailSignup'));
+  router.post('/email/login',controller.action('emailLogin'));
+  router.post('/email/password/send-code',controller.action('emailSendCode','RESET'));
+  router.post('/email/password/verify-code',controller.action('emailVerifyCode','RESET'));
+  router.post('/email/password/reset',controller.action('emailResetPassword'));
   router.use(controller.error);
   return router;
 };

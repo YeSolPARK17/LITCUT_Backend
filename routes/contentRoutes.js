@@ -62,6 +62,7 @@ router.get('/records/contents', ...personal, recordController.getRecordContents)
 router.get('/contents/:contentId/records', ...personal, recordController.getContentRecords);
 router.delete('/contents/:contentId/records', ...personal, recordController.deleteContentRecords);
 router.put('/contents/:contentId/watch-status', ...personal, recordController.updateWatchStatus);
+router.put('/contents/:contentId/archive-status', ...personal, recordController.updateArchiveStatus);
 router.get('/contents/:contentId/user-state', ...personal, recordController.getUserContentState);
 router.put('/contents/:contentId/user-state', ...personal, recordController.updateUserContentState);
 

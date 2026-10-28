@@ -79,6 +79,107 @@ pm2 jlist > /dev/null && pm2 describe litcut-backend | head -40   # 실행 경�
 node -v; npm -v; pm2 -v; git -C LITCUT_Backend log --oneline -1   # 이전할 버전 기록
 ```
 
+### 2-3. 한 번에 전체 백업: `scripts/ops/backup_all.sh` (2026-10-25 추가, 27일 실행 예정)
+
+2-1(DB)과 2-2(서버 파일)를 **날짜 이름의 tar.gz 하나**로 묶는다. 실행은 사람이 서버에서 한다.
+
+**묶는 것**
+
+| 압축 안 경로 | 내용 |
+|---|---|
+| `db/login_db_<STAMP>.sql` | `login_db` 전체 덤프. 옵션: `--single-transaction --quick --no-tablespaces --set-gtid-purged=OFF --routines --triggers --events --hex-blob --default-character-set=utf8mb4 --databases login_db` |
+| `server/.env` | 앱 `.env` |
+| `server/app/...` | `git status`(추적 안 됨·무시됨·서버에서 수정됨)로 찾은 서버 전용 파일. `node_modules/`, `logs/`, `artifacts/`는 제외. 목록은 `meta/server_files.txt` |
+| `server/local_changes.patch` | 서버에서 수정된 추적 파일의 `git diff` |
+| `pm2/dump.pm2` | `pm2 save` 결과 |
+| `artifacts/` | 앱 `artifacts/` |
+| `old-backups/` | 기존 `~/backup_full_*.sql` |
+| `meta/` | 버전(git·node·mysqldump·pm2), `git status`, 덤프 로그 |
+
+- **비밀번호:** 화면에 나오지 않는다. `scripts/write_mysql_client_config.cjs`가 `.env`로 권한 600 접속 파일(`~/backups/.litcut_backup_<STAMP>.cnf`)을 만든다. 덤프가 끝나면 바로 지우고, 실패해도 종료 시 지운다.
+- **결과 파일:** `~/backups/litcut_backup_<STAMP>.tar.gz`(권한 600)와 `.sha256`. 같은 파일 시스템의 파일은 하드 링크로 모아 묶으므로 디스크를 두 번 쓰지 않는다. 덤프와 압축 파일 크기만큼 여유 공간은 필요하다.
+- **압축 파일에는 `.env`와 사용자 데이터가 들어 있다.** PC로 받은 뒤 암호화해서 보관하고, 저장소·메신저·공유 드라이브에 올리지 않는다.
+
+**실행 (서버)**
+
+```bash
+cd ~/LITCUT_Backend
+git pull                                   # scripts/ops/backup_all.sh가 들어 있는 버전인지 확인
+df -h ~                                    # 여유 공간 확인(DB 크기 + 압축본)
+bash scripts/ops/backup_all.sh
+```
+
+정상 출력 예:
+
+```text
+[backup] dump: completed=yes tables in dump=27 tables in DB=27 size=48M
+[backup] server-only files from git status: 3 (list in meta/server_files.txt)
+[backup] pm2: dump.pm2 saved
+[backup] artifacts/: 12 files
+[backup] existing backups (~/backup_full_*.sql): 1
+[backup] archive: /home/ubuntu/backups/litcut_backup_20261027_100000.tar.gz (9.6M), sha256 in litcut_backup_20261027_100000.tar.gz.sha256
+[backup] done: Dump completed, 27 tables
+```
+
+- 끝 줄이 `done: Dump completed, N tables`면 성공이다. 위 숫자는 예시다.
+- `dump check failed`(종료 코드 2)가 나오면 이 압축본을 믿지 않는다. 덤프 끝에 `-- Dump completed`가 없거나, 덤프 안 테이블 수가 DB와 다를 때다. 원인을 확인하고 다시 실행한다.
+- `mysqldump failed`(종료 코드 1)면 위에 나온 MySQL 오류를 본다. 접속 파일은 이미 지워진 상태다.
+- 경로를 바꿔야 하면 환경 변수로 지정한다: `APP_DIR`(기본 `~/LITCUT_Backend`), `BACKUP_DIR`(기본 `~/backups`), `BACKUP_DB_NAME`(기본 `login_db`).
+
+**PC로 받기 (Windows PowerShell)**
+
+```powershell
+$Server = "ubuntu@<서버 주소>"
+$Key    = "C:\경로\<키 파일>.pem"
+$Stamp  = "20261027_100000"   # 서버 출력의 파일 이름
+$Dest   = "$env:USERPROFILE\Downloads\litcut_backup"
+New-Item -ItemType Directory -Force $Dest | Out-Null
+scp -i $Key "${Server}:~/backups/litcut_backup_$Stamp.tar.gz" "${Server}:~/backups/litcut_backup_$Stamp.tar.gz.sha256" $Dest
+
+# 받은 파일 확인: 두 값이 같아야 한다
+(Get-FileHash "$Dest\litcut_backup_$Stamp.tar.gz" -Algorithm SHA256).Hash.ToLower()
+(Get-Content "$Dest\litcut_backup_$Stamp.tar.gz.sha256").Split(" ")[0]
+```
+
+- 확인이 끝나면 PC 쪽 압축본을 암호화한다(예: 7-Zip AES-256 암호). 서버의 압축본은 PC 사본을 확인한 뒤 지운다(`rm ~/backups/litcut_backup_<STAMP>.tar.gz*`).
+
+**복원**
+
+```bash
+# 1) 풀기 (Linux. Windows 10 이상은 PowerShell에서도 tar -xzf 사용 가능)
+tar -xzf litcut_backup_<STAMP>.tar.gz
+cd litcut_backup_<STAMP>
+
+# 2) DB: 대상 서버 .env 기준 접속 파일로 복원(덤프에 CREATE DATABASE login_db / USE 포함)
+node ~/LITCUT_Backend/scripts/write_mysql_client_config.cjs ~/.litcut-restore.cnf
+mysql --defaults-extra-file=$HOME/.litcut-restore.cnf < db/login_db_<STAMP>.sql
+mysql --defaults-extra-file=$HOME/.litcut-restore.cnf login_db -e "SELECT COUNT(*) FROM user; SELECT COUNT(*) FROM content; SELECT COUNT(*) FROM content_ott;"
+rm ~/.litcut-restore.cnf
+
+# 3) 앱 파일
+cp server/.env ~/LITCUT_Backend/.env && chmod 600 ~/LITCUT_Backend/.env
+cat meta/server_files.txt                                  # 서버 전용 파일 목록 확인 후 필요한 것만 복사
+cp -a server/app/<필요한 경로> ~/LITCUT_Backend/<같은 경로>
+git -C ~/LITCUT_Backend apply --check server/local_changes.patch && git -C ~/LITCUT_Backend apply server/local_changes.patch   # 서버에서 고친 내용이 있었을 때만
+cp -a artifacts ~/LITCUT_Backend/
+
+# 4) pm2
+mkdir -p ~/.pm2 && cp pm2/dump.pm2 ~/.pm2/dump.pm2
+pm2 resurrect && pm2 save
+```
+
+- 복원 대상 DB에 같은 이름(`login_db`)이 이미 있으면 덤프가 테이블을 지우고 다시 만든다(`DROP TABLE IF EXISTS`). 운영 DB에 잘못 복원하지 않도록 대상 `.env`를 먼저 확인한다.
+- 다른 DB 이름으로 복원하려면 덤프 앞부분의 `CREATE DATABASE`/`USE` 줄을 바꾸거나, 그 줄을 지우고 `mysql ... <새 이름> < 덤프`로 넣는다.
+- RDS에서 `DEFINER`가 다른 계정이면 트리거·루틴 생성이 실패할 수 있다(2-1 참고).
+
+**로컬 확인(2026-10-25):** 가짜 DB(테이블 3개, 트리거 1개, 프로시저 1개)와 가짜 앱 폴더로 실행했다. 결과는 다음과 같다.
+- 덤프 완료 확인과 테이블 수 비교(3/3)가 맞게 나왔다.
+- git status 기반 파일 수집, pm2 대체 스크립트, `artifacts/`, `backup_full_*.sql`이 압축본에 들어갔다.
+- `sha256sum -c`가 통과했다.
+- 위 2)의 방식으로 복원해 행 수·트리거·프로시저·한글이 그대로인 것을 확인했다.
+- 없는 DB 이름으로 실행하면 종료 코드 1이 나오고, 두 경우 모두 접속 파일이 남지 않았다.
+- 실제 RDS·pm2로는 실행하지 않았다.
+
 ## 3. 필요한 환경 변수 (이름만)
 
 `.env.example` 기준. 값은 기존 서버의 `.env`에서 옮기고 이 문서에 쓰지 않는다.

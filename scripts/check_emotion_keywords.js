@@ -10,8 +10,8 @@ const REQUEST_GAP_MS = 300;
 
 const CANDIDATES = {
   1: ['romance', 'first love', 'love triangle', 'romantic comedy', 'office romance', 'love'],
-  2: ['based on true story', 'biography', 'coming of age'],
-  3: ['plot twist', 'investigation', 'conspiracy', 'time travel'],
+  // 2 놀랐어요 (2026-10-26). 3 애매해요 has no mapping, so no candidates.
+  2: ['plot twist', 'conspiracy', 'investigation'],
   4: ['revenge', 'corruption', 'injustice'],
   5: ['tearjerker', 'grief', 'terminal illness', 'family relationships'],
 };

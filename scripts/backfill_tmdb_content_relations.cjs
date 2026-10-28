@@ -12,12 +12,15 @@
  * Run from the repository root; the command line run reads .env (existing environment wins).
  * TMDB: one request per active content (detail with keywords and watch/providers appended);
  * at most 4 requests per second.
- * This script is the only writer of content_genre (docs/RECOMMENDATION_CONTRACT.md). Links come from
- * tmdb_genre_mapping (rows whose skip_if_tmdb_genre_ids matches the title are not used) and, when the
- * table exists, tmdb_keyword_genre_mapping. content_genre.sort_order (when the column exists) is the
- * position of the TMDB genre (keyword links: 100 + keyword position). Links of genres that have a
- * conditional mapping are removed when no rule supports them any more (e.g. 액션 from Adventure on a
- * family film).
+ * content_genre writers: this script and the app's save paths (services/contentGenreLinker.js, only
+ * for contents without any link), both through the rules of services/contentGenreLinks.js
+ * (docs/RECOMMENDATION_CONTRACT.md). Links come from tmdb_genre_mapping (rows whose
+ * skip_if_tmdb_genre_ids matches the title are not used) and, when the table exists,
+ * tmdb_keyword_genre_mapping. content_genre.sort_order (when the column exists) is the position of
+ * the TMDB genre (keyword links: 100 + keyword position). Links of genres that have a conditional
+ * mapping are removed when no rule supports them any more (e.g. 액션 from Adventure on a family film).
+ * --only-missing-genres: only active contents without any content_genre link (e.g. saved by the app
+ * before it linked genres itself); OTT links and vote_count are filled for those contents as usual.
  * The report counts the genre links that are not in content_genre yet (newGenreLinks,
  * contentsWithNewGenres, newGenreLinksByGenreId) and the links to remove (removedGenreLinks,
  * removedGenreLinksByGenreId), in dry-run and apply alike.
@@ -27,6 +30,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const mysql = require('mysql2/promise');
+const { idsOf, loadGenreRules, planGenreLinks, writeGenreLink } = require('../services/contentGenreLinks');
 
 const API_BASE = 'https://api.themoviedb.org/3';
 const MIN_INTERVAL_MS = 250;
@@ -45,6 +49,7 @@ const parseArgs = (args) => {
   };
   return {
     apply: args.includes('--apply'),
+    onlyMissingGenres: args.includes('--only-missing-genres'),
     target: value('--target') || 'local',
     confirmDbName: value('--confirm-db-name'),
     confirmHost: value('--confirm-host'),
@@ -107,49 +112,6 @@ const mediaPath = (contentType) => {
   throw new Error(`Unsupported content type: ${contentType}`);
 };
 
-const KEYWORD_SORT_OFFSET = 100;
-
-const parseIdList = (value) => String(value ?? '').split(',').map((id) => Number(id.trim())).filter((id) => Number.isSafeInteger(id) && id > 0);
-
-// Internal genre links for one title. genreRules: [{ content_type, tmdb_genre_id, genre_id,
-// skip_if_tmdb_genre_ids }], keywordRules: [{ content_type, tmdb_keyword_id, genre_id }].
-// Returns links in display order with sortOrder, the genres whose links are managed by conditional
-// rules (for the cleanup), and the TMDB genre IDs no rule maps.
-const planGenreLinks = ({ contentType, tmdbGenreIds, tmdbKeywordIds = [], genreRules, keywordRules = [] }) => {
-  const present = new Set(tmdbGenreIds);
-  const links = new Map();
-  const add = (genreId, sortOrder) => {
-    const key = String(genreId);
-    if (!links.has(key) || links.get(key) > sortOrder) links.set(key, sortOrder);
-  };
-  const unmapped = [];
-  tmdbGenreIds.forEach((tmdbGenreId, position) => {
-    const rules = genreRules.filter((rule) => rule.content_type === contentType && Number(rule.tmdb_genre_id) === tmdbGenreId);
-    if (!rules.length) unmapped.push(tmdbGenreId);
-    for (const rule of rules) {
-      if (parseIdList(rule.skip_if_tmdb_genre_ids).some((id) => present.has(id))) continue;
-      add(rule.genre_id, position);
-    }
-  });
-  tmdbKeywordIds.forEach((keywordId, position) => {
-    for (const rule of keywordRules) {
-      if (rule.content_type === contentType && Number(rule.tmdb_keyword_id) === keywordId) add(rule.genre_id, KEYWORD_SORT_OFFSET + position);
-    }
-  });
-  const conditionalGenreIds = new Set(genreRules
-    .filter((rule) => rule.content_type === contentType && parseIdList(rule.skip_if_tmdb_genre_ids).length)
-    .map((rule) => String(rule.genre_id)));
-  return {
-    links: [...links.entries()].map(([genreId, sortOrder]) => ({ genreId, sortOrder })).sort((a, b) => a.sortOrder - b.sortOrder),
-    conditionalGenreIds,
-    unmappedGenreIds: unmapped,
-  };
-};
-
-const idsOf = (list) => [...new Set((Array.isArray(list) ? list : [])
-  .map((item) => item?.id)
-  .filter((id) => Number.isSafeInteger(id) && id > 0))];
-
 const saveReport = async (report, reportOption) => {
   const reportPath = reportOption || path.resolve(process.cwd(), 'artifacts', 'tmdb-content-backfill-report.json');
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
@@ -175,6 +137,7 @@ const main = async ({ argv = process.argv.slice(2), env = process.env, createPoo
   const report = {
     mode: isApply ? 'APPLY' : 'DRY_RUN',
     target: options.target,
+    onlyMissingGenres: options.onlyMissingGenres,
     database: env.DB_NAME,
     targetHost: env.DB_HOST,
     requests: 0,
@@ -208,27 +171,23 @@ const main = async ({ argv = process.argv.slice(2), env = process.env, createPoo
     assertIdentity(identityRows[0], expectedServer);
     const [contents] = await pool.execute(
       `SELECT content_id, tmdb_id, content_type FROM content
-       WHERE deleted_at IS NULL ORDER BY content_id`,
+       WHERE deleted_at IS NULL${options.onlyMissingGenres
+    ? ' AND NOT EXISTS (SELECT 1 FROM content_genre cg WHERE cg.content_id = content.content_id)'
+    : ''} ORDER BY content_id`,
     );
     const [schemaRows] = await pool.execute(
       `SELECT table_name AS table_name, column_name AS column_name FROM information_schema.columns
        WHERE table_schema = DATABASE()
-         AND ((table_name = 'content' AND column_name = 'vote_count')
-           OR (table_name = 'content_genre' AND column_name = 'sort_order')
-           OR (table_name = 'tmdb_genre_mapping' AND column_name = 'skip_if_tmdb_genre_ids')
-           OR table_name = 'tmdb_keyword_genre_mapping')`,
+         AND table_name = 'content' AND column_name = 'vote_count'`,
     );
-    const hasSchema = (table, column) => schemaRows.some((r) => String(r.table_name ?? r.TABLE_NAME).toLowerCase() === table
-      && (!column || String(r.column_name ?? r.COLUMN_NAME).toLowerCase() === column));
-    report.voteCountColumn = hasSchema('content', 'vote_count');
-    report.sortOrderColumn = hasSchema('content_genre', 'sort_order');
-    report.conditionalMappings = hasSchema('tmdb_genre_mapping', 'skip_if_tmdb_genre_ids');
-    const [genreRows] = await pool.execute(report.conditionalMappings
-      ? 'SELECT content_type, tmdb_genre_id, genre_id, skip_if_tmdb_genre_ids FROM tmdb_genre_mapping'
-      : 'SELECT content_type, tmdb_genre_id, genre_id FROM tmdb_genre_mapping');
-    const [keywordRows] = hasSchema('tmdb_keyword_genre_mapping')
-      ? await pool.execute('SELECT content_type, tmdb_keyword_id, genre_id FROM tmdb_keyword_genre_mapping')
-      : [[]];
+    report.voteCountColumn = schemaRows.some((r) => String(r.table_name ?? r.TABLE_NAME).toLowerCase() === 'content'
+      && String(r.column_name ?? r.COLUMN_NAME).toLowerCase() === 'vote_count');
+    // Same rules as the app's save paths (services/contentGenreLinks.js).
+    const rules = await loadGenreRules(pool);
+    report.sortOrderColumn = rules.sortOrderColumn;
+    report.conditionalMappings = rules.conditionalMappings;
+    const genreRows = rules.genreRules;
+    const keywordRows = rules.keywordRules;
     report.keywordMappings = keywordRows.length;
     const [providerRows] = await pool.execute(
       'SELECT region_code, tmdb_provider_id, ott_id FROM tmdb_ott_provider_mapping WHERE region_code = ?',
@@ -288,12 +247,7 @@ const main = async ({ argv = process.argv.slice(2), env = process.env, createPoo
           try {
             await connection.beginTransaction();
             for (const [contentId, genreId, sortOrder] of genrePairs) {
-              const [result] = report.sortOrderColumn
-                ? await connection.execute(
-                  'INSERT INTO content_genre (content_id, genre_id, sort_order) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE sort_order = VALUES(sort_order)',
-                  [contentId, genreId, sortOrder],
-                )
-                : await connection.execute('INSERT IGNORE INTO content_genre (content_id, genre_id) VALUES (?, ?)', [contentId, genreId]);
+              const [result] = await writeGenreLink(connection, { contentId, genreId, sortOrder, sortOrderColumn: report.sortOrderColumn });
               // affectedRows: 1 inserted, 2 sort_order changed, 0 unchanged.
               if (!existing.has(genreId)) report.insertedGenreLinks += Math.min(result.affectedRows, 1);
             }

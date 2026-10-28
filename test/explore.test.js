@@ -28,7 +28,9 @@ const completed = (overrides = {}) => ({
 });
 
 // content_ott rows: contentId -> [ottId]. Netflix is ott 1, TVING ott 2.
-const makeWorld = ({ contents = [], recorded = [], contentOtt = {}, onboarding = completed(), emotionRecords = [], tmdbProviders = {} } = {}) => {
+// genreNames: internal genre id -> name, for the RECORD_GENRE fallback (content.genre_ids are internal IDs there).
+const makeWorld = ({ contents = [], recorded = [], contentOtt = {}, onboarding = completed(), emotionRecords = [], tmdbProviders = {}, recordAnchors = [], genreNames = {} } = {}) => {
+  const calls = { emotionRecords: 0, recordAnchors: 0 };
   const byId = new Map(contents.map((c) => [String(c.content_id), c]));
   const inserted = [];
   const lookups = [];
@@ -60,7 +62,19 @@ const makeWorld = ({ contents = [], recorded = [], contentOtt = {}, onboarding =
     async insertContentOtt(pairs) { inserted.push(...pairs); },
     async getGenres(ids) { return ids.map((id) => ({ genre_id: id, genre_name: { 6: '스릴러', 2: '로맨스' }[id] })); },
     async getTmdbGenreMapping() { return null; },
-    async getEmotionRecords() { return emotionRecords; },
+    async getEmotionRecords() { calls.emotionRecords += 1; return emotionRecords; },
+    async getRecordAnchors() { calls.recordAnchors += 1; return recordAnchors; },
+    async getContentGenres(ids) {
+      return ids.flatMap((id) => (byId.get(String(id))?.genre_ids || []).map((g) => ({ content_id: Number(id), genre_id: g, genre_name: genreNames[g] })));
+    },
+    async getSameGenreContentIds({ genreIds, excludeIds, limit }) {
+      return contents
+        .map((c) => ({ c, shared: (c.genre_ids || []).filter((g) => genreIds.includes(String(g))).length }))
+        .filter(({ c, shared }) => shared > 0 && !excludeIds.includes(String(c.content_id)))
+        .sort((a, b) => b.shared - a.shared || b.c.popularity - a.c.popularity)
+        .slice(0, limit)
+        .map(({ c, shared }) => ({ content_id: c.content_id, shared_genres: shared }));
+    },
   };
   const ott = createExploreOtt({
     repository: explore,
@@ -73,7 +87,7 @@ const makeWorld = ({ contents = [], recorded = [], contentOtt = {}, onboarding =
     },
   });
   return {
-    repository, explore, ott, inserted, lookups,
+    repository, explore, ott, inserted, lookups, calls,
     onboardingAdapter: { async getOnboardingPreferences() { return onboarding; } },
   };
 };
@@ -87,6 +101,8 @@ const service = (world, overrides = {}) => createExploreService({ copy: fixedCop
   getHomeShownIds: () => [],
   discover: async () => [],
   getSimilarByGroup: async () => [],
+  // As if TF-IDF were active: no RECORD_GENRE fallback unless a test turns it off.
+  similarityActive: () => true,
   facts: createContentFacts({ cache: makeCache() }),
   ...overrides,
 });
@@ -242,6 +258,63 @@ test('emotion section: newest mapped emotion, discover with the emotion genres o
   assert.equal(drama.without_genres, '16,10762,10763,10764,10767');
   assert.equal(world.lookups.length, 0, 'provider-filtered discover results need no lookup');
   assert.deepEqual(emotion.items[0].ottNames, ['넷플릭스'], 'one user OTT: its name is known');
+});
+
+test('emotion section: 놀랐어요(2) uses the mystery/thriller/crime set and its own title', async () => {
+  const contents = [card(1, 'DRAMA', { title: '시그널' }), ...[61, 62, 63].map((id) => card(id, 'DRAMA')), card(64, 'MOVIE')];
+  const discoverCalls = [];
+  const world = makeWorld({
+    contents,
+    recorded: [1],
+    onboarding: completed({ genreIds: [] }),
+    emotionRecords: [{ content_id: 1, emotion_id: 2, title: '시그널', content_type: 'DRAMA' }],
+  });
+  const view = await service(world, {
+    discover: async ({ contentType, params }) => {
+      discoverCalls.push({ contentType, params });
+      return contentType === 'DRAMA'
+        ? [61, 62, 63].map((id) => ({ contentId: 5000 + id, contentType, title: `C${id}`, genreIds: [9648] }))
+        : [{ contentId: 5064, contentType, title: 'C64', genreIds: [53] }];
+    },
+  }).getExploreView({ userId: '7' });
+
+  const emotion = sectionOf(view, 'RECORD_EMOTION');
+  assert.equal(emotion.status, 'OK');
+  assert.equal(emotion.title, '〈시그널〉처럼 반전에 놀라게 될 작품');
+  assert.equal(emotion.titleId, 'explore.emotionSurprise.1');
+  const drama = discoverCalls.find((c) => c.contentType === 'DRAMA').params;
+  const movie = discoverCalls.find((c) => c.contentType === 'MOVIE').params;
+  assert.equal(drama.with_genres, '9648|80');
+  assert.equal(movie.with_genres, '9648|53|80');
+  assert.equal(drama.with_keywords, '275311|10410|5340');
+  assert.equal(drama['vote_average.gte'], undefined, 'the old 인상적이에요 rating floor is gone');
+});
+
+test('emotion section: 애매해요(3) is never the anchor', async () => {
+  const contents = [card(1, 'DRAMA', { title: '애매한 작품' }), card(2, 'DRAMA', { title: '더 글로리' }), ...[61, 62, 63].map((id) => card(id, 'DRAMA'))];
+  const discover = async ({ contentType }) => (contentType === 'DRAMA'
+    ? [61, 62, 63].map((id) => ({ contentId: 5000 + id, contentType, title: `C${id}`, genreIds: [80] }))
+    : []);
+
+  const onlyAmbiguous = makeWorld({
+    contents, recorded: [1], onboarding: completed({ genreIds: [] }),
+    emotionRecords: [{ content_id: 1, emotion_id: 3, title: '애매한 작품', content_type: 'DRAMA' }],
+  });
+  const empty = await service(onlyAmbiguous, { discover }).getExploreView({ userId: '7' });
+  assert.equal(sectionOf(empty, 'RECORD_EMOTION').status, 'EMPTY');
+
+  // Newest record is 애매해요; the older 화나요 record becomes the anchor.
+  const mixed = makeWorld({
+    contents, recorded: [1, 2], onboarding: completed({ genreIds: [] }),
+    emotionRecords: [
+      { content_id: 1, emotion_id: 3, title: '애매한 작품', content_type: 'DRAMA' },
+      { content_id: 2, emotion_id: 4, title: '더 글로리', content_type: 'DRAMA' },
+    ],
+  });
+  const view = await service(mixed, { discover }).getExploreView({ userId: '7' });
+  const emotion = sectionOf(view, 'RECORD_EMOTION');
+  assert.equal(emotion.status, 'OK');
+  assert.deepEqual(emotion.anchor, { contentId: 2, title: '더 글로리' });
 });
 
 test('home items are skipped only when enough remain; a failing section does not fail the others', async () => {
@@ -664,4 +737,86 @@ test('anchors: with a ratio, only RECORD_STORY reuses the earlier anchor below i
   const invalid = await anchorRun(0.05, { anchorReuseRatio: 'abc' });
   assert.deepEqual([invalid.story, invalid.genre], [2, 3], 'invalid: off');
   assert.deepEqual(invalid.warnings, [['explore_anchor_reuse_ratio_invalid', { fallback: 'off' }]]);
+});
+
+// ── RECORD_GENRE fallback while TF-IDF is not active (stub / not ready) ──
+// Internal genres: 2 로맨스, 6 스릴러, 10 휴먼·드라마, 5 애니메이션.
+const fallbackGenres = { 2: '로맨스', 6: '스릴러', 10: '휴먼·드라마', 5: '애니메이션' };
+const fallbackWorld = (overrides = {}) => {
+  const contents = [
+    card(1, 'DRAMA', { title: '기리고', genre_ids: [6, 10], genres: '스릴러, 휴먼·드라마' }),
+    card(2, 'DRAMA', { title: '너말고다른연애', genre_ids: [10, 2], genres: '휴먼·드라마, 로맨스' }),
+    // Romance candidates: 31-34; 35 is animation (dropped by the user's animation filter).
+    ...[31, 32, 33, 34].map((id) => card(id, 'DRAMA', { genre_ids: [2, 10], genres: '로맨스, 휴먼·드라마' })),
+    card(35, 'DRAMA', { genre_ids: [2, 5], genres: '애니메이션, 로맨스' }),
+    // Thriller candidates (기리고's genre).
+    ...[41, 42, 43].map((id) => card(id, 'DRAMA', { genre_ids: [6], genres: '스릴러' })),
+    // Only 휴먼·드라마: must not count as a romance match.
+    ...[51, 52, 53].map((id) => card(id, 'DRAMA', { genre_ids: [10], genres: '휴먼·드라마' })),
+  ];
+  const contentOtt = Object.fromEntries(contents.map((c) => [c.content_id, ['1']]));
+  return makeWorld({
+    contents,
+    contentOtt,
+    recorded: [1, 2],
+    onboarding: completed({ genreIds: [] }),
+    genreNames: fallbackGenres,
+    // 기리고 is the most recent record and also the emotion anchor.
+    recordAnchors: [{ content_id: 1, title: '기리고', content_type: 'DRAMA' }, { content_id: 2, title: '너말고다른연애', content_type: 'DRAMA' }],
+    emotionRecords: [{ content_id: 1, emotion_id: 4, title: '기리고', content_type: 'DRAMA' }],
+    ...overrides,
+  });
+};
+
+test('genre fallback (TF-IDF off): anchor avoids the emotion anchor, same-genre DB contents, GENRE title and reason', async () => {
+  const world = fallbackWorld();
+  const view = await service(world, { similarityActive: () => false }).getExploreView({ userId: '7' });
+  const genre = sectionOf(view, 'RECORD_GENRE');
+  assert.equal(genre.status, 'OK');
+  assert.deepEqual(genre.anchor, { contentId: 2, title: '너말고다른연애' });
+  assert.equal(genre.title, '〈너말고다른연애〉처럼 로맨스가 끌린다면');
+  assert.equal(genre.titleId, 'explore.recordGenre.1');
+  assert.deepEqual(genre.items.map((i) => i.contentId), [31, 32, 33, 34], 'animation 35, recorded 1/2 and 휴먼·드라마-only 51-53 are left out');
+  assert.ok(genre.items.every((i) => i.reason === '로맨스'));
+  assert.deepEqual(view.sections.slice(1, 3).map((s) => s.status), ['EMPTY', 'EMPTY'], 'PEOPLE and STORY stay hidden');
+  assert.equal(world.calls.emotionRecords, 1, 'emotion records are read once per request');
+});
+
+test('genre fallback: with a single record it uses that one even if the emotion section uses it too', async () => {
+  const world = fallbackWorld({
+    recorded: [1],
+    recordAnchors: [{ content_id: 1, title: '기리고', content_type: 'DRAMA' }],
+  });
+  const genre = sectionOf(await service(world, { similarityActive: () => false }).getExploreView({ userId: '7' }), 'RECORD_GENRE');
+  assert.equal(genre.status, 'OK');
+  assert.deepEqual(genre.anchor, { contentId: 1, title: '기리고' });
+  assert.equal(genre.title, '〈기리고〉처럼 스릴러가 끌린다면');
+  assert.deepEqual(genre.items.map((i) => i.contentId), [41, 42, 43]);
+});
+
+test('genre fallback: fewer than 3 usable contents is INSUFFICIENT; no record anchors is EMPTY', async () => {
+  const short = fallbackWorld({
+    recordAnchors: [{ content_id: 1, title: '기리고', content_type: 'DRAMA' }],
+    contents: [card(1, 'DRAMA', { title: '기리고', genre_ids: [6] }), card(41, 'DRAMA', { genre_ids: [6] }), card(42, 'DRAMA', { genre_ids: [6] })],
+    contentOtt: { 41: ['1'], 42: ['1'] },
+  });
+  assert.equal(sectionOf(await service(short, { similarityActive: () => false }).getExploreView({ userId: '7' }), 'RECORD_GENRE').status, 'INSUFFICIENT');
+
+  const none = fallbackWorld({ recordAnchors: [] });
+  assert.equal(sectionOf(await service(none, { similarityActive: () => false }).getExploreView({ userId: '7' }), 'RECORD_GENRE').status, 'EMPTY');
+});
+
+test('TF-IDF active: an empty GENRE result stays EMPTY and the fallback is never read', async () => {
+  const world = fallbackWorld();
+  const view = await service(world, { similarityActive: () => true }).getExploreView({ userId: '7' });
+  assert.equal(sectionOf(view, 'RECORD_GENRE').status, 'EMPTY');
+  assert.equal(world.calls.recordAnchors, 0);
+});
+
+test('default similarityActive follows the provider health: stub (disabled) turns the fallback on', async () => {
+  const { similarityProviderHealth } = require('../services/similarByGroup');
+  assert.equal(similarityProviderHealth(), 'disabled', 'tests run on the stub');
+  // undefined -> the service default (provider health), not the helper's "TF-IDF active".
+  const view = await service(fallbackWorld(), { similarityActive: undefined }).getExploreView({ userId: '7' });
+  assert.equal(sectionOf(view, 'RECORD_GENRE').status, 'OK');
 });

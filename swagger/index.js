@@ -356,7 +356,7 @@ const swaggerSpec = {
       get: {
         tags: ['회차 기록'],
         summary: '감정 칩 목록 조회',
-        description: '회차 기록 작성 시 선택할 수 있는 감정 칩 5종 목록을 반환합니다. (설레요, 인상적이에요, 흥미로워요, 화나요, 슬퍼요)',
+        description: '회차 기록 작성 시 선택할 수 있는 감정 칩 5종 목록을 화면 순서(displayOrder)대로 반환합니다. (설레요, 놀랐어요, 화나요, 애매해요, 슬퍼요 — ID 1, 2, 4, 3, 5)',
         responses: {
           200: {
             description: '감정 목록 반환 성공',
@@ -782,6 +782,7 @@ const swaggerSpec = {
           emotionId: { type: 'integer', example: 1 },
           emotionName: { type: 'string', example: '설레요' },
           chipImageUrl: { type: 'string', nullable: true },
+          displayOrder: { type: 'integer', example: 1, description: '화면에 놓는 순서(1부터). 목록은 이 순서로 정렬되어 온다.' },
         },
       },
       ContentSummary: {
@@ -937,8 +938,22 @@ const swaggerSpec = {
           overviewLanguage: { type: 'string', enum: ['ko', 'en'], nullable: true, description: 'overview 언어. 한국어가 없어 영어로 대체되면 en, 둘 다 없으면 null' },
           genres: { type: 'array', items: { type: 'object' } },
           homepage: { type: 'string', nullable: true },
-          runtime: { type: 'integer', nullable: true, description: '영화 상영 시간(분)' },
-          episodeRunTime: { type: 'array', items: { type: 'integer' }, description: '드라마 회차당 분수' },
+          runtime: { type: 'integer', nullable: true, description: '영화 상영 시간(분). 드라마는 null(회차별은 episodes[].runtime)' },
+          episodeRunTime: { type: 'array', items: { type: 'integer' }, description: '드라마 회차당 분수(TMDB 대표값, 회차별 아님). episodes[].runtime이 null일 때 참고용' },
+          episodes: {
+            type: 'array',
+            description: '드라마 회차 목록(통산 번호순, seasons[].episodeCount 기준이라 길이 = totalEpisodes). 통산 번호 ↔ (시즌, 화) 매핑과 회차별 러닝타임. TMDB /tv/{id}/season/{n}에서 시즌별로 가져오며(12시간 캐시, 최대 30시즌), 시즌 조회가 실패했거나 TMDB에 값이 없으면 그 회차의 runtime은 null. 영화·시즌 정보 없음은 []',
+            items: {
+              type: 'object',
+              required: ['absoluteNumber', 'seasonNumber', 'episodeNumber', 'runtime'],
+              properties: {
+                absoluteNumber: { type: 'integer', description: '통산 회차 번호(회차·명장면 기록의 episodeNumber와 같은 값)', example: 21 },
+                seasonNumber: { type: 'integer', example: 2 },
+                episodeNumber: { type: 'integer', description: '시즌 안에서의 회차 번호', example: 5 },
+                runtime: { type: 'integer', nullable: true, description: '러닝타임(분)', example: 62 },
+              },
+            },
+          },
           status: { type: 'string', nullable: true },
           tagline: { type: 'string', nullable: true },
         },
@@ -974,6 +989,7 @@ const swaggerSpec = {
           sceneEndTime: { type: 'integer', nullable: true, description: '장면 종료 시각(초). 선택, sceneTime 이상. 없으면 null (2026-10-21 추가)', example: 3690 },
           imageUrl: { type: 'string', nullable: true, description: '캡처 이미지 URL' },
           oneLineReview: { type: 'string', nullable: true, description: '한줄 감상', example: '가장 기억에 남는 장면' },
+          displayOrder: { type: 'integer', nullable: true, description: '사용자가 드래그로 정한 순서(0이 맨 앞). 작품의 순서를 정한 적 없으면 null. 순서를 정한 작품에 새로 만든 명장면은 MAX+1(맨 뒤). 목록은 displayOrder 오름차순, null은 뒤에 최신순 (2026-10-26 추가)', example: 0 },
           createdAt: { type: 'string', format: 'date-time' },
           updatedAt: { type: 'string', format: 'date-time' },
         },
@@ -1074,6 +1090,7 @@ const swaggerSpec = {
                 sceneEndTime: { type: 'integer', nullable: true, description: '장면 종료 시각(초). 생략하면 유지, null이면 삭제. 저장될 종료 시각이 시작 시각보다 작으면 400 INVALID_REQUEST(한쪽만 보내면 저장된 값과 비교)' },
                 imageUrl: { type: 'string', nullable: true, description: '캡처 이미지 URL' },
                 oneLineReview: { type: 'string', nullable: true, description: '한줄 감상' },
+                displayOrder: { type: 'integer', nullable: true, minimum: 0, description: '드래그 정렬 순서(0이 맨 앞), null이면 해제. displayOrder만 보내면 updatedAt이 바뀌지 않아 홈 "최근 기록"에 영향이 없다. 0 이상 정수가 아니면 400 INVALID_REQUEST' },
               },
             },
           },

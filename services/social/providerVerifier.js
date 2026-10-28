@@ -8,7 +8,26 @@ const verifiedKakaoEmail = (account) => {
   const email = account.email.trim();
   return email.length <= 255 && /^[^\s@]+@[^\s@]+$/.test(email) ? email : null;
 };
-const createProviderVerifier = ({ env = process.env, http = fetch, google = new OAuth2Client() } = {}) => {
+const GOOGLE_ISSUERS = ['accounts.google.com', 'https://accounts.google.com'];
+// Allowed Google ID token audiences: GOOGLE_WEB_CLIENT_ID (the web client the Android app passes as
+// serverClientId) plus any in GOOGLE_ALLOWED_AUDIENCES (comma separated). Exact matches only.
+const googleAudiences = (env) => [...new Set([env.GOOGLE_WEB_CLIENT_ID, ...String(env.GOOGLE_ALLOWED_AUDIENCES || '').split(',')]
+  .map((value) => String(value || '').trim()).filter(Boolean))];
+// The Google email only when Google marks it verified (email_verified === true); otherwise null.
+const verifiedGoogleEmail = (payload) => {
+  if (payload?.email_verified !== true || typeof payload.email !== 'string') return null;
+  const email = payload.email.trim();
+  return email.length <= 255 && /^[^\s@]+@[^\s@]+$/.test(email) ? email : null;
+};
+// Naver profile email (the account's contact address). Naver gives no verified flag; it is used
+// as the account email and for the same-email 409 by product decision (2026-10-26).
+const naverEmail = (email) => {
+  if (typeof email !== 'string') return null;
+  const value = email.trim();
+  return value.length <= 255 && /^[^\s@]+@[^\s@]+$/.test(value) ? value : null;
+};
+// google: an OAuth2Client (injectable for tests); now: ms clock for the exp re-check.
+const createProviderVerifier = ({ env = process.env, http = fetch, google = new OAuth2Client(), now = Date.now } = {}) => {
   const json = async (url, headers) => {
     try {
       const response = await http(url, { headers, signal: AbortSignal.timeout(5000), redirect: 'error' });
@@ -24,13 +43,22 @@ const createProviderVerifier = ({ env = process.env, http = fetch, google = new 
       const credential = provider === 'GOOGLE' ? body.idToken : body.accessToken;
       if (typeof credential !== 'string' || !credential || credential.length > 8192 || /\s/.test(credential)) fail(401, 'INVALID_SOCIAL_CREDENTIAL');
       if (provider === 'GOOGLE') {
-        if (!env.GOOGLE_WEB_CLIENT_ID) fail(503, 'SOCIAL_NOT_CONFIGURED');
+        const audiences = googleAudiences(env);
+        if (!audiences.length) fail(503, 'SOCIAL_NOT_CONFIGURED');
+        // Google's public keys (cached by the library): a download failure is Google being
+        // unreachable (503), not a bad token.
+        if (typeof google.getFederatedSignonCertsAsync === 'function') {
+          try { await google.getFederatedSignonCertsAsync(); } catch { fail(503, 'SOCIAL_PROVIDER_UNAVAILABLE'); }
+        }
+        let payload;
         try {
-          const ticket = await google.verifyIdToken({ idToken: credential, audience: env.GOOGLE_WEB_CLIENT_ID });
-          const payload = ticket.getPayload();
-          if (!payload?.sub || !['accounts.google.com','https://accounts.google.com'].includes(payload.iss)) fail(401, 'INVALID_SOCIAL_CREDENTIAL');
-          return { providerUserId: payload.sub };
+          // Signature against Google's public keys, exp/iat and aud are checked by the library.
+          payload = (await google.verifyIdToken({ idToken: credential, audience: audiences })).getPayload();
         } catch { fail(401, 'INVALID_SOCIAL_CREDENTIAL'); }
+        // Checked again here, so a misconfigured or replaced verifier cannot widen them.
+        if (typeof payload?.sub !== 'string' || !payload.sub || !GOOGLE_ISSUERS.includes(payload.iss)
+          || !audiences.includes(payload.aud) || !(Number(payload.exp) * 1000 > now())) fail(401, 'INVALID_SOCIAL_CREDENTIAL');
+        return { providerUserId: payload.sub, email: verifiedGoogleEmail(payload) };
       }
       const headers = { Authorization: `Bearer ${credential}` };
       if (provider === 'KAKAO') {
@@ -42,15 +70,18 @@ const createProviderVerifier = ({ env = process.env, http = fetch, google = new 
         return { providerUserId: String(me.id), email: verifiedKakaoEmail(me.kakao_account) };
       }
       if (provider === 'NAVER') {
-        if (!env.NAVER_CLIENT_ID || !env.NAVER_CLIENT_SECRET) fail(503, 'SOCIAL_NOT_CONFIGURED');
-        const me = await json('https://openapi.naver.com/v1/nid/me', {
-          ...headers, 'X-Naver-Client-Id': env.NAVER_CLIENT_ID, 'X-Naver-Client-Secret': env.NAVER_CLIENT_SECRET,
-        });
-        if (me.resultcode !== '00' || typeof me.response?.id !== 'string' || !me.response.id) fail(401, 'INVALID_SOCIAL_CREDENTIAL');
-        return { providerUserId: me.response.id };
+        // NAVER_CLIENT_ID marks Naver sign-in as set up. The profile API takes the access token
+        // only, so the client secret is not needed on the server (2026-10-26).
+        if (!env.NAVER_CLIENT_ID) fail(503, 'SOCIAL_NOT_CONFIGURED');
+        // Profile API: an invalid/expired token is HTTP 401 resultcode 024; 5xx/network is 503.
+        const me = await json('https://openapi.naver.com/v1/nid/me', headers);
+        if (me?.resultcode !== '00' || typeof me.response?.id !== 'string' || !me.response.id) fail(401, 'INVALID_SOCIAL_CREDENTIAL');
+        // response.id is unique per Naver application, so a token issued to another app maps to a
+        // different id. The email needs the "이메일 주소" item in the app's provided information.
+        return { providerUserId: me.response.id, email: naverEmail(me.response.email) };
       }
       fail(400, 'INVALID_PROVIDER');
     },
   };
 };
-module.exports = { createProviderVerifier };
+module.exports = { createProviderVerifier, googleAudiences };

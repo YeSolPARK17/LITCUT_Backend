@@ -1,0 +1,37 @@
+{
+  "kind": "litcut-human-eval-sample",
+  "formatVersion": 1,
+  "sampleId": "example-story-policy",
+  "createdAt": "2026-10-25T00:00:00+09:00",
+  "modelVersion": "example",
+  "policies": ["B", "C", "D"],
+  "topK": 5,
+  "items": [
+    {
+      "itemId": "q001",
+      "anchor": { "contentId": "1", "title": "예시 근거 작품 1", "contentType": "MOVIE", "releaseYear": 2018, "overview": "형식 확인용 가짜 줄거리입니다.", "keywords": ["고등학교", "첫사랑"] },
+      "candidatesByPolicy": {
+        "B": [
+          { "contentId": "11", "title": "예시 후보 11", "contentType": "MOVIE", "keywords": ["고등학교"], "score": 0.12 },
+          { "contentId": "12", "title": "예시 후보 12", "contentType": "MOVIE", "keywords": ["소설 원작"], "score": 0.08 }
+        ],
+        "C": [
+          { "contentId": "11", "title": "예시 후보 11", "contentType": "MOVIE", "keywords": ["고등학교"], "score": 0.12 },
+          { "contentId": "13", "title": "예시 후보 13", "contentType": "DRAMA", "keywords": ["첫사랑"], "score": 0.07 }
+        ],
+        "D": [
+          { "contentId": "14", "title": "예시 후보 14", "contentType": "MOVIE", "keywords": [], "score": 0.05 }
+        ]
+      }
+    },
+    {
+      "itemId": "q002",
+      "anchor": { "contentId": "2", "title": "예시 근거 작품 2", "contentType": "DRAMA", "keywords": ["시트콤"] },
+      "candidatesByPolicy": {
+        "B": [{ "contentId": "21", "title": "예시 후보 21", "contentType": "DRAMA", "score": 0.2 }],
+        "C": [{ "contentId": "22", "title": "예시 후보 22", "contentType": "DRAMA", "score": 0.1 }],
+        "D": []
+      }
+    }
+  ]
+}

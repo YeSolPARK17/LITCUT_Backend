@@ -57,6 +57,11 @@ function fixture() {
       return [rows];
     }
     if (/COUNT\(\*\) AS totalElements/.test(sql)) return [[{ totalElements: state.reviews.size }]];
+    // The first overall review sets the archive completion time (archive completion, 2026-10-26).
+    if (/INSERT INTO user_content_status/.test(sql)) {
+      state.completed = [...(state.completed || []), params];
+      return [{ affectedRows: 1 }];
+    }
     throw new Error(`Unexpected mock SQL: ${sql}`);
   };
 

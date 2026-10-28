@@ -1,5 +1,5 @@
 {
-  "_comment": "Titles for home rows and explore sections. Each key lists title candidates; with titleRotation 'random' one candidate is picked per request, leaving out the titleIds the app sent back as prevTitleIds (when another candidate is left), otherwise ('off') the first. Candidates may use only the placeholders of the first title of the same key. Placeholders: {nickname} {genre} {work} {person} {emotion} {ottNames}. {name|과와} prints only the particle for that value (pairs: 과와, 을를, 이가, 은는). byEmotion (RECORD_EMOTION only) overrides the titles for one emotion_id. Each row/section computes at most candidateLimit items and shows displayLimit of them, picked at random per request (kept in their order); with fewer, all are shown.",
+  "_comment": "Titles for home rows and explore sections. Each key lists title candidates; with titleRotation 'random' one candidate is picked per request, leaving out the titleIds the app sent back as prevTitleIds (when another candidate is left), otherwise ('off') the first. Candidates may use only the placeholders of the first title of the same key. Placeholders: {nickname} {genre} {work} {person} {emotion} {ottNames}. {name|과와} prints only the particle for that value (pairs: 과와, 을를, 이가, 은는, 으로로 — 으로 after a final consonant, 로 after ㄹ or none). The particle is written right after its word, no space (\"〈{work}〉{work|을를}\"); the last character decides: Hangul by its 받침, a digit as read in Korean (1988 -> 팔), trailing punctuation skipped, Latin letters and other characters as no 받침. A clause ending in ~다면 that goes on takes a comma (\"좋아한다면, 이 작품도\"). Rendered titles have runs of spaces folded into one and no leading or trailing space. byEmotion (RECORD_EMOTION only) overrides the titles for one emotion_id. Each row/section computes at most candidateLimit items and shows displayLimit of them, picked at random per request (kept in their order); with fewer, all are shown.",
   "titleRotation": "random",
   "candidateLimit": 10,
   "displayLimit": 5,
@@ -88,7 +88,7 @@
       "titles": [
         {
           "id": "home.interestedSimilar.1",
-          "template": "〈{work}〉{work|을를} 좋아한다면 이 작품도"
+          "template": "〈{work}〉{work|을를} 좋아한다면, 이 작품도"
         },
         {
           "id": "home.interestedSimilar.2",
@@ -198,7 +198,7 @@
         },
         {
           "id": "explore.recordGenre.2",
-          "template": "{genre} 좋아하신다면 이 작품도"
+          "template": "{genre} 좋아하신다면, 이 작품도"
         },
         {
           "id": "explore.recordGenre.3",
@@ -206,7 +206,7 @@
         },
         {
           "id": "explore.recordGenre.4",
-          "template": "〈{work}〉{work|을를} 재밌게 보셨다면 이 {genre}도"
+          "template": "〈{work}〉{work|을를} 재밌게 보셨다면, 이 {genre}도"
         }
       ]
     },
@@ -230,6 +230,22 @@
         }
       ],
       "byEmotion": {
+        "2": {
+          "titles": [
+            {
+              "id": "explore.emotionSurprise.1",
+              "template": "〈{work}〉처럼 반전에 놀라게 될 작품"
+            },
+            {
+              "id": "explore.emotionSurprise.2",
+              "template": "예상 못 한 반전이 필요한 날엔"
+            },
+            {
+              "id": "explore.emotionSurprise.3",
+              "template": "〈{work}〉만큼 뒤통수 치는 작품"
+            }
+          ]
+        },
         "4": {
           "titles": [
             {

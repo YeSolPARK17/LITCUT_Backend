@@ -1,5 +1,5 @@
 {
-  "_comment": "Explore section RECORD_EMOTION. Keys are emotion.emotion_id. noun is the word used in titles (the emotion names are sentences like 설레요). genres are TMDB genre IDs per content type and keywordIds TMDB keyword IDs, each OR-ed in discover (genres AND keywords). Keyword IDs were checked with TMDB /search/keyword (exact name match) on 2026-10-23 by scripts/check_emotion_keywords.js: 1 romance 9840, first love 157303, love triangle 128, romantic comedy 386551, office romance 182325; 2 based on true story 9672, biography 5565, coming of age 10683; 3 plot twist 275311, investigation 5340, conspiracy 10410, time travel 4379; 4 revenge 9748, corruption 417, injustice 163119; 5 tearjerker 156924, grief 9872, terminal illness 6564, family relationships 10235. See docs/HOME_ROWS_EXPLORE_DESIGN.md section 6.",
+  "_comment": "Explore section RECORD_EMOTION. Keys are emotion.emotion_id; an emotion without a key (3 애매해요) is never used as the anchor of this section. noun is the word used in titles (the emotion names are sentences like 설레요). genres are TMDB genre IDs per content type and keywordIds TMDB keyword IDs, each OR-ed in discover (genres AND keywords). Keyword IDs were checked with TMDB /search/keyword (exact name match) on 2026-10-23 by scripts/check_emotion_keywords.js: 1 romance 9840, first love 157303, love triangle 128, romantic comedy 386551, office romance 182325; 2 plot twist 275311, conspiracy 10410, investigation 5340; 4 revenge 9748, corruption 417, injustice 163119; 5 tearjerker 156924, grief 9872, terminal illness 6564, family relationships 10235. 2026-10-26: 2 became 놀랐어요 (mystery/thriller/crime, the former 3 set without sci-fi and time travel) and 3 became 애매해요 (no key). See docs/HOME_ROWS_EXPLORE_DESIGN.md section 6 and docs/FRONT_EMOTION_RENAME.md.",
   "emotions": {
     "1": {
       "name": "설레요",
@@ -32,65 +32,29 @@
       }
     },
     "2": {
-      "name": "인상적이에요",
-      "noun": "깊은 여운",
-      "genres": {
-        "MOVIE": [
-          18,
-          36,
-          10752
-        ],
-        "DRAMA": [
-          18,
-          10768
-        ]
-      },
-      "keywordIds": {
-        "MOVIE": [
-          9672,
-          5565,
-          10683
-        ],
-        "DRAMA": [
-          9672,
-          5565,
-          10683
-        ]
-      },
-      "minVoteAverage": 7.5,
-      "minVoteCount": {
-        "MOVIE": 50,
-        "DRAMA": 20
-      }
-    },
-    "3": {
-      "name": "흥미로워요",
-      "noun": "흥미진진함",
+      "name": "놀랐어요",
+      "noun": "놀라움",
       "genres": {
         "MOVIE": [
           9648,
           53,
-          878,
           80
         ],
         "DRAMA": [
           9648,
-          80,
-          10765
+          80
         ]
       },
       "keywordIds": {
         "MOVIE": [
           275311,
-          5340,
           10410,
-          4379
+          5340
         ],
         "DRAMA": [
           275311,
-          5340,
           10410,
-          4379
+          5340
         ]
       }
     },

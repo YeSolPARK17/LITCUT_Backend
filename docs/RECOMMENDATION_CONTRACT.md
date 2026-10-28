@@ -79,7 +79,7 @@ similarByGroup.js가 계약을 어긴 행(점수 범위 밖, anchor 누락, 자�
 
 ## 3-1. 장르 연결은 백필만 쓴다 (2026-10-23)
 
-- `content_genre`는 `scripts/backfill_tmdb_content_relations.cjs`만 쓴다. 매핑(`tmdb_genre_mapping`, 조건 `skip_if_tmdb_genre_ids`), 키워드 매핑(`tmdb_keyword_genre_mapping`), 장르 순서(`sort_order`)를 한 곳에서 적용하기 위해서다.
+- `content_genre`는 공용 규칙 모듈 `services/contentGenreLinks.js`를 통해서만 쓴다. 매핑(`tmdb_genre_mapping`, 조건 `skip_if_tmdb_genre_ids`), 키워드 매핑(`tmdb_keyword_genre_mapping`), 장르 순서(`sort_order`)를 한 곳에서 적용하기 위해서다. 이 모듈을 쓰는 곳은 둘이다: 백필(`scripts/backfill_tmdb_content_relations.cjs`, 전체 재계산·조건 장르 정리, `--only-missing-genres`로 연결 없는 작품만)과 앱 저장 경로(`services/contentGenreLinker.js`, 2026-10-26부터; 저장한 작품에 연결이 하나도 없을 때만 백그라운드로 추가하고, 이미 연결이 있는 작품은 건드리지 않는다). 그 밖의 앱·추천 배치 코드는 쓰지 않는다(`test/genreWriters.test.js`).
 - `genre` 행은 검토된 마이그레이션 SQL로만 추가한다(새 장르는 `is_onboarding_visible = 0`).
 - 앱 런타임 코드는 두 테이블에 쓰지 않는다(`test/genreWriters.test.js`가 검사). Codex writer(`recommendation/writers/`)도 장르 연결을 하지 않기로 했다. 시드 작품의 장르는 다음 백필에서 붙는다.
 - 화면에 내보내는 장르 문자열은 `repositories/genreListSql.js` 하나로 만든다(애니메이션 → TMDB 순서 → 휴먼·드라마 맨 뒤). 다른 곳에서 GROUP_CONCAT을 새로 만들지 않는다.

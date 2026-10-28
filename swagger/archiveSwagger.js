@@ -2,7 +2,7 @@
 module.exports = (spec) => {
   const archive = spec.paths['/api/records/contents']?.get;
   if (archive) {
-    archive.description = 'JWT 인증 사용자 본인의 기록만 조회하며 삭제된 기록·콘텐츠는 제외합니다. COMPLETED는 유효한 총평이 하나 이상 있는 상태, IN_PROGRESS는 유효한 총평 없이 명장면·회차 기록만 있는 상태입니다. 유효한 기록이 없으면 목록에 포함하지 않습니다. watchStatus와는 별개입니다. firstRecordAt 오름차순, contentId 오름차순으로 오래된 항목부터 반환하며, 내용·감정 수정으로 순서가 바뀌지 않습니다. 가장 오래된 기록을 삭제하면 남은 유효한 기록으로 firstRecordAt을 다시 계산합니다. sort 파라미터는 지원하지 않습니다. 필터는 페이지 나누기 전에 함께 적용하며 totalElements는 필터를 적용한 콘텐츠 수입니다.';
+    archive.description = 'JWT 인증 사용자 본인의 기록만 조회하며 삭제된 기록·콘텐츠는 제외합니다. COMPLETED는 유효한 총평이 하나 이상 있거나 완료 시각(completedAt, PUT /api/contents/{contentId}/archive-status 또는 첫 총평)이 있는 상태, IN_PROGRESS는 그 밖에 명장면·회차 기록만 있는 상태입니다. 유효한 기록이 없으면 목록에 포함하지 않습니다. watchStatus와는 별개입니다. firstRecordAt 오름차순, contentId 오름차순으로 오래된 항목부터 반환하며, 내용·감정 수정으로 순서가 바뀌지 않습니다. 가장 오래된 기록을 삭제하면 남은 유효한 기록으로 firstRecordAt을 다시 계산합니다. sort 파라미터는 지원하지 않습니다. 필터는 페이지 나누기 전에 함께 적용하며 totalElements는 필터를 적용한 콘텐츠 수입니다.';
     const filters = [
       { name: 'archiveStatus', in: 'query', required: false, description: '시청 상태와 별개인 기록 완료 상태. 생략하면 두 상태를 모두 조회합니다.', schema: { type: 'string', enum: ['IN_PROGRESS', 'COMPLETED'] } },
       { name: 'contentType', in: 'query', required: false, schema: { type: 'string', enum: ['MOVIE', 'DRAMA'] } },
@@ -10,7 +10,8 @@ module.exports = (spec) => {
     ];
     archive.parameters = [...(archive.parameters || []).filter(p => !filters.some(f => f.name === p.name)), ...filters];
     const properties = spec.components.schemas.RecordedContent.properties;
-    properties.archiveStatus = { type: 'string', enum: ['IN_PROGRESS', 'COMPLETED'], description: '유효한 감상 기록으로 계산하며 watchStatus로 결정하지 않습니다.' };
+    properties.archiveStatus = { type: 'string', enum: ['IN_PROGRESS', 'COMPLETED'], description: '유효한 총평 또는 completedAt으로 계산하며 watchStatus로 결정하지 않습니다.' };
+    properties.completedAt = { type: 'string', format: 'date-time', nullable: true, description: '총평 없이 완료한 시각 또는 첫 총평 시각. 없으면 null (2026-10-26 추가)' };
     properties.watchStatus = { type: 'string', nullable: true, enum: ['WANT_TO_WATCH', 'WATCHING', 'WATCHED', 'DROPPED', 'NOT_INTERESTED'], description: '기존 시청 상태. 유효한 상태 행이 없으면 null입니다.' };
     properties.firstRecordAt = { type: 'string', format: 'date-time', description: '남은 본인의 유효한 기록에서 MIN(created_at)로 계산한 최초 기록 시각. 아카이빙 오름차순 정렬 기준이며 기록 삭제에 따라 달라질 수 있습니다.' };
     // Same genre fields and order as GET /api/contents (repositories/genreListSql.js).

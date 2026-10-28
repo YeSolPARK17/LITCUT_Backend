@@ -15,8 +15,9 @@ const TABLES = { overall_review: 'overall_review_id', scene_record: 'scene_recor
 
 const row = (table, id, extra = {}) => ({ table, id, userId: '1', contentId: 25, imageUrl: null, deleted: false, ...extra });
 
-const setup = (t, { rows = [], failOn = null, deleteImage = async () => {} } = {}) => {
-  const state = { rows: rows.map((r) => ({ ...r })) };
+// statuses: user_content_status rows [{ userId, contentId, completedAt }] (archive completion).
+const setup = (t, { rows = [], statuses = [], failOn = null, deleteImage = async () => {} } = {}) => {
+  const state = { rows: rows.map((r) => ({ ...r })), statuses: statuses.map((r) => ({ ...r })) };
   const events = [];
   let snapshot = null;
 
@@ -29,7 +30,14 @@ const setup = (t, { rows = [], failOn = null, deleteImage = async () => {} } = {
     if (/AS overallReviewCount/.test(sql)) {
       const [uid, cid] = params;
       const count = (name) => state.rows.filter((r) => r.table === name && active(r, uid, cid)).length;
-      return [[{ overallReviewCount: count('overall_review'), sceneRecordCount: count('scene_record'), episodeRecordCount: count('episode_record') }]];
+      const completedAt = state.statuses.find((r) => r.userId === uid && r.contentId === cid)?.completedAt ?? null;
+      return [[{ overallReviewCount: count('overall_review'), sceneRecordCount: count('scene_record'), episodeRecordCount: count('episode_record'), completedAt }]];
+    }
+    if (/UPDATE user_content_status\s+SET completed_at = NULL/.test(sql)) {
+      const [uid, cid] = params;
+      const hit = state.statuses.filter((r) => r.userId === uid && r.contentId === cid && r.completedAt);
+      for (const r of hit) r.completedAt = null;
+      return [{ affectedRows: hit.length }];
     }
     if (/WHERE image_url = \?/.test(sql)) {
       return [state.rows.filter((r) => r.table === 'scene_record' && !r.deleted && r.imageUrl === params[0]).map((r) => ({ scene_record_id: r.id }))];
@@ -57,9 +65,9 @@ const setup = (t, { rows = [], failOn = null, deleteImage = async () => {} } = {
   const connection = {
     execute: run,
     query: run,
-    beginTransaction: async () => { events.push('BEGIN'); snapshot = state.rows.map((r) => ({ ...r })); },
+    beginTransaction: async () => { events.push('BEGIN'); snapshot = { rows: state.rows.map((r) => ({ ...r })), statuses: state.statuses.map((r) => ({ ...r })) }; },
     commit: async () => { events.push('COMMIT'); snapshot = null; },
-    rollback: async () => { events.push('ROLLBACK'); if (snapshot) state.rows = snapshot; snapshot = null; },
+    rollback: async () => { events.push('ROLLBACK'); if (snapshot) Object.assign(state, snapshot); snapshot = null; },
     release: () => events.push('RELEASE'),
   };
   const warnings = [];
@@ -95,7 +103,7 @@ test('normal delete: soft-deletes in a transaction and returns the recomputed ar
   assert.equal(res.statusCode, 200);
   assert.deepEqual(res.body, {
     success: true, episodeRecordId: 5, contentId: 25,
-    archive: { inArchive: true, archiveStatus: 'IN_PROGRESS', overallReviewCount: 0, sceneRecordCount: 0, episodeRecordCount: 1 },
+    archive: { inArchive: true, archiveStatus: 'IN_PROGRESS', completedAt: null, overallReviewCount: 0, sceneRecordCount: 0, episodeRecordCount: 1 },
   });
   assert.equal(isDeleted(state, 'episode_record', 5), true);
   assert.equal(isDeleted(state, 'episode_record', 6), false);
@@ -124,13 +132,13 @@ test('deleting the only overall review moves COMPLETED to IN_PROGRESS; one of tw
   const first = await call('deleteOverallReview', { overallReviewId: '1' });
   assert.equal(first.body.archive.archiveStatus, 'COMPLETED');
   const second = await call('deleteOverallReview', { overallReviewId: '2' });
-  assert.deepEqual(second.body.archive, { inArchive: true, archiveStatus: 'IN_PROGRESS', overallReviewCount: 0, sceneRecordCount: 1, episodeRecordCount: 0 });
+  assert.deepEqual(second.body.archive, { inArchive: true, archiveStatus: 'IN_PROGRESS', completedAt: null, overallReviewCount: 0, sceneRecordCount: 1, episodeRecordCount: 0 });
 });
 
 test('deleting the last record removes the content from the archive list', async (t) => {
   const { call } = setup(t, { rows: [row('scene_record', 3), row('episode_record', 4, { contentId: 99 })] });
   const res = await call('deleteSceneRecord', { sceneRecordId: '3' });
-  assert.deepEqual(res.body.archive, { inArchive: false, archiveStatus: null, overallReviewCount: 0, sceneRecordCount: 0, episodeRecordCount: 0 });
+  assert.deepEqual(res.body.archive, { inArchive: false, archiveStatus: null, completedAt: null, overallReviewCount: 0, sceneRecordCount: 0, episodeRecordCount: 0 });
 });
 
 test('content-wide delete removes every record kind of the caller in one transaction', async (t) => {
@@ -146,7 +154,7 @@ test('content-wide delete removes every record kind of the caller in one transac
   assert.deepEqual(res.body, {
     success: true, contentId: 25,
     deletedCounts: { overallReviewCount: 1, sceneRecordCount: 2, episodeRecordCount: 2 },
-    archive: { inArchive: false, archiveStatus: null, overallReviewCount: 0, sceneRecordCount: 0, episodeRecordCount: 0 },
+    archive: { inArchive: false, archiveStatus: null, completedAt: null, overallReviewCount: 0, sceneRecordCount: 0, episodeRecordCount: 0 },
   });
   for (const [table, id] of [['overall_review', 1], ['scene_record', 2], ['scene_record', 3], ['episode_record', 4], ['episode_record', 5]]) {
     assert.equal(isDeleted(state, table, id), true, `${table} ${id}`);
@@ -207,4 +215,27 @@ test('scene image still used by another active record, or not an S3 key, is not 
   for (const id of ['2', '4', '5']) assert.equal((await call('deleteSceneRecord', { sceneRecordId: id })).statusCode, 200);
   assert.deepEqual(deletedKeys, []);
   assert.deepEqual(warnings, []);
+});
+
+test('completion without an overall review survives deleting every overall review; leaving the archive clears it', async (t) => {
+  const { call, state } = setup(t, {
+    rows: [row('overall_review', 1), row('scene_record', 3)],
+    statuses: [{ userId: '1', contentId: 25, completedAt: '2026-10-20T00:00:00.000Z' }],
+  });
+  const review = await call('deleteOverallReview', { overallReviewId: '1' });
+  assert.deepEqual(review.body.archive, { inArchive: true, archiveStatus: 'COMPLETED', completedAt: '2026-10-20T00:00:00.000Z', overallReviewCount: 0, sceneRecordCount: 1, episodeRecordCount: 0 });
+  assert.equal(state.statuses[0].completedAt, '2026-10-20T00:00:00.000Z');
+
+  const last = await call('deleteSceneRecord', { sceneRecordId: '3' });
+  assert.equal(last.body.archive.inArchive, false);
+  assert.equal(state.statuses[0].completedAt, null, 'no record left: recording again starts IN_PROGRESS');
+});
+
+test('content-wide delete clears the completion of that content only', async (t) => {
+  const { call, state } = setup(t, {
+    rows: [row('scene_record', 3), row('scene_record', 4, { contentId: 99 })],
+    statuses: [{ userId: '1', contentId: 25, completedAt: '2026-10-20T00:00:00.000Z' }, { userId: '1', contentId: 99, completedAt: '2026-10-21T00:00:00.000Z' }],
+  });
+  assert.equal((await call('deleteContentRecords', { contentId: '25' })).statusCode, 200);
+  assert.deepEqual(state.statuses.map((r) => r.completedAt), [null, '2026-10-21T00:00:00.000Z']);
 });

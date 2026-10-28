@@ -35,8 +35,8 @@ test('shipped copy renders every home row and explore section title', () => {
   const firstCopy = createRecommendationCopy(undefined, { rotation: false });
   assert.equal(firstCopy.title('home', 'POPULAR').title, '많이 찾는 콘텐츠를 모아봤어요');
   assert.equal(firstCopy.title('home', 'ONBOARDING_GENRE', vars).title, '예솔님이 좋아하는 스릴러 작품');
-  assert.equal(firstCopy.title('home', 'INTERESTED_SIMILAR', { work: '사랑의 불시착' }).title, '〈사랑의 불시착〉을 좋아한다면 이 작품도');
-  assert.equal(firstCopy.title('home', 'INTERESTED_SIMILAR', { work: '도깨비' }).title, '〈도깨비〉를 좋아한다면 이 작품도');
+  assert.equal(firstCopy.title('home', 'INTERESTED_SIMILAR', { work: '사랑의 불시착' }).title, '〈사랑의 불시착〉을 좋아한다면, 이 작품도');
+  assert.equal(firstCopy.title('home', 'INTERESTED_SIMILAR', { work: '도깨비' }).title, '〈도깨비〉를 좋아한다면, 이 작품도');
   assert.equal(firstCopy.title('explore', 'header', vars).title, '넷플릭스, 티빙에서 바로 볼 수 있는 작품만 골랐어요');
   assert.equal(firstCopy.title('explore', 'recordRequired', vars).title, '작품을 기록하면 예솔님만을 위한 추천이 열려요');
   assert.equal(firstCopy.title('explore', 'RECORD_PEOPLE', vars).title, '〈무빙〉 속 류승룡의 다른 작품');
@@ -47,6 +47,9 @@ test('shipped copy renders every home row and explore section title', () => {
   });
   assert.deepEqual(firstCopy.title('explore', 'RECORD_EMOTION', { ...vars, emotion: '통쾌함' }, { emotionId: 4 }), {
     title: '〈무빙〉처럼 속이 뻥 뚫리는 작품', titleId: 'explore.emotionCatharsis.1',
+  });
+  assert.deepEqual(firstCopy.title('explore', 'RECORD_EMOTION', { ...vars, emotion: '놀라움' }, { emotionId: 2 }), {
+    title: '〈무빙〉처럼 반전에 놀라게 될 작품', titleId: 'explore.emotionSurprise.1',
   });
   assert.equal(copy.candidateLimit, 10);
   assert.equal(copy.selectItems([...Array(15).keys()]).length, copy.displayLimit);
@@ -175,15 +178,72 @@ test('team title list: every candidate renders with values with and without a fi
   assert.equal(config.explore.RECORD_EMOTION.byEmotion['4'].titles.length, 3);
   assert.equal(config.explore.recordRequired.titles.length, 1);
   assert.deepEqual(config.explore.RECORD_EMOTION.byEmotion['4'].titles.map((t) => t.id), ['explore.emotionCatharsis.1', 'explore.emotionCatharsis.2', 'explore.emotionCatharsis.3']);
+  assert.deepEqual(config.explore.RECORD_EMOTION.byEmotion['2'].titles.map((t) => t.id), ['explore.emotionSurprise.1', 'explore.emotionSurprise.2', 'explore.emotionSurprise.3']);
+  assert.deepEqual(Object.keys(require('../config/emotionMapping.json').emotions), ['1', '2', '4', '5'], '3 애매해요 has no mapping');
   for (const expected of [
     '액션이 당기는 날엔', '스릴러가 당기는 날엔',
-    '〈무빙〉을 좋아한다면 이 작품도', '〈도깨비〉를 좋아한다면 이 작품도',
+    '〈무빙〉을 좋아한다면, 이 작품도', '〈도깨비〉를 좋아한다면, 이 작품도',
     '〈무빙〉과 닮은 작품을 찾아왔어요', '〈도깨비〉와 닮은 작품을 찾아왔어요',
     '〈무빙〉의 류승룡을 다시 만나보세요', '〈도깨비〉의 배두나를 다시 만나보세요',
-    '액션 좋아하신다면 이 작품도', '〈무빙〉과 같은 액션, 더 골라봤어요', '〈도깨비〉와 같은 스릴러, 더 골라봤어요',
-    '〈무빙〉을 재밌게 보셨다면 이 액션도', '〈도깨비〉를 재밌게 보셨다면 이 스릴러도',
+    '액션 좋아하신다면, 이 작품도', '〈무빙〉과 같은 액션, 더 골라봤어요', '〈도깨비〉와 같은 스릴러, 더 골라봤어요',
+    '〈무빙〉을 재밌게 보셨다면, 이 액션도', '〈도깨비〉를 재밌게 보셨다면, 이 스릴러도',
     '설렘을 다시 느끼고 싶은 날엔', '깊은 여운을 다시 느끼고 싶은 날엔', '설렘이 오래 남았던 〈무빙〉처럼', '깊은 여운이 오래 남았던 〈도깨비〉처럼',
     '〈무빙〉처럼 마음에 오래 남을 작품', '예솔님을 위한 액션 모음', '오늘 밤 스릴러 한 편 어때요?',
     '비슷한 이야기, 또 다른 재미', '통쾌함이 필요한 날엔 이 작품',
   ]) assert.ok(texts.includes(expected), expected);
+});
+
+test('particles by the last letter: 받침, no 받침, ㄹ 받침, Latin, digits, trailing punctuation', () => {
+  const cases = [
+    // [title, 을를, 이가, 은는, 과와, 으로로]
+    ['힘쎈여자 도봉순', '을', '이', '은', '과', '으로'],
+    ['군체', '를', '가', '는', '와', '로'],
+    ['시그널', '을', '이', '은', '과', '로'],
+    ['Squid Game', '를', '가', '는', '와', '로'],
+    ['응답하라 1988', '을', '이', '은', '과', '로'],
+    ['스물다섯 스물하나 2', '를', '가', '는', '와', '로'],
+    ['타짜 3', '을', '이', '은', '과', '으로'],
+    ['기생충!', '을', '이', '은', '과', '으로'],
+  ];
+  for (const [title, ...expected] of cases) {
+    assert.deepEqual(['을를', '이가', '은는', '과와', '으로로'].map((pair) => particleFor(title, pair)), expected, title);
+  }
+  assert.equal(withParticle('서울', '으로로'), '서울로');
+  assert.equal(withParticle('부산', '으로로'), '부산으로');
+});
+
+test('rendered titles: particle right after 〉, comma after ~다면, single spaces, no edge spaces', () => {
+  const { render } = require('../services/recommendationCopy');
+  const firstCopy = createRecommendationCopy(undefined, { rotation: false });
+  assert.equal(firstCopy.title('home', 'INTERESTED_SIMILAR', { work: '힘쎈여자 도봉순' }).title, '〈힘쎈여자 도봉순〉을 좋아한다면, 이 작품도');
+  assert.equal(render('〈{work}〉처럼', { work: '힘쎈여자 도봉순' }), '〈힘쎈여자 도봉순〉처럼');
+  assert.equal(render('〈{work}〉 다음으로 볼 작품', { work: ' 군체 ' }), '〈군체〉 다음으로 볼 작품');
+  assert.equal(render('  〈{work}〉   다음으로  볼 작품 ', { work: '힘쎈여자   도봉순' }), '〈힘쎈여자 도봉순〉 다음으로 볼 작품');
+  assert.throws(() => createRecommendationCopy(minimalConfig({ home: { A: { titles: [{ id: 'a', template: '〈{work}〉 {work|을를} 좋아한다면' }] } } })), /space before a particle/);
+  assert.throws(() => createRecommendationCopy(minimalConfig({ home: { A: { titles: [{ id: 'a', template: '{work} {work|을를} 좋아한다면' }] } } })), /space before a particle/);
+});
+
+test('every shipped title, rendered with real titles: no space between 〉 and a particle, commas after ~다면', () => {
+  const config = require('../config/recommendationCopy.json');
+  const { render } = require('../services/recommendationCopy');
+  const works = ['힘쎈여자 도봉순', '군체', '시그널', 'Squid Game', '응답하라 1988', '기생충!'];
+  const base = { nickname: '예솔', genre: '로맨스', person: '박보영', emotion: '설렘', ottNames: '넷플릭스, 티빙' };
+  const particleAfterSpace = /〉\s+(을|를|이|가|은|는|과|와|으로|로|의|에서|처럼|만큼|도)(?=$|[\s,.!?])/;
+  let checked = 0;
+  for (const scope of ['home', 'explore']) {
+    for (const entry of Object.values(config[scope])) {
+      for (const candidates of [entry.titles, ...Object.values(entry.byEmotion || {}).map((o) => o.titles)]) {
+        for (const { id, template } of candidates) {
+          for (const work of works) {
+            const text = render(template, { ...base, work });
+            assert.doesNotMatch(text, particleAfterSpace, `${id}: ${text}`);
+            assert.doesNotMatch(text, /\s{2,}|^\s|\s$/, `${id}: ${text}`);
+            assert.doesNotMatch(text, /다면 \S/, `${id}: a clause in ~다면 that goes on takes a comma: ${text}`);
+            checked += 1;
+          }
+        }
+      }
+    }
+  }
+  assert.ok(checked > 100);
 });
