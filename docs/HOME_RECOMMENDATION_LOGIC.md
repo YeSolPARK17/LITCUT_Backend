@@ -26,7 +26,7 @@
 | 2 `NOW_PLAYING` | "지금 극장에서 만나볼 수 있는 영화" 외 3개(`home.nowPlaying.1~4`), 로테이션 | 모든 사용자. 후보 0개 → 숨김 | TMDB `/movie/now_playing?region=KR`(1페이지). 한국 영화 우선 없음 | 없음 | TMDB 순서, 10 → 5 무작위, 6시간 캐시 | 제목 없는 작품만 | `services/tmdbClient.js:510-512`, `services/homeCommonRows.js` |
 | 3 `ON_AIR` | "지금 방영 중인 시리즈" 외 3개(`home.onAir.1~4`), 로테이션 | 모든 사용자. 후보 0개 → 숨김 | TMDB: ① 한국어 TV `discover`, 최근 **7일** 방영(KST), 인기순 ② `/tv/on_the_air`. 예능 등 제외 | 없음 | ① 다음 ②, 10 → 5 무작위, 6시간 캐시 | 제목 없는 작품, 예능·키즈·뉴스·토크 | `services/tmdbClient.js:491, 513-526, 577` |
 | 4 `ONBOARDING_GENRE` | "{닉네임}님이 좋아하는 {장르} 작품" 외 3개(`home.onboardingGenre.1~4`), 로테이션 | 온보딩 완료(`COMPLETED`) + 선호 장르 1개 이상. 미완료 → `ONBOARDING_REQUIRED`, 조회 실패 → `ERROR`, 3개 미만 → `EMPTY`. **모두 숨김** | 우리 DB: `content_genre`가 그 장르로 연결된 작품(`getOnboardingCandidates`, 장르만, OTT 조건 없음). 장르가 **로맨스**이고 드라마를 포함하면 TMDB 키워드 `discover`(로맨스 키워드, 한국어 먼저)로 드라마를 보충 | 근거 작품 없음. **선호 장르 중 후보가 가장 많은 장르 하나**(동점이면 `genre_id`가 작은 쪽). 10개가 차는 장르가 나오면 거기서 멈춤 | DB 후보: 장르 일치 점수 → `popularity` → `vote_average` 순. 영화·드라마 모두면 합쳐서 인기순(로맨스는 영화/드라마 번갈아). 선호 유형(영화만/드라마만)이 있으면 그 유형만. 장르당 20개를 읽어 10개 → 5개 무작위 | 기록한 작품(총평·명장면·회차), 상태 행이 있는 작품(시청 상태·좋아요), 온보딩 관심작, 1~3줄에 나온 작품, 애니메이션(필터) | `services/homeRows.js:72-120, 206-212`, `repositories/homeRepository.js:182-243`, `services/genreKeywords.js`, `repositories/onboardingRepository.js:36` |
-| 5 `INTERESTED_SIMILAR` | "〈{작품}〉을 좋아한다면 이 작품도" 외 3개(`home.interestedSimilar.1~4`), 로테이션 | 온보딩 완료 + 온보딩 관심작 1개 이상. 관심작 없음 → `EMPTY`, 미완료 → `ONBOARDING_REQUIRED`, 3개 미만 → `EMPTY`. 모두 숨김 | TMDB `/movie/{id}/recommendations` 또는 `/tv/{id}/recommendations`(관심작별, 한국 작품 먼저). 결과는 우리 DB에 저장한 뒤 내부 ID로 사용. 관심작별 목록은 **24시간 캐시** | 온보딩 관심작을 **`content_id` 오름차순**으로 최대 5개까지 차례로 시도해, 처음으로 3개 이상 채워지는 작품(없으면 가장 많이 채운 작품). 화면에서 고른 순서가 아니다 | TMDB 추천 순서(한국 작품 먼저). 최대 20개를 읽어 10개 → 5개 무작위. 근거 작품과 같은 유형(영화/드라마)만 | 4줄과 같은 규칙 + **4줄에 나온 작품** | `services/homeRows.js:122-161, 222`, `services/interestedSimilarContents.js:12-16, 42-62, 67-89`, `services/tmdbClient.js:618-630`, `repositories/onboardingRepository.js:59` |
+| 5 `INTERESTED_SIMILAR` | "〈{작품}〉을 좋아한다면, 이 작품도" 외 3개(`home.interestedSimilar.1~4`), 로테이션 | 온보딩 완료 + 온보딩 관심작 1개 이상. 관심작 없음 → `EMPTY`, 미완료 → `ONBOARDING_REQUIRED`, 3개 미만 → `EMPTY`. 모두 숨김 | TMDB `/movie/{id}/recommendations` 또는 `/tv/{id}/recommendations`(관심작별, 한국 작품 먼저). 결과는 우리 DB에 저장한 뒤 내부 ID로 사용. 관심작별 목록은 **24시간 캐시** | 온보딩 관심작을 **`content_id` 오름차순**으로 최대 5개까지 차례로 시도해, 처음으로 3개 이상 채워지는 작품(없으면 가장 많이 채운 작품). 화면에서 고른 순서가 아니다 | TMDB 추천 순서(한국 작품 먼저). 최대 20개를 읽어 10개 → 5개 무작위. 근거 작품과 같은 유형(영화/드라마)만 | 4줄과 같은 규칙 + **4줄에 나온 작품** | `services/homeRows.js:122-161, 222`, `services/interestedSimilarContents.js:12-16, 42-62, 67-89`, `services/tmdbClient.js:618-630`, `repositories/onboardingRepository.js:59` |
 
 참고: `INTERESTED_SIMILAR`만 응답에 `anchor`(근거 작품)를 담는다. 카드의 `reason`은 홈 5줄에서 모두 `null`이다(`services/homeRows.js:40`).
 
@@ -60,3 +60,19 @@
 - **Android는 `onResume`마다 홈을 다시 부르고 `prevTitleIds`를 보내지 않는다.** 그래서 상세 화면에 갔다 돌아올 때마다 문구와 작품 5개가 바뀐다(서버 설계는 새로고침·탭 재진입 때만 다시 요청하는 것).
 - **1~3줄은 기록·좋아요한 작품도 그대로 나온다**(공통 목록). 4·5줄은 1~3줄과 겹치지 않게 뺀다.
 - 추천 탭은 홈에 방금 나온 작품을 가능하면 피한다. 홈이 보여 준 ID를 10분 동안 기억한다(`services/homeRows.js:29-31, 227`).
+
+## 6. 줄 제목 문구 규칙 (2026-10-28)
+
+홈 5줄과 추천 탭 섹션의 제목은 모두 `config/recommendationCopy.json` 템플릿을 `services/recommendationCopy.js`의 `render`로 만든다. 앱은 `title`을 그대로 표시한다.
+
+| 규칙 | 내용 | 예 |
+|---|---|---|
+| 조사는 붙여 쓴다 | 〈작품〉 바로 뒤의 조사는 띄우지 않는다. 템플릿에 `{work} {work\|을를}`처럼 조사 앞에 공백이 있으면 서버 기동 시 설정 검증에서 오류가 난다 | 〈힘쎈여자 도봉순〉을, 〈힘쎈여자 도봉순〉처럼 |
+| 조사 자동 선택 | `{값\|을를}` `{값\|이가}` `{값\|은는}` `{값\|과와}` `{값\|으로로}`. 값의 **마지막 글자** 받침으로 고른다. 으로/로는 ㄹ 받침이면 "로" | 〈군체〉를, 〈시그널〉로, 〈힘쎈여자 도봉순〉으로 |
+| 한글이 아닌 마지막 글자 | **영문 등 한글·숫자가 아닌 글자는 받침 없음으로 본다**(읽는 소리를 알 수 없으므로). 숫자는 한국어로 읽은 소리로 판단한다(0 영, 1 일, 3 삼, 6 육, 7 칠, 8 팔은 받침 있음, 그중 1·7·8은 ㄹ 받침). 끝의 문장부호·공백은 건너뛰고 그 앞 글자로 판단한다 | 〈Squid Game〉를, 〈응답하라 1988〉과, 〈기생충!〉을 |
+| "~다면" 뒤 쉼표 | "~한다면/~하신다면/~보셨다면" 뒤에 문장이 이어지면 쉼표를 넣는다. 문구가 "~다면"으로 끝나면 넣지 않는다 | 〈힘쎈여자 도봉순〉을 좋아한다면, 이 작품도 |
+| 공백 정리 | 완성된 문구의 연속 공백(제목 안 공백 포함)은 하나로, 앞뒤 공백은 지운다 | "〈군체〉  다음으로" → "〈군체〉 다음으로" |
+
+테스트: `test/recommendationCopy.test.js`가 받침 있음/없음/ㄹ 받침/영문/숫자 제목과, 모든 문구 키를 실제 제목 6개로 렌더링해 "〉 " 뒤에 조사가 오지 않는지, 연속·앞뒤 공백이 없는지, "~다면 " 뒤에 쉼표가 빠지지 않았는지 확인한다.
+
+**화면에서 〉 뒤가 띄어져 보이는 경우:** 서버 문자열은 "〉을"로 붙어 있어도, Android 시스템 글꼴(Noto Sans CJK)의 `〉`(U+3009)는 전각 글자라 오른쪽 절반이 비어 보인다. 그래서 "〉을"이 "〉 을"처럼, "〉 다음으로"가 두 칸 띈 것처럼 보인다. 앱의 줄 제목 TextView에 `fontFeatureSettings = "palt"`(또는 `"halt"`)를 주면 괄호 폭이 줄어든다.

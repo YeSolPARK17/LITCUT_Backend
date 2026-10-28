@@ -12264,7 +12264,7 @@
         },
         "example": {
           "key": "INTERESTED_SIMILAR",
-          "title": "〈사랑의 불시착〉을 좋아한다면 이 작품도",
+          "title": "〈사랑의 불시착〉을 좋아한다면, 이 작품도",
           "titleId": "home.interestedSimilar.1",
           "status": "OK",
           "anchor": {

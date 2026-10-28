@@ -183,7 +183,7 @@ test('home rows: five rows in order, titles from the copy config, personal rows 
   assert.deepEqual(genreRow.items.map((i) => i.contentId), [22, 23, 25, 26], 'popularity order; 21 is on POPULAR, 24 is recorded');
 
   const likedRow = rows[4];
-  assert.equal(likedRow.title, '〈사랑의 불시착〉을 좋아한다면 이 작품도');
+  assert.equal(likedRow.title, '〈사랑의 불시착〉을 좋아한다면, 이 작품도');
   assert.deepEqual(likedRow.anchor, { contentId: 30, title: '사랑의 불시착' });
   assert.deepEqual(likedRow.items.map((i) => i.contentId), [31, 32, 33, 34], '22 is already in the genre row');
   assert.equal(likedRow.items[0].detailPath, '/api/contents/DRAMA/31/detail');
@@ -219,7 +219,7 @@ test('liked-title row falls through to the next liked title when the first has t
       },
     },
   });
-  assert.equal(rows[4].title, '〈도깨비〉를 좋아한다면 이 작품도');
+  assert.equal(rows[4].title, '〈도깨비〉를 좋아한다면, 이 작품도');
   assert.deepEqual(rows[4].items.map((i) => i.contentId), [41, 42, 43]);
 });
 

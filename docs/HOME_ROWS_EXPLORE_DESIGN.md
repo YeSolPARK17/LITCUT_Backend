@@ -35,7 +35,7 @@
 ```json
 "rows": [{
   "key": "INTERESTED_SIMILAR",
-  "title": "〈사랑의 불시착〉을 좋아한다면 이 작품도",
+  "title": "〈사랑의 불시착〉을 좋아한다면, 이 작품도",
   "titleId": "interested.1",
   "status": "OK",
   "anchor": { "contentId": 12, "title": "사랑의 불시착" },
@@ -135,7 +135,7 @@ stub 동작: 항상 `[]`. 기록이 있는 사용자도 2~4번은 EMPTY로 나�
 ## 7. 문구·후보 구조
 
 - `config/recommendationCopy.json`: 키별 `titles: [{ id, template }]`, `emptyMessage`, `displayLimit`(지금 10). 지금은 첫 템플릿만 쓰고 응답에 `titleId`를 준다. 서버 기동 시 1회 읽고 검증한다.
-- 템플릿 문법: `{nickname}`, `{genre|이가}`, `{work|을를}` 등. 〈〉 안 제목은 제목 마지막 글자로 조사를 판정한다.
+- 템플릿 문법: `{nickname}`, `{genre|이가}`, `{work|을를}` 등. 〈〉 안 제목은 제목 마지막 글자로 조사를 판정한다. 조사·띄어쓰기 규칙은 `docs/HOME_RECOMMENDATION_LOGIC.md` 6절.
 - 후보는 섹션마다 최대 10개 계산하고 `selectItems(candidates, policy)`로 노출분을 고른다. 지금 정책은 앞에서 displayLimit개. 나중의 "10개 중 5개 랜덤"은 seed `userId+날짜`로 이 함수만 바꾼다.
 
 | key | 템플릿 |
@@ -144,7 +144,7 @@ stub 동작: 항상 `[]`. 기록이 있는 사용자도 2~4번은 EMPTY로 나�
 | home.NOW_PLAYING | 지금 극장에서 만나볼 수 있는 영화 |
 | home.ON_AIR | 지금 방영 중인 시리즈 |
 | home.ONBOARDING_GENRE | {nickname}님이 좋아하는 {genre} 작품 |
-| home.INTERESTED_SIMILAR | 〈{work}〉{work\|을를} 좋아한다면 이 작품도 |
+| home.INTERESTED_SIMILAR | 〈{work}〉{work\|을를} 좋아한다면, 이 작품도 |
 | explore.header | {ottNames}에서 바로 볼 수 있는 작품만 골랐어요 |
 | explore.ONBOARDING_GENRE | {nickname}님 취향의 {genre} |
 | explore.RECORD_PEOPLE | 〈{work}〉 속 {person}의 다른 작품 |

@@ -24,12 +24,12 @@
 | 2 | `NOW_PLAYING` | 지금 극장에서 만나볼 수 있는 영화 | 국내 상영 중 영화 |
 | 3 | `ON_AIR` | 지금 방영 중인 시리즈 | 최근 7일 방영 시리즈. 한국 작품을 먼저 채움 |
 | 4 | `ONBOARDING_GENRE` | {닉네임}님이 좋아하는 {장르} 작품 | 온보딩 선호 장르. 로맨스 드라마는 TMDB 키워드로 찾음(한국 작품 우선) |
-| 5 | `INTERESTED_SIMILAR` | 〈{작품}〉을 좋아한다면 이 작품도 | 온보딩에서 고른 좋아하는 작품과 비슷한 작품 |
+| 5 | `INTERESTED_SIMILAR` | 〈{작품}〉을 좋아한다면, 이 작품도 | 온보딩에서 고른 좋아하는 작품과 비슷한 작품 |
 
 ```json
 {
   "key": "INTERESTED_SIMILAR",
-  "title": "〈굿 와이프〉를 좋아한다면 이 작품도",
+  "title": "〈굿 와이프〉를 좋아한다면, 이 작품도",
   "titleId": "home.interestedSimilar.1",
   "status": "OK",
   "anchor": { "contentId": 36, "title": "굿 와이프" },

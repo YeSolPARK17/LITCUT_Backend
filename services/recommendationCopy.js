@@ -20,6 +20,8 @@ const validateTitles = (titles, where, ids) => {
     }
     if (ids.has(entry.id)) throw new Error(`recommendationCopy: duplicate title id ${entry.id}`);
     ids.add(entry.id);
+    // A particle is written right after its word: "〈{work}〉{work|을를}", never "〈{work}〉 {work|을를}".
+    if (/\s\{\w+\|/.test(entry.template)) throw new Error(`recommendationCopy: ${entry.id} has a space before a particle`);
     for (const [, name, pair] of entry.template.matchAll(PLACEHOLDER_PATTERN)) {
       if (!PLACEHOLDERS.has(name) || (pair !== undefined && !PARTICLE_PAIRS.includes(pair))) {
         throw new Error(`recommendationCopy: ${entry.id} uses unknown placeholder {${name}${pair ? `|${pair}` : ''}}`);
@@ -34,13 +36,14 @@ const positiveInteger = (value, name) => {
   return value;
 };
 
+// Runs of spaces (in the template or a value such as a title) become one space; the ends are trimmed.
 const render = (template, vars) => template.replace(PLACEHOLDER_PATTERN, (match, name, pair) => {
   const value = vars[name];
   if (value === undefined || value === null || String(value).trim() === '') {
     throw new Error(`recommendationCopy: missing value for {${name}}`);
   }
   return pair ? particleFor(value, pair) : String(value).trim();
-});
+}).replace(/\s+/g, ' ').trim();
 
 // Rotation ('random'): every request picks one title candidate at random, leaving out the titleIds
 // the app showed last time (prevTitleIds) when another candidate is left, and shows displayLimit of

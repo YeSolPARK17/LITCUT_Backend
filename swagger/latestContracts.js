@@ -281,7 +281,7 @@ module.exports = spec => {
       items: { type: 'array', maxItems: 5, items: ref('HomeRowItem'), description: '후보 최대 10개 중 요청마다 무작위 5개(원래 순서 유지). 후보가 5개 이하면 전부' },
     },
     example: {
-      key: 'INTERESTED_SIMILAR', title: '〈사랑의 불시착〉을 좋아한다면 이 작품도', titleId: 'home.interestedSimilar.1', status: 'OK',
+      key: 'INTERESTED_SIMILAR', title: '〈사랑의 불시착〉을 좋아한다면, 이 작품도', titleId: 'home.interestedSimilar.1', status: 'OK',
       anchor: { contentId: 30, title: '사랑의 불시착' }, items: [],
     },
   };
