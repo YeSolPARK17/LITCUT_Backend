@@ -18,6 +18,11 @@ module.exports = spec => {
   // ── Auth (routes/authRoutes.js, services/authService.js, config/auth.js, app.js error handler)
   const userId = { type: 'string', pattern: '^[1-9][0-9]*$', description: '내부 사용자 BIGINT ID의 10진 문자열' };
   schemas.User.properties.id = { ...userId };
+  schemas.User.example = { id: '1', nickname: 'litcut', profileImageUrl: 'https://cdn.example.com/profile.png' };
+  schemas.Tokens.example = { accessToken: '<access-token>', refreshToken: '<refresh-token>', tokenType: 'Bearer',
+    expiresIn: 900, user: schemas.User.example };
+  schemas.User.properties.profileImageUrl.example = 'https://cdn.example.com/profile.png';
+  schemas.Me.properties.user.properties.profileImageUrl.description = '사용자 설정 또는 동의받은 소셜 이미지의 HTTPS URL. 이미지가 없으면 null입니다.';
   schemas.Me.properties.user.properties.id = { ...userId };
   // profileUser() always emits every field; missing values are null, never omitted.
   schemas.Me.properties.user.required = ['id', 'nickname', 'email', 'name', 'birthDate', 'gender', 'profileImageUrl'];
@@ -43,6 +48,9 @@ module.exports = spec => {
     example: { success: false, code: 'EMAIL_ALREADY_REGISTERED', message: 'EMAIL_ALREADY_REGISTERED', existingLoginMethods: ['KAKAO'] },
   };
   const naverLogin = spec.paths['/api/auth/social/naver'].post;
+  for (const path of ['/api/auth/social/kakao', '/api/auth/social/naver']) {
+    spec.paths[path].post.responses['200'].description = '기존 계정은 Tokens(user.profileImageUrl 포함), 신규 제공사 ID는 SocialPending을 반환합니다.';
+  }
   naverLogin.description = '네이버 로그인 SDK가 준 accessToken을 서버에서 네이버 프로필 API(/v1/nid/me)로 검증합니다. 회원 식별은 네이버가 애플리케이션마다 따로 발급하는 response.id입니다. 네이버 프로필 이메일(제공 정보 「이메일 주소」)을 계정 이메일로 씁니다. 연결된 활성 회원은 Tokens, 처음이면 requiresSignup=true와 socialSignupToken(이후 POST /api/auth/social/signup, 카카오와 같은 흐름). 새 네이버 계정의 이메일을 다른 활성 회원이 이미 쓰면 구글과 같이 409 EMAIL_ALREADY_REGISTERED와 existingLoginMethods를 반환합니다(자동 연결 없음).';
   naverLogin.responses['409'] = { description: 'EMAIL_ALREADY_REGISTERED: 네이버 이메일을 다른 활성 회원이 사용 중. existingLoginMethods로 로그인 후 계정 연결 안내', ...json(ref('EmailConflict')) };
   naverLogin.responses['401'] = { description: 'INVALID_SOCIAL_CREDENTIAL: 토큰 무효·만료(네이버 401 resultcode 024), 결과 코드 이상, accessToken 형식 오류', ...json(ref('AuthError'), examples(['INVALID_SOCIAL_CREDENTIAL'])) };

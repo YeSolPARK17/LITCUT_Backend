@@ -40,7 +40,7 @@ const kakaoVerifier = (account) => createProviderVerifier({
 
 test('verifier returns kakao_account.email only when valid and verified', async () => {
   const verified = { has_email: true, email_needs_agreement: false, is_email_valid: true, is_email_verified: true, email: ' user@kakao.test ' };
-  assert.deepEqual(await kakaoVerifier(verified).verify('KAKAO', { accessToken: 't' }), { providerUserId: '7', email: 'user@kakao.test' });
+  assert.deepEqual(await kakaoVerifier(verified).verify('KAKAO', { accessToken: 't' }), { providerUserId: '7', email: 'user@kakao.test', profileImageUrl: null });
   for (const account of [
     undefined, // no kakao_account at all
     { has_email: false },

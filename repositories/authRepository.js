@@ -17,9 +17,9 @@ const createAuthRepository = (pool, { recentContentEnabled = () => process.env.R
     userById: (id, db, lock = false) => one('SELECT * FROM `user` WHERE user_id = ?' + (lock ? ' FOR UPDATE' : ''), [id], db),
     userByNickname: (nick, db) => one('SELECT user_id FROM `user` WHERE nickname = ?', [nick], db),
     async createUser(profile, hash, db) {
-      const r = await execute('INSERT INTO `user` (name,nickname,email,phone,phone_verified_at,password,birth_date,gender) VALUES (?,?,?,?,CASE WHEN ? IS NULL THEN NULL ELSE UTC_TIMESTAMP(3) END,?,?,?)',
-        [profile.name,profile.nickname,profile.email ?? null,profile.phone,profile.phone,hash,profile.birthDate,profile.gender], db);
-      return { user_id: String(r.insertId), nickname: profile.nickname, status: 'ACTIVE' };
+      const r = await execute('INSERT INTO `user` (name,nickname,email,phone,phone_verified_at,password,birth_date,gender,profile_image_url,profile_image_source) VALUES (?,?,?,?,CASE WHEN ? IS NULL THEN NULL ELSE UTC_TIMESTAMP(3) END,?,?,?,?,?)',
+        [profile.name,profile.nickname,profile.email ?? null,profile.phone,profile.phone,hash,profile.birthDate,profile.gender,profile.profileImageUrl ?? null,profile.profileImageSource ?? null], db);
+      return { user_id: String(r.insertId), nickname: profile.nickname, status: 'ACTIVE', profile_image_url: profile.profileImageUrl ?? null };
     },
     password: (id, hash, db) => execute('UPDATE `user` SET password=? WHERE user_id=?', [hash,id], db),
     async challenge(phone, purpose, db) {
@@ -37,7 +37,7 @@ const createAuthRepository = (pool, { recentContentEnabled = () => process.env.R
     social: (provider,id,db) => one('SELECT user_id FROM user_social_account WHERE provider=? AND provider_user_id=?',[provider,id],db),
     addSocial: (uid,provider,id,db) => execute('INSERT INTO user_social_account(user_id,provider,provider_user_id) VALUES (?,?,?)',[uid,provider,id],db),
     // email column: scripts/migrations/20261021-social-email-and-scene-end-time.sql
-    addGrant: (hash,provider,id,expiry,db,email=null) => execute('INSERT INTO auth_social_grant(token_hash,provider,provider_user_id,email,expires_at) VALUES (?,?,?,?,?)',[hash,provider,id,email,expiry],db),
+    addGrant: (hash,provider,id,expiry,db,email=null,image=null) => execute('INSERT INTO auth_social_grant(token_hash,provider,provider_user_id,email,profile_image_url,expires_at) VALUES (?,?,?,?,?,?)',[hash,provider,id,email,image,expiry],db),
     // Same rule as the active_email unique key, without depending on that generated column
     // (it exists in schema.sql but no migration creates it on older databases).
     userByActiveEmail: (email,db) => one('SELECT user_id FROM `user` WHERE email = ? AND deleted_at IS NULL LIMIT 1',[email],db),
@@ -77,6 +77,9 @@ const createAuthRepository = (pool, { recentContentEnabled = () => process.env.R
     rateState: (key,db) => one('SELECT hits,expires_at FROM auth_rate_limit WHERE bucket_hash=?', [key], db),
     rateClear: (key,db) => execute('DELETE FROM auth_rate_limit WHERE bucket_hash=?', [key], db),
     setEmailIfEmpty: (uid,email,db) => execute("UPDATE `user` SET email=? WHERE user_id=? AND (email IS NULL OR email='') AND status='ACTIVE' AND deleted_at IS NULL",[email,uid],db),
+    // Only an empty image of no known origin, or the same provider's own image. A USER source means
+    // the member set or cleared the image themselves, so a social login leaves it alone.
+    updateSocialProfileImage: (uid,provider,image,db) => execute("UPDATE `user` SET profile_image_url=?,profile_image_source=? WHERE user_id=? AND status='ACTIVE' AND deleted_at IS NULL AND ((profile_image_source IS NULL AND (profile_image_url IS NULL OR profile_image_url='')) OR profile_image_source=?)",[image,provider,uid,provider],db),
     grant: (hash,db) => one('SELECT * FROM auth_social_grant WHERE token_hash=? FOR UPDATE',[hash],db),
     useGrant: (hash,db) => execute('UPDATE auth_social_grant SET consumed=true WHERE token_hash=?',[hash],db),
     addSession: (sid,uid,expiry,db) => execute('INSERT INTO auth_session(session_id,user_id,expires_at) VALUES (?,?,?)',[sid,uid,expiry],db),
@@ -87,8 +90,11 @@ const createAuthRepository = (pool, { recentContentEnabled = () => process.env.R
     updateProfile(uid, changes, db) {
       const keys = Object.keys(PROFILE_COLUMNS).filter(key => Object.hasOwn(changes,key));
       if (!keys.length) return null;
-      return execute('UPDATE `user` SET ' + keys.map(key => `${PROFILE_COLUMNS[key]}=?`).join(',') + " WHERE user_id=? AND status='ACTIVE' AND deleted_at IS NULL",
-        [...keys.map(key => changes[key]),uid], db);
+      return execute('UPDATE `user` SET ' + keys.map(key => `${PROFILE_COLUMNS[key]}=?`).join(',')
+        + (Object.hasOwn(changes,'profileImageUrl') ? ',profile_image_source=?' : '')
+        + " WHERE user_id=? AND status='ACTIVE' AND deleted_at IS NULL",
+        // Clearing (null) is the member's choice too: USER keeps a later social login from refilling it.
+        [...keys.map(key => changes[key]),...(Object.hasOwn(changes,'profileImageUrl') ? ['USER'] : []),uid], db);
     },
     // Withdrawal: refresh tokens are marked used (no revoked column); rows are kept for FK/audit.
     revokeUserRefresh: (uid,db) => execute('UPDATE auth_refresh_token rt INNER JOIN auth_session s ON s.session_id=rt.session_id SET rt.used=true WHERE s.user_id=?',[uid],db),
@@ -98,7 +104,7 @@ const createAuthRepository = (pool, { recentContentEnabled = () => process.env.R
       // Enabled only after the history migration/privacy policy has been approved.
       // Runs in withdrawal's existing transaction while the user row is locked.
       if (recentContentEnabled()) await execute('DELETE FROM user_content_view_history WHERE user_id=?',[uid],db);
-      return execute("UPDATE `user` SET status='DELETED',deleted_at=UTC_TIMESTAMP(),nickname=CONCAT('deleted_',user_id),name=NULL,email=NULL,phone=NULL,phone_verified_at=NULL,birth_date=NULL,gender=NULL,profile_image_url=NULL WHERE user_id=? AND status='ACTIVE' AND deleted_at IS NULL",[uid],db);
+      return execute("UPDATE `user` SET status='DELETED',deleted_at=UTC_TIMESTAMP(),nickname=CONCAT('deleted_',user_id),name=NULL,email=NULL,phone=NULL,phone_verified_at=NULL,birth_date=NULL,gender=NULL,profile_image_url=NULL,profile_image_source=NULL WHERE user_id=? AND status='ACTIVE' AND deleted_at IS NULL",[uid],db);
     },
     addRefresh: (hash,sid,expiry,db) => execute('INSERT INTO auth_refresh_token(token_hash,session_id,expires_at) VALUES (?,?,?)',[hash,sid,expiry],db),
     refresh: (hash,db,lock=false) => one('SELECT * FROM auth_refresh_token WHERE token_hash=?'+(lock?' FOR UPDATE':''),[hash],db),

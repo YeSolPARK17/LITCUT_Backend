@@ -1,4 +1,4 @@
-const test = require('node:test');
+﻿const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const express = require('express');
@@ -28,7 +28,7 @@ test('PATCH /me updates each field and answers in the GET /me shape',async()=>{
   const updated=await f.service.updateMe({nickname:'renamed',name:'홍길동',birthDate:'2000-02-29',gender:'FEMALE',profileImageUrl:'https://cdn.example.com/a.png'},me);
   assert.deepEqual(updated,{user:{id:'1',nickname:'renamed',email:null,name:'홍길동',birthDate:'2000-02-29',gender:'FEMALE',profileImageUrl:'https://cdn.example.com/a.png'}});
   assert.deepEqual(await f.service.me(me),updated);
-  for(const [field,value] of [['nickname','solo'],['name','이름'],['birthDate','1999-12-31'],['gender','OTHER'],['profileImageUrl','https://img.example.com/p?x=1']]){
+  for(const [field,value] of [['nickname','solo'],['name','이름'],['birthDate','1999-12-31'],['gender','OTHER'],['profileImageUrl','https://img.example.com/p.png']]){
     const result=await f.service.updateMe({[field]:value},me);assert.equal(result.user[field],value);
   }
 });
@@ -155,8 +155,8 @@ test('HTTP: PATCH and DELETE /me need Bearer; old token is 401 after DELETE',asy
 test('SQL: profile columns come from a fixed map and values are bound',async()=>{
   const calls=[];const repo=createAuthRepository({async execute(options,args){calls.push({options,args});return [{affectedRows:1}];}});
   await repo.updateProfile('9007199254740993',{name:null,birthDate:'2000-01-01',profileImageUrl:"https://x.example.com/'; DROP TABLE user; --"});
-  assert.equal(calls[0].options.sql,"UPDATE `user` SET name=?,birth_date=?,profile_image_url=? WHERE user_id=? AND status='ACTIVE' AND deleted_at IS NULL");
-  assert.deepEqual(calls[0].args,[null,'2000-01-01',"https://x.example.com/'; DROP TABLE user; --",'9007199254740993']);
+  assert.equal(calls[0].options.sql,"UPDATE `user` SET name=?,birth_date=?,profile_image_url=?,profile_image_source=? WHERE user_id=? AND status='ACTIVE' AND deleted_at IS NULL");
+  assert.deepEqual(calls[0].args,[null,'2000-01-01',"https://x.example.com/'; DROP TABLE user; --",'USER','9007199254740993']);
   assert.equal(calls[0].options.timezone,'Z');
   assert.equal(await repo.updateProfile('1',{['nickname=1, status']:'x'}),null);assert.equal(calls.length,1);
 });

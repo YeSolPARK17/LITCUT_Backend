@@ -1,5 +1,6 @@
 const { OAuth2Client } = require('google-auth-library');
 const { fail, AuthError } = require('../../utils/authError');
+const { safeProfileImageUrl } = require('./profileImageUrl');
 
 // kakao_account.email only when Kakao says it is valid and verified; otherwise (no consent,
 // no email, unverified) null. The address is never taken from the client.
@@ -25,6 +26,11 @@ const naverEmail = (email) => {
   if (typeof email !== 'string') return null;
   const value = email.trim();
   return value.length <= 255 && /^[^\s@]+@[^\s@]+$/.test(value) ? value : null;
+};
+const kakaoProfileImage = account => {
+  if (!account || account.profile_image_needs_agreement === true || account.profile?.is_default_image === true) return null;
+  return safeProfileImageUrl(account.profile?.profile_image_url)
+    || safeProfileImageUrl(account.profile?.thumbnail_image_url);
 };
 // google: an OAuth2Client (injectable for tests); now: ms clock for the exp re-check.
 const createProviderVerifier = ({ env = process.env, http = fetch, google = new OAuth2Client(), now = Date.now } = {}) => {
@@ -65,9 +71,11 @@ const createProviderVerifier = ({ env = process.env, http = fetch, google = new 
         if (!env.KAKAO_APP_ID) fail(503, 'SOCIAL_NOT_CONFIGURED');
         const info = await json('https://kapi.kakao.com/v1/user/access_token_info', headers);
         if (String(info.app_id) !== env.KAKAO_APP_ID || !(info.expires_in > 0) || !info.id) fail(401, 'INVALID_SOCIAL_CREDENTIAL');
-        const me = await json('https://kapi.kakao.com/v2/user/me', headers);
+        // secure_resource=true: profile image URLs in https (http ones are rejected by safeProfileImageUrl).
+        const me = await json('https://kapi.kakao.com/v2/user/me?secure_resource=true', headers);
         if (String(me.id) !== String(info.id)) fail(401, 'INVALID_SOCIAL_CREDENTIAL');
-        return { providerUserId: String(me.id), email: verifiedKakaoEmail(me.kakao_account) };
+        return { providerUserId: String(me.id), email: verifiedKakaoEmail(me.kakao_account),
+          profileImageUrl: kakaoProfileImage(me.kakao_account) };
       }
       if (provider === 'NAVER') {
         // NAVER_CLIENT_ID marks Naver sign-in as set up. The profile API takes the access token
@@ -78,7 +86,8 @@ const createProviderVerifier = ({ env = process.env, http = fetch, google = new 
         if (me?.resultcode !== '00' || typeof me.response?.id !== 'string' || !me.response.id) fail(401, 'INVALID_SOCIAL_CREDENTIAL');
         // response.id is unique per Naver application, so a token issued to another app maps to a
         // different id. The email needs the "이메일 주소" item in the app's provided information.
-        return { providerUserId: me.response.id, email: naverEmail(me.response.email) };
+        return { providerUserId: me.response.id, email: naverEmail(me.response.email),
+          profileImageUrl: safeProfileImageUrl(me.response.profile_image) };
       }
       fail(400, 'INVALID_PROVIDER');
     },

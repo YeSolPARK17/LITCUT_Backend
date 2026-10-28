@@ -76,13 +76,12 @@ const birthDate = (birth, now) => {
   if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== birth || birth < '1900-01-01' || birth > today) fail(400, 'INVALID_BIRTH_DATE');
   return birth;
 };
-// profile_image_url is varchar(500). Only absolute https URLs without credentials.
+const { safeProfileImageUrl } = require('./social/profileImageUrl');
+// profile_image_url is varchar(500). Never persist or return a URL with embedded credentials.
 const profileImageUrl = value => {
-  if (typeof value !== 'string' || value.length > 500 || /[\s\x00-\x1f\x7f]/.test(value)) fail(400, 'INVALID_PROFILE_IMAGE_URL');
-  let url;
-  try { url = new URL(value); } catch { fail(400, 'INVALID_PROFILE_IMAGE_URL'); }
-  if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) fail(400, 'INVALID_PROFILE_IMAGE_URL');
-  return value;
+  const safe = safeProfileImageUrl(value);
+  if (!safe) fail(400, 'INVALID_PROFILE_IMAGE_URL');
+  return safe;
 };
 const profileUpdate = (body, now = new Date()) => {
   if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'INVALID_REQUEST');

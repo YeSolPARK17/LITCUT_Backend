@@ -4608,7 +4608,7 @@
         },
         "responses": {
           "200": {
-            "description": "요청 처리 성공",
+            "description": "기존 계정은 Tokens(user.profileImageUrl 포함), 신규 제공사 ID는 SocialPending을 반환합니다.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4753,7 +4753,7 @@
         },
         "responses": {
           "200": {
-            "description": "요청 처리 성공",
+            "description": "기존 계정은 Tokens(user.profileImageUrl 포함), 신규 제공사 ID는 SocialPending을 반환합니다.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11147,13 +11147,26 @@
           },
           "nickname": {
             "type": "string"
+          },
+          "profileImageUrl": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true,
+            "description": "사용자 설정 또는 동의받은 소셜 프로필 이미지 HTTPS URL. 없으면 null이며 앱 기본 이미지를 표시합니다.",
+            "example": "https://cdn.example.com/profile.png"
           }
         },
         "required": [
           "id",
-          "nickname"
+          "nickname",
+          "profileImageUrl"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "example": {
+          "id": "1",
+          "nickname": "litcut",
+          "profileImageUrl": "https://cdn.example.com/profile.png"
+        }
       },
       "Tokens": {
         "type": "object",
@@ -11184,7 +11197,18 @@
           "expiresIn",
           "user"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "example": {
+          "accessToken": "<access-token>",
+          "refreshToken": "<refresh-token>",
+          "tokenType": "Bearer",
+          "expiresIn": 900,
+          "user": {
+            "id": "1",
+            "nickname": "litcut",
+            "profileImageUrl": "https://cdn.example.com/profile.png"
+          }
+        }
       },
       "Verification": {
         "type": "object",
@@ -11298,7 +11322,9 @@
               },
               "profileImageUrl": {
                 "type": "string",
-                "nullable": true
+                "format": "uri",
+                "nullable": true,
+                "description": "사용자 설정 또는 동의받은 소셜 이미지의 HTTPS URL. 이미지가 없으면 null입니다."
               }
             },
             "required": [
@@ -11487,7 +11513,7 @@
             "format": "uri",
             "maxLength": 500,
             "nullable": true,
-            "description": "공백이나 user:password 인증 정보가 없는 HTTPS 절대 주소. 이 API는 이미지 업로드를 처리하지 않습니다."
+            "description": "HTTPS 절대 주소. 공백, user:password, 쿼리스트링(?), 프래그먼트(#), 포트, IP·localhost 주소는 INVALID_PROFILE_IMAGE_URL. 이 API는 이미지 업로드를 처리하지 않습니다. 설정하거나 null로 지운 사진은 이후 카카오·네이버 로그인이 덮어쓰거나 다시 채우지 않습니다."
           }
         },
         "example": {

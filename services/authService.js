@@ -2,12 +2,14 @@ const crypto = require('node:crypto');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const v = require('./authValidation');
+const { safeProfileImageUrl } = require('./social/profileImageUrl');
 const { fail } = require('../utils/authError');
 const { logWarning } = require('../utils/logger');
 const digest = value => crypto.createHash('sha256').update(value).digest('hex');
 const randomToken = () => crypto.randomBytes(32).toString('base64url');
 const active = user => user && user.status === 'ACTIVE' && !user.deleted_at;
-const publicUser = user => ({ id: String(user.user_id), nickname: user.nickname });
+const publicUser = user => ({ id: String(user.user_id), nickname: user.nickname,
+  profileImageUrl: safeProfileImageUrl(user.profile_image_url) });
 // DATE column → 'YYYY-MM-DD'. The repository reads with timezone 'Z', so a Date is UTC midnight.
 const dateOnly = value => {
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value.toISOString().slice(0, 10);
@@ -21,7 +23,6 @@ const profileUser = user => ({
   name: user.name ?? null,
   birthDate: dateOnly(user.birth_date),
   gender: user.gender ?? null,
-  profileImageUrl: user.profile_image_url ?? null,
 });
 // Providers whose verified email may not create a second account: a new identity whose email an
 // active member already uses gets 409 EMAIL_ALREADY_REGISTERED (no automatic linking; the member
@@ -395,12 +396,19 @@ const createAuthService = ({ repository: repo, config, sms, mail = () => { fail(
             const email = await availableEmail(identity.email,user.user_id,db);
             if (email) await repo.setEmailIfEmpty(user.user_id,email,db);
           }
-          return tokens(user,db);
+          const image = ['KAKAO','NAVER'].includes(provider) ? safeProfileImageUrl(identity.profileImageUrl) : null;
+          // Same rule as repo.updateSocialProfileImage: an empty image of unknown origin, or this provider's.
+          const emptyUnknown = user.profile_image_source == null && (user.profile_image_url == null || user.profile_image_url === '');
+          if (image && (emptyUnknown || user.profile_image_source === provider)) {
+            await repo.updateSocialProfileImage(user.user_id,provider,image,db);
+          }
+          return tokens(await repo.userById(user.user_id,db),db);
         }
         await emailConflict(provider,identity.email,db);
         const socialSignupToken = randomToken();
         // The verified email travels with the short-lived grant to POST /social/signup.
-        await repo.addGrant(digest(socialSignupToken),provider,identity.providerUserId,expiry(config.proofSeconds),db,identity.email || null);
+        await repo.addGrant(digest(socialSignupToken),provider,identity.providerUserId,expiry(config.proofSeconds),db,
+          identity.email || null,['KAKAO','NAVER'].includes(provider) ? safeProfileImageUrl(identity.profileImageUrl) : null);
         return { requiresSignup:true,socialSignupToken,expiresIn:config.proofSeconds,
           requiredFields:['nickname'] };
       });
@@ -414,7 +422,9 @@ const createAuthService = ({ repository: repo, config, sms, mail = () => { fail(
         if (await repo.userByNickname(profile.nickname,db)) fail(409,'NICKNAME_UNAVAILABLE');
         // Social identities remain separate; an unverified client phone is ignored.
         const email = await availableEmail(identity.email,null,db);
-        const user = await repo.createUser({...profile,phone:null,email},null,db);
+        const image = ['KAKAO','NAVER'].includes(identity.provider) ? safeProfileImageUrl(identity.profile_image_url) : null;
+        const user = await repo.createUser({...profile,phone:null,email,
+          profileImageUrl:image,profileImageSource:image ? identity.provider : null},null,db);
         await repo.addSocial(user.user_id,identity.provider,identity.provider_user_id,db);
         return tokens(user,db);
       });
