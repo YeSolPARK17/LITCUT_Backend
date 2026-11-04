@@ -2,9 +2,12 @@ const { fail } = require('../utils/authError');
 const { createOpenAIChatClient } = require('./openaiChatClient');
 const { createChatRecommendationService } = require('./chatRecommendationService');
 const { redactText } = require('../utils/redact');
+const { createChatHybridService } = require('./chatHybridService');
 
-const createChatService = ({ai=createOpenAIChatClient(),recommendations=createChatRecommendationService(),clock=Date.now}={}) => {
+const createChatService = ({ai=createOpenAIChatClient(),recommendations=createChatRecommendationService(),clock=Date.now,env=process.env,hybrid}={}) => {
   const requests=new Map();
+  const inFlight=new Set();
+  let hybridInstance=hybrid;
   return {
     async chat(userId,body) {
       if(typeof body?.message!=='string'||!body.message.trim()||body.message.length>2000)fail(400,'INVALID_CHAT_MESSAGE');
@@ -17,6 +20,16 @@ const createChatService = ({ai=createOpenAIChatClient(),recommendations=createCh
       const rate=requests.get(userId)||{hits:0,expires:now+60000};requests.set(userId,rate);
       if(++rate.hits>10)fail(429,'CHAT_RATE_LIMITED');
       const message=redactText(body.message.trim());
+      if (env.CHAT_RECOMMENDATION_MODE === 'hybrid') {
+        if (inFlight.has(String(userId))) fail(409,'CHAT_IN_PROGRESS');
+        if (inFlight.size >= 4) fail(503,'CHAT_BUSY');
+        inFlight.add(String(userId));
+        try {
+          hybridInstance ||= createChatHybridService({env});
+          return await hybridInstance.chat(String(userId),{message,limit});
+        } finally { inFlight.delete(String(userId)); }
+      }
+      if (env.CHAT_RECOMMENDATION_MODE && env.CHAT_RECOMMENDATION_MODE !== 'legacy') fail(503,'CHAT_CONFIG_INVALID');
       const intent=await ai.understand(message);
       if(!intent||!['ANY','MOVIE','DRAMA'].includes(intent.contentType)||!Array.isArray(intent.genres)||!Array.isArray(intent.keywords)||
         [...intent.genres,...intent.keywords].some(s=>typeof s!=='string'||!s.trim()||s.length>80)||intent.genres.length>5||intent.keywords.length>5)fail(502,'OPENAI_INVALID_RESPONSE');

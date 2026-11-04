@@ -31,7 +31,7 @@ test('SDK adapter uses environment model, Responses schema, no storage/retries/l
   for(const body of requests){assert.equal(body.model,'synthetic-model');assert.equal(body.store,false);assert.equal(body.text.format.strict,true);assert.equal(body.text.format.type,'json_schema');assert(!JSON.stringify(body).includes('synthetic-not-a-key'));assert(!body.input.includes('userId'));}
 });
 test('provider errors, malformed, incomplete and refused responses are sanitized',async()=>{
-  for(const [response,error,code]of [[null,{status:429,message:'secret'},'OPENAI_RATE_LIMITED'],[null,{status:401,message:'secret'},'OPENAI_UNAVAILABLE'],[{status:'completed',output_text:'bad-json'},null,'OPENAI_UNAVAILABLE'],[{status:'incomplete',output_text:'{}'},null,'OPENAI_INVALID_RESPONSE'],[{status:'completed',output:[]},null,'OPENAI_INVALID_RESPONSE']]){
+  for(const [response,error,code]of [[null,{status:429,message:'secret'},'OPENAI_RATE_LIMITED'],[null,{status:401,message:'secret'},'OPENAI_UNAVAILABLE'],[{status:'completed',output_text:'bad-json'},null,'OPENAI_INVALID_RESPONSE'],[{status:'incomplete',output_text:'{}'},null,'OPENAI_INVALID_RESPONSE'],[{status:'completed',output:[]},null,'OPENAI_INVALID_RESPONSE']]){
     const ai=createOpenAIChatClient({env:{OPENAI_CHAT_ENABLED:'true',OPENAI_API_KEY:'synthetic',OPENAI_TEXT_MODEL:'mock'},clientFactory:()=>({responses:{async create(){if(error)throw error;return response;}}})});
     await assert.rejects(()=>ai.understand('hi'),e=>e.code===code&&!e.message.includes('secret'));
   }
@@ -78,7 +78,7 @@ test('HTTP chat aliases require real JWT, reject foreign identity and do not exp
   await repo.createUser({nickname:'synthetic'},null);const sid=crypto.randomUUID();await repo.addSession(sid,'1',new Date(Date.now()+3600000));
   const token=jwt.sign({sid},config.jwtSecret,{algorithm:'HS256',subject:'1',issuer:config.issuer,audience:config.audience,expiresIn:300});
   const auth=createAuthService({repository:repo,config}),calls=[],app=express();app.use(express.json());
-  const router=createChatRouter({authenticate:createAuthenticate(()=>auth),service:{async chat(id){calls.push(id);return {success:true,reply:'mock',recommendations:[]};}}});app.use(['/chat','/api/chat'],router);
+  const router=createChatRouter({authenticate:createAuthenticate(()=>auth),service:createChatService({ai:{configured(){}},env:{CHAT_RECOMMENDATION_MODE:'hybrid'},hybrid:{async chat(id){calls.push(id);return {success:true,type:'RECOMMENDATION',reply:'mock',recommendations:[]};}}})});app.use(['/chat','/api/chat'],router);
   const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>resolve(s));});
   const call=(route,bearer,body={message:'hi'})=>fetch(`http://127.0.0.1:${server.address().port}${route}`,{method:'POST',headers:{'Content-Type':'application/json',...(bearer?{Authorization:`Bearer ${bearer}`}:{})},body:JSON.stringify(body)});
   try{for(const route of ['/chat','/api/chat']){assert.equal((await call(route)).status,401);assert.equal((await call(route,'forged')).status,401);assert.equal((await call(route,token,{message:'hi',userId:'2'})).status,403);assert.equal((await call(route,token)).status,200);}assert.deepEqual(calls,['1','1']);assert.equal((await call('/api/demo/chat',token)).status,404);await auth.logout({sessionId:sid});assert.equal((await call('/chat',token)).status,401);}

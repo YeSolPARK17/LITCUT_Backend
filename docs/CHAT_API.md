@@ -1,5 +1,7 @@
 # JWT recommendation chat
 
+> Hybrid opt-in integration: [CHAT_HYBRID_INTEGRATION.md](CHAT_HYBRID_INTEGRATION.md). Frontend additions: [FRONT_CHAT_HYBRID.md](FRONT_CHAT_HYBRID.md). Existing legacy defaults and authentication remain unchanged.
+
 > API spec (endpoints, examples, error codes, rate limit, recommendation order): [CHAT_API_SPEC.md](../CHAT_API_SPEC.md). This file keeps the design and security notes.
 
 POST `/chat` and its Android-compatible alias `/api/chat` accept JSON
