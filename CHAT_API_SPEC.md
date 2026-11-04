@@ -154,13 +154,13 @@ Content-Type: application/json
 그다음:
 
 1. 유형별 결과를 이어 붙이고(ANY는 영화가 먼저. 영화·드라마 점수를 다시 비교하지 않음) 중복 contentId를 뺀다.
-2. `intent.genres`가 있으면 작품 `genres` 문자열에 그중 하나가 들어 있는 것만, `intent.keywords`가 있으면 제목·장르에 그중 하나가 들어 있는 것만 남긴다(대소문자 무시, 부분 일치).
+2. `intent.genres`가 있으면 작품 `genres`의 라벨 중 하나가 같은 장르인 것만 남긴다(한국어·영어 별칭 포함, 부분 일치 아님, `services/chatGenres.js`). `intent.keywords`가 있으면 제목·장르에 그중 하나가 들어 있는 것만 남긴다(대소문자 무시, 부분 일치).
 3. 앞에서 `limit`개.
 
 - CSV 파일이 없으면 1단계를 건너뛴다. 파일이 5MB를 넘거나 읽기·파싱에 실패하면 503 `RECOMMENDATIONS_UNAVAILABLE`.
 - `recommendation` 테이블·컬럼이 없으면 3단계로 넘어간다. 그 밖의 DB 오류는 503 `RECOMMENDATIONS_UNAVAILABLE`.
 - 현재 저장소의 CSV는 시험용 합성 사용자 행이라 실제 사용자에게는 1단계 결과가 없다. 실제로는 2·3단계가 쓰인다.
-- **알려진 문제:** 요청 해석 프롬프트가 장르를 **영어**(`Comedy` 등)로 받는데 DB 장르 이름은 **한국어**(`코미디`, `스릴러` 등)라서, 장르를 말한 요청은 `SF`처럼 표기가 같은 장르 말고는 2단계 필터에서 거의 다 빠져 "조건에 맞는 추천 콘텐츠가 없습니다"가 될 수 있다. 위 성공 예시의 `"genres": ["코미디"]`는 필터가 맞는 경우를 보인 것이다. 수정은 통합 방향이 정해진 뒤 결정한다.
+- 요청 해석 프롬프트는 장르를 **영어**(`Comedy` 등)로 받고 DB 장르 이름은 **한국어**(`코미디` 등)다. 필터가 두 표기를 같은 장르로 비교하므로(2026-10-25 수정) 표기 차이로 후보가 빠지지 않는다. 다만 응답의 `intent.genres`는 영어로 올 수 있어 작품 `genres`와 언어가 다를 수 있다.
 - **[통합 시 변경 가능]** 하이브리드 모듈은 기록 기반 취향 점수 × 0.5 + 메시지·줄거리 임베딩 유사도 × 0.3 + 조건 충족 × 0.2로 순위를 매기고, 기록이 없으면 추천 대신 확인 질문을 돌려준다. 위 1~3단계와 필터는 대체될 수 있다.
 
 ## 6. `OPENAI_CHAT_ENABLED` Switch
@@ -206,6 +206,7 @@ Content-Type: application/json
 | 401 | `AUTHENTICATION_REQUIRED` | `Authorization` 헤더 없음·형식 오류 |
 | 401 | `INVALID_ACCESS_TOKEN` | 토큰 서명·만료·세션 무효, 탈퇴·비활성 계정 |
 | 403 | `USER_ID_MISMATCH` | 보낸 `userId`가 토큰 사용자와 다름 |
+| 409 | `CHAT_IN_PROGRESS` | `CHAT_RECOMMENDATION_MODE=hybrid`에서 같은 사용자의 이전 요청이 처리 중. legacy에서는 나오지 않는다 |
 | 413 | `PAYLOAD_TOO_LARGE` | 본문이 너무 큼(express 기본 100kb, 앱 공통 처리) |
 | 429 | `CHAT_RATE_LIMITED` | 60초 10회 초과 |
 | 500 | `CHAT_INTERNAL_ERROR` | 예상하지 못한 서버 오류 (message: `Chat request failed.`) |

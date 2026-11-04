@@ -62,11 +62,11 @@ module.exports = spec => {
     example: { success: false, code: 'LOGIN_LOCKED', message: 'LOGIN_LOCKED', retryAfterSeconds: 540 },
   };
   const emailOp = (path) => spec.paths[`/api/auth/email${path}`].post;
-  const mailError = { description: 'MAIL_NOT_CONFIGURED(메일 발송 수단 없음: AUTH_MAIL_PROVIDER=smtp와 SMTP_HOST·SMTP_PORT·SMTP_USER·SMTP_PASS가 모두 있어야 함) / MAIL_DELIVERY_FAILED(SMTP 로그인 실패·10초 타임아웃·연결 실패·거부. 인증번호는 저장되지 않으며 다시 요청 가능) / MAIL_DAILY_LIMIT_REACHED(서버 하루 발송 한도 AUTH_MAIL_DAILY_LIMIT, 기본 400. 다음 날 다시) / AUTH_NOT_CONFIGURED', ...json(ref('AuthError'), examples(['MAIL_NOT_CONFIGURED', 'MAIL_DELIVERY_FAILED', 'MAIL_DAILY_LIMIT_REACHED'])) };
+  const mailError = { description: 'MAIL_NOT_CONFIGURED(메일 발송 수단 없음: AUTH_MAIL_PROVIDER=smtp와 SMTP_HOST·SMTP_PORT·SMTP_USER·SMTP_PASS가 모두 있어야 함) / MAIL_DELIVERY_FAILED(SMTP 로그인 실패·10초 타임아웃·연결 실패·거부. 인증번호는 저장되지 않으며 다시 요청 가능) / MAIL_DAILY_LIMIT_REACHED(서버 하루 발송 한도 AUTH_MAIL_DAILY_LIMIT, 기본 400. 다음 날 다시) / AUTH_NOT_CONFIGURED / AUTH_CONFIG_INVALID', ...json(ref('AuthError'), examples(['MAIL_NOT_CONFIGURED', 'MAIL_DELIVERY_FAILED', 'MAIL_DAILY_LIMIT_REACHED'])) };
   for (const path of ['/signup/send-code', '/password/send-code']) {
     const op = emailOp(path);
     op.responses['400'] = { description: 'INVALID_EMAIL', ...json(ref('AuthError'), examples(['INVALID_EMAIL'])) };
-    op.responses['429'] = { description: 'OTP_RESEND_LIMITED(같은 이메일·목적 재발송 간격 AUTH_OTP_RESEND_SECONDS, 기본 60초) / RATE_LIMITED(같은 이메일·목적 시간당 5회, 또는 같은 이메일 하루 AUTH_EMAIL_DAILY_SEND_LIMIT회, 기본 10회, 가입·재설정 합산)', ...json(ref('AuthError'), examples(['OTP_RESEND_LIMITED', 'RATE_LIMITED'])) };
+    op.responses['429'] = { description: 'OTP_RESEND_LIMITED(같은 이메일·목적 재발송 간격 AUTH_OTP_RESEND_SECONDS, 기본 60초) / RATE_LIMITED(같은 이메일·목적 시간당 5회, 또는 같은 이메일 하루 AUTH_EMAIL_DAILY_SEND_LIMIT회, 기본 10회, 가입·재설정 합산, 또는 같은 IP 요청 과다)', ...json(ref('AuthError'), examples(['OTP_RESEND_LIMITED', 'RATE_LIMITED'])) };
     op.responses['503'] = mailError;
   }
   emailOp('/signup/send-code').description = '이메일로 6자리 인증번호를 보냅니다. 응답은 가입 여부와 관계없이 같습니다(이미 가입된 이메일은 인증번호 확인 단계에서 409). 재발송 간격 AUTH_OTP_RESEND_SECONDS, 유효 시간은 응답 expiresIn(초).';
@@ -78,15 +78,28 @@ module.exports = spec => {
   emailOp('/signup/verify-code').responses['409'] = { description: 'EMAIL_ALREADY_REGISTERED: 이미 가입된 이메일. existingLoginMethods로 안내', ...json(ref('EmailConflict')) };
   emailOp('/password/verify-code').description = '인증번호를 확인하고 재설정용 verificationToken을 줍니다.';
   emailOp('/signup').description = 'verificationToken(가입용), password, passwordConfirm, nickname으로 가입합니다(201 Tokens, 이메일 인증 완료 상태). name/birthDate/gender는 선택.';
-  emailOp('/signup').responses['400'] = { description: 'INVALID_PASSWORD / PASSWORD_MISMATCH / INVALID_NICKNAME', ...json(ref('AuthError'), examples(['INVALID_PASSWORD', 'PASSWORD_MISMATCH', 'INVALID_NICKNAME'])) };
+  emailOp('/signup').responses['400'] = { description: 'INVALID_PASSWORD / PASSWORD_MISMATCH / INVALID_NICKNAME / INVALID_NAME / INVALID_BIRTH_DATE / INVALID_GENDER', ...json(ref('AuthError'), examples(['INVALID_PASSWORD', 'PASSWORD_MISMATCH', 'INVALID_NICKNAME', 'INVALID_NAME', 'INVALID_BIRTH_DATE', 'INVALID_GENDER'])) };
   emailOp('/signup').responses['403'] = { description: 'EMAIL_VERIFICATION_REQUIRED: verificationToken 만료·사용됨·용도 다름', ...json(ref('AuthError'), examples(['EMAIL_VERIFICATION_REQUIRED'])) };
-  emailOp('/signup').responses['409'] = { description: 'NICKNAME_UNAVAILABLE 또는 EMAIL_ALREADY_REGISTERED(existingLoginMethods 포함)', ...json({ oneOf: [ref('AuthError'), ref('EmailConflict')] }) };
+  emailOp('/signup').responses['409'] = { description: 'NICKNAME_UNAVAILABLE, EMAIL_ALREADY_REGISTERED(existingLoginMethods 포함) 또는 ACCOUNT_CONFLICT(저장 중 중복)', ...json({ oneOf: [ref('AuthError'), ref('EmailConflict')] }) };
   emailOp('/login').description = '이메일로 가입한 계정의 로그인. 이메일·비밀번호가 틀리면(가입되지 않은 이메일, 소셜 전용 계정 포함) 모두 401 INVALID_LOGIN. 같은 이메일로 AUTH_LOGIN_FAILURE_WINDOW_SECONDS(기본 900초) 안에 AUTH_LOGIN_MAX_FAILURES(기본 5)회 틀리면 그 창이 끝날 때까지 429 LOGIN_LOCKED. 성공하면 실패 횟수를 초기화합니다.';
   emailOp('/login').responses['401'] = { description: 'INVALID_LOGIN', ...json(ref('AuthError'), examples(['INVALID_LOGIN'])) };
   emailOp('/login').responses['429'] = { description: 'LOGIN_LOCKED(retryAfterSeconds 포함) 또는 RATE_LIMITED(IP 제한)', ...json({ oneOf: [ref('LoginLocked'), ref('AuthError')] }) };
   emailOp('/password/reset').description = '재설정용 verificationToken과 새 비밀번호로 바꿉니다. 그 계정의 모든 세션을 해지하고 로그인 실패 횟수를 초기화합니다. 응답은 항상 success=true.';
   emailOp('/password/reset').responses['400'] = { description: 'INVALID_PASSWORD / PASSWORD_MISMATCH', ...json(ref('AuthError'), examples(['INVALID_PASSWORD', 'PASSWORD_MISMATCH'])) };
   emailOp('/password/reset').responses['403'] = { description: 'EMAIL_VERIFICATION_REQUIRED', ...json(ref('AuthError'), examples(['EMAIL_VERIFICATION_REQUIRED'])) };
+  emailOp('/login').responses['400'] = { description: 'INVALID_EMAIL', ...json(ref('AuthError'), examples(['INVALID_EMAIL'])) };
+  for (const path of ['/signup', '/password/reset']) {
+    emailOp(path).responses['401'] = { description: 'INVALID_TOKEN: verificationToken 형식 오류', ...json(ref('AuthError'), examples(['INVALID_TOKEN'])) };
+  }
+  for (const path of ['/signup/verify-code', '/password/verify-code', '/signup', '/password/reset']) {
+    emailOp(path).responses['429'] = { description: 'RATE_LIMITED: 같은 IP(인증번호 확인은 같은 이메일 포함) 요청 과다', ...json(ref('AuthError'), examples(['RATE_LIMITED'])) };
+  }
+  // authSwagger.js adds every status to every path; drop the ones these endpoints never return.
+  const unusedEmailStatuses = { '/signup/send-code': [401, 403, 409], '/signup/verify-code': [401, 403], '/login': [403, 409],
+    '/password/send-code': [401, 403, 409], '/password/verify-code': [401, 403, 409], '/password/reset': [409] };
+  for (const [path, statuses] of Object.entries(unusedEmailStatuses)) {
+    for (const status of statuses) delete emailOp(path).responses[status];
+  }
   const googleLogin = spec.paths['/api/auth/social/google'].post;
   googleLogin.description = 'Android Credential Manager로 받은 Google ID 토큰(idToken)을 서버에서 검증합니다: Google 공개키 서명, aud(GOOGLE_WEB_CLIENT_ID·GOOGLE_ALLOWED_AUDIENCES), iss, exp. 이메일은 email_verified=true일 때만 씁니다. 연결된 활성 회원은 Tokens, 처음이면 requiresSignup=true와 socialSignupToken(이후 POST /api/auth/social/signup, 카카오와 같은 흐름). 새 Google 계정의 확인된 이메일을 다른 활성 회원이 이미 쓰면 자동으로 연결하지 않고 409 EMAIL_ALREADY_REGISTERED와 기존 로그인 방식(existingLoginMethods)을 반환합니다.';
   googleLogin.responses['401'] = { description: 'INVALID_SOCIAL_CREDENTIAL: 서명·aud·iss·만료 검증 실패 또는 idToken 형식 오류', ...json(ref('AuthError'), examples(['INVALID_SOCIAL_CREDENTIAL'])) };

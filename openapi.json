@@ -5671,38 +5671,8 @@
               }
             }
           },
-          "401": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
           "429": {
-            "description": "OTP_RESEND_LIMITED(같은 이메일·목적 재발송 간격 AUTH_OTP_RESEND_SECONDS, 기본 60초) / RATE_LIMITED(같은 이메일·목적 시간당 5회, 또는 같은 이메일 하루 AUTH_EMAIL_DAILY_SEND_LIMIT회, 기본 10회, 가입·재설정 합산)",
+            "description": "OTP_RESEND_LIMITED(같은 이메일·목적 재발송 간격 AUTH_OTP_RESEND_SECONDS, 기본 60초) / RATE_LIMITED(같은 이메일·목적 시간당 5회, 또는 같은 이메일 하루 AUTH_EMAIL_DAILY_SEND_LIMIT회, 기본 10회, 가입·재설정 합산, 또는 같은 IP 요청 과다)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5747,7 +5717,7 @@
             }
           },
           "503": {
-            "description": "MAIL_NOT_CONFIGURED(메일 발송 수단 없음: AUTH_MAIL_PROVIDER=smtp와 SMTP_HOST·SMTP_PORT·SMTP_USER·SMTP_PASS가 모두 있어야 함) / MAIL_DELIVERY_FAILED(SMTP 로그인 실패·10초 타임아웃·연결 실패·거부. 인증번호는 저장되지 않으며 다시 요청 가능) / MAIL_DAILY_LIMIT_REACHED(서버 하루 발송 한도 AUTH_MAIL_DAILY_LIMIT, 기본 400. 다음 날 다시) / AUTH_NOT_CONFIGURED",
+            "description": "MAIL_NOT_CONFIGURED(메일 발송 수단 없음: AUTH_MAIL_PROVIDER=smtp와 SMTP_HOST·SMTP_PORT·SMTP_USER·SMTP_PASS가 모두 있어야 함) / MAIL_DELIVERY_FAILED(SMTP 로그인 실패·10초 타임아웃·연결 실패·거부. 인증번호는 저장되지 않으며 다시 요청 가능) / MAIL_DAILY_LIMIT_REACHED(서버 하루 발송 한도 AUTH_MAIL_DAILY_LIMIT, 기본 400. 다음 날 다시) / AUTH_NOT_CONFIGURED / AUTH_CONFIG_INVALID",
             "content": {
               "application/json": {
                 "schema": {
@@ -5848,26 +5818,6 @@
               }
             }
           },
-          "401": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
           "409": {
             "description": "EMAIL_ALREADY_REGISTERED: 이미 가입된 이메일. existingLoginMethods로 안내",
             "content": {
@@ -5879,11 +5829,20 @@
             }
           },
           "429": {
-            "description": "요청 횟수 제한 초과",
+            "description": "RATE_LIMITED: 같은 IP(인증번호 확인은 같은 이메일 포함) 요청 과다",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "RATE_LIMITED": {
+                    "value": {
+                      "success": false,
+                      "code": "RATE_LIMITED",
+                      "message": "RATE_LIMITED"
+                    }
+                  }
                 }
               }
             }
@@ -5977,7 +5936,7 @@
             }
           },
           "400": {
-            "description": "INVALID_PASSWORD / PASSWORD_MISMATCH / INVALID_NICKNAME",
+            "description": "INVALID_PASSWORD / PASSWORD_MISMATCH / INVALID_NICKNAME / INVALID_NAME / INVALID_BIRTH_DATE / INVALID_GENDER",
             "content": {
               "application/json": {
                 "schema": {
@@ -6004,17 +5963,47 @@
                       "code": "INVALID_NICKNAME",
                       "message": "INVALID_NICKNAME"
                     }
+                  },
+                  "INVALID_NAME": {
+                    "value": {
+                      "success": false,
+                      "code": "INVALID_NAME",
+                      "message": "INVALID_NAME"
+                    }
+                  },
+                  "INVALID_BIRTH_DATE": {
+                    "value": {
+                      "success": false,
+                      "code": "INVALID_BIRTH_DATE",
+                      "message": "INVALID_BIRTH_DATE"
+                    }
+                  },
+                  "INVALID_GENDER": {
+                    "value": {
+                      "success": false,
+                      "code": "INVALID_GENDER",
+                      "message": "INVALID_GENDER"
+                    }
                   }
                 }
               }
             }
           },
           "401": {
-            "description": "요청 거부",
+            "description": "INVALID_TOKEN: verificationToken 형식 오류",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "success": false,
+                      "code": "INVALID_TOKEN",
+                      "message": "INVALID_TOKEN"
+                    }
+                  }
                 }
               }
             }
@@ -6039,7 +6028,7 @@
             }
           },
           "409": {
-            "description": "NICKNAME_UNAVAILABLE 또는 EMAIL_ALREADY_REGISTERED(existingLoginMethods 포함)",
+            "description": "NICKNAME_UNAVAILABLE, EMAIL_ALREADY_REGISTERED(existingLoginMethods 포함) 또는 ACCOUNT_CONFLICT(저장 중 중복)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6056,11 +6045,20 @@
             }
           },
           "429": {
-            "description": "요청 횟수 제한 초과",
+            "description": "RATE_LIMITED: 같은 IP(인증번호 확인은 같은 이메일 포함) 요청 과다",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "RATE_LIMITED": {
+                    "value": {
+                      "success": false,
+                      "code": "RATE_LIMITED",
+                      "message": "RATE_LIMITED"
+                    }
+                  }
                 }
               }
             }
@@ -6154,11 +6152,20 @@
             }
           },
           "400": {
-            "description": "요청 거부",
+            "description": "INVALID_EMAIL",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "INVALID_EMAIL": {
+                    "value": {
+                      "success": false,
+                      "code": "INVALID_EMAIL",
+                      "message": "INVALID_EMAIL"
+                    }
+                  }
                 }
               }
             }
@@ -6178,26 +6185,6 @@
                       "message": "INVALID_LOGIN"
                     }
                   }
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
                 }
               }
             }
@@ -6326,38 +6313,8 @@
               }
             }
           },
-          "401": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
           "429": {
-            "description": "OTP_RESEND_LIMITED(같은 이메일·목적 재발송 간격 AUTH_OTP_RESEND_SECONDS, 기본 60초) / RATE_LIMITED(같은 이메일·목적 시간당 5회, 또는 같은 이메일 하루 AUTH_EMAIL_DAILY_SEND_LIMIT회, 기본 10회, 가입·재설정 합산)",
+            "description": "OTP_RESEND_LIMITED(같은 이메일·목적 재발송 간격 AUTH_OTP_RESEND_SECONDS, 기본 60초) / RATE_LIMITED(같은 이메일·목적 시간당 5회, 또는 같은 이메일 하루 AUTH_EMAIL_DAILY_SEND_LIMIT회, 기본 10회, 가입·재설정 합산, 또는 같은 IP 요청 과다)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6402,7 +6359,7 @@
             }
           },
           "503": {
-            "description": "MAIL_NOT_CONFIGURED(메일 발송 수단 없음: AUTH_MAIL_PROVIDER=smtp와 SMTP_HOST·SMTP_PORT·SMTP_USER·SMTP_PASS가 모두 있어야 함) / MAIL_DELIVERY_FAILED(SMTP 로그인 실패·10초 타임아웃·연결 실패·거부. 인증번호는 저장되지 않으며 다시 요청 가능) / MAIL_DAILY_LIMIT_REACHED(서버 하루 발송 한도 AUTH_MAIL_DAILY_LIMIT, 기본 400. 다음 날 다시) / AUTH_NOT_CONFIGURED",
+            "description": "MAIL_NOT_CONFIGURED(메일 발송 수단 없음: AUTH_MAIL_PROVIDER=smtp와 SMTP_HOST·SMTP_PORT·SMTP_USER·SMTP_PASS가 모두 있어야 함) / MAIL_DELIVERY_FAILED(SMTP 로그인 실패·10초 타임아웃·연결 실패·거부. 인증번호는 저장되지 않으며 다시 요청 가능) / MAIL_DAILY_LIMIT_REACHED(서버 하루 발송 한도 AUTH_MAIL_DAILY_LIMIT, 기본 400. 다음 날 다시) / AUTH_NOT_CONFIGURED / AUTH_CONFIG_INVALID",
             "content": {
               "application/json": {
                 "schema": {
@@ -6503,42 +6460,21 @@
               }
             }
           },
-          "401": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
           "429": {
-            "description": "요청 횟수 제한 초과",
+            "description": "RATE_LIMITED: 같은 IP(인증번호 확인은 같은 이메일 포함) 요청 과다",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "RATE_LIMITED": {
+                    "value": {
+                      "success": false,
+                      "code": "RATE_LIMITED",
+                      "message": "RATE_LIMITED"
+                    }
+                  }
                 }
               }
             }
@@ -6658,11 +6594,20 @@
             }
           },
           "401": {
-            "description": "요청 거부",
+            "description": "INVALID_TOKEN: verificationToken 형식 오류",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "success": false,
+                      "code": "INVALID_TOKEN",
+                      "message": "INVALID_TOKEN"
+                    }
+                  }
                 }
               }
             }
@@ -6686,22 +6631,21 @@
               }
             }
           },
-          "409": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
           "429": {
-            "description": "요청 횟수 제한 초과",
+            "description": "RATE_LIMITED: 같은 IP(인증번호 확인은 같은 이메일 포함) 요청 과다",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "RATE_LIMITED": {
+                    "value": {
+                      "success": false,
+                      "code": "RATE_LIMITED",
+                      "message": "RATE_LIMITED"
+                    }
+                  }
                 }
               }
             }
