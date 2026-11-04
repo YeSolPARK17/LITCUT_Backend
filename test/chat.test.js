@@ -32,9 +32,50 @@ test('SDK adapter uses environment model, Responses schema, no storage/retries/l
 });
 test('provider errors, malformed, incomplete and refused responses are sanitized',async()=>{
   for(const [response,error,code]of [[null,{status:429,message:'secret'},'OPENAI_RATE_LIMITED'],[null,{status:401,message:'secret'},'OPENAI_UNAVAILABLE'],[{status:'completed',output_text:'bad-json'},null,'OPENAI_INVALID_RESPONSE'],[{status:'incomplete',output_text:'{}'},null,'OPENAI_INVALID_RESPONSE'],[{status:'completed',output:[]},null,'OPENAI_INVALID_RESPONSE']]){
-    const ai=createOpenAIChatClient({env:{OPENAI_CHAT_ENABLED:'true',OPENAI_API_KEY:'synthetic',OPENAI_TEXT_MODEL:'mock'},clientFactory:()=>({responses:{async create(){if(error)throw error;return response;}}})});
+    const ai=createOpenAIChatClient({env:{OPENAI_CHAT_ENABLED:'true',OPENAI_API_KEY:'synthetic',OPENAI_TEXT_MODEL:'mock'},logFailure(){},clientFactory:()=>({responses:{async create(){if(error)throw error;return response;}}})});
     await assert.rejects(()=>ai.understand('hi'),e=>e.code===code&&!e.message.includes('secret'));
   }
+});
+const providerEnv={OPENAI_CHAT_ENABLED:'true',OPENAI_API_KEY:'synthetic-not-a-key',OPENAI_TEXT_MODEL:'mock-model'};
+const realSdk=fetch=>o=>new (require('openai').OpenAI)({...o,fetch});
+test('real SDK errors are logged by stage with identifiers only',async()=>{
+  const logs=[];const error=(status,body)=>async()=>new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
+  const rejected=error(400,{error:{message:'provider-secret-text',type:'invalid_request_error',code:'unsupported_parameter',param:'max_output_tokens'}});
+  await rejects(()=>createOpenAIChatClient({env:providerEnv,clientFactory:realSdk(rejected),logFailure:(event,details)=>logs.push({event,details})}).understand('user-secret-message'),'OPENAI_UNAVAILABLE');
+  await rejects(()=>createOpenAIChatClient({env:providerEnv,clientFactory:realSdk(rejected),logFailure:(event,details)=>logs.push({event,details})}).explain('user-secret-message',intent,[item]),'OPENAI_UNAVAILABLE');
+  assert.equal(logs[0].event,'openai_chat_request_failed');
+  assert.deepEqual(logs.map(l=>l.details.stage),['INTENT','EXPLANATION']);
+  const {durationMs,...details}=logs[0].details;assert(Number.isInteger(durationMs)&&durationMs>=0);
+  assert.deepEqual(details,{level:'error',stage:'INTENT',model:'mock-model',failure:'PROVIDER_ERROR',status:400,type:'invalid_request_error',code:'unsupported_parameter',param:'max_output_tokens',errorClass:'BadRequestError',causeCode:null});
+  const text=JSON.stringify(logs);for(const secret of ['provider-secret-text','user-secret-message','synthetic-not-a-key'])assert(!text.includes(secret));
+});
+test('connection failures log the cause code; provider free text never reaches the log',async()=>{
+  const logs=[],logFailure=(event,details)=>logs.push(details);
+  const offline=async()=>{throw Object.assign(new TypeError('fetch failed secret'),{cause:Object.assign(new Error('connect secret'),{code:'ENOTFOUND'})});};
+  await rejects(()=>createOpenAIChatClient({env:providerEnv,clientFactory:realSdk(offline),logFailure}).understand('hi'),'OPENAI_UNAVAILABLE');
+  assert.equal(logs[0].status,null);assert.equal(logs[0].errorClass,'APIConnectionError');assert.equal(logs[0].causeCode,'ENOTFOUND');
+  const free={status:400,type:'free text with spaces',code:'sk-'+'x'.repeat(200),param:'message: private'};
+  await rejects(()=>createOpenAIChatClient({env:providerEnv,logFailure,clientFactory:()=>({responses:{async create(){throw free;}}})}).understand('hi'),'OPENAI_UNAVAILABLE');
+  assert.equal(logs[1].type,null);assert.equal(logs[1].code,null);assert.equal(logs[1].param,null);assert.equal(logs[1].status,400);
+  assert(!JSON.stringify(logs).includes('secret'));
+});
+test('incomplete and unparsable responses are logged without the response body',async()=>{
+  const logs=[],logFailure=(event,details)=>logs.push(details);
+  for(const response of [{status:'incomplete',incomplete_details:{reason:'max_output_tokens'},output_text:'response-body-text'},{status:'completed',output_text:'response-body-text'}]){
+    await rejects(()=>createOpenAIChatClient({env:providerEnv,logFailure,clientFactory:()=>({responses:{async create(){return response;}}})}).explain('hi',intent,[item]),'OPENAI_INVALID_RESPONSE');
+  }
+  assert.equal(logs[0].failure,'INCOMPLETE_RESPONSE');assert.equal(logs[0].incompleteReason,'max_output_tokens');assert.equal(logs[0].stage,'EXPLANATION');assert.equal(logs[1].failure,'INVALID_JSON');
+  assert(!JSON.stringify(logs).includes('response-body-text'));
+});
+test('the logger keeps the OpenAI failure fields',()=>{
+  const {redact}=require('../utils/redact');const details={level:'error',stage:'INTENT',model:'mock-model',durationMs:5,failure:'PROVIDER_ERROR',status:400,type:'invalid_request_error',code:'unsupported_parameter',param:'max_output_tokens',errorClass:'BadRequestError',causeCode:null};
+  assert.deepEqual(redact(details),details);
+});
+test('diagnostic script refuses to call OpenAI when chat is disabled and prints no key',()=>{
+  const {spawnSync}=require('node:child_process');
+  const result=spawnSync(process.execPath,[path.join(__dirname,'../scripts/diagnose_chat_openai.cjs')],{encoding:'utf8',env:{...process.env,OPENAI_CHAT_ENABLED:'false',OPENAI_API_KEY:'synthetic-diagnostic-key',OPENAI_TEXT_MODEL:'mock-model'}});
+  assert.equal(result.status,1);assert.match(result.stdout,/"appCode": "CHAT_DISABLED"/);assert.match(result.stdout,/"keyConfigured": true/);
+  assert(!`${result.stdout}${result.stderr}`.includes('synthetic-diagnostic-key'));
 });
 test('TF-IDF output scopes REAL_DB user, excludes synthetic users and binds content lookup',async()=>{
   const calls=[],rows=[{user_id:'1',user_source:'REAL_DB',rank:'1',recommended_tmdb_id:'100',recommended_type:'MOVIE'},

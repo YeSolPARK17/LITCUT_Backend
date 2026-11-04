@@ -219,7 +219,7 @@ Content-Type: application/json
 | 503 | `CHAT_BUSY` | 횟수 제한 대상 사용자 수 5000명 초과 |
 | 503 | `RECOMMENDATIONS_UNAVAILABLE` | 추천 후보 조회 실패(CSV 읽기 실패·5MB 초과, DB 오류) |
 
-OpenAI·DB 오류 원문은 응답·로그에 남기지 않는다.
+OpenAI·DB 오류 원문은 응답·로그에 남기지 않는다. OpenAI 호출이 실패하면 `error.log`에 `openai_chat_request_failed` 이벤트로 단계(`INTENT`/`EXPLANATION`), 모델, 걸린 시간, HTTP 상태, `type`·`code`·`param`, 예외 클래스, 연결 오류 코드만 남긴다. 서버에서 1회 확인: `node scripts/diagnose_chat_openai.cjs [--stage=intent|explanation]`(유료 호출 1회).
 
 ## 9. Configuration
 
