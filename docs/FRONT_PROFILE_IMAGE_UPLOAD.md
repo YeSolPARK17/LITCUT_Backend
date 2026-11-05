@@ -32,7 +32,7 @@ image: <파일>
     "name": null,
     "birthDate": null,
     "gender": null,
-    "profileImageUrl": "https://<버킷>.s3.ap-northeast-2.amazonaws.com/profile-images/3f2b8c1e-6d4a-4e9b-9a7c-1d2e3f4a5b6c.webp"
+    "profileImageUrl": "https://litcut-profile-images-0117.s3.ap-northeast-2.amazonaws.com/profile-images/3f2b8c1e-6d4a-4e9b-9a7c-1d2e3f4a5b6c.webp"
   }
 }
 ```

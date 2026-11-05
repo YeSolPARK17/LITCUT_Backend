@@ -15,6 +15,7 @@ const { createMemoryRepository } = require('./helpers/authMemoryRepository');
 const { createAuthRouter } = require('../routes/authRoutes');
 const { createProfileImageStorage, KEY_PATTERN } = require('../services/profileImageStorage');
 const { processProfileImage } = require('../services/profileImageProcessor');
+const { safeProfileImageUrl } = require('../services/social/profileImageUrl');
 const { createProfileImageUpload, MAX_FILE_SIZE } = require('../middleware/profileImageUpload');
 
 const rejects = (fn, code) => assert.rejects(fn, error => error.code === code);
@@ -253,6 +254,18 @@ test('settings: every variable is required and the public address must be plain 
   for (const url of ['http://litcut.example.test', 'https://3.36.183.31', 'https://litcut.example.test:8443', 'https://litcut.example.test/?v=1', 'litcut.example.test']) {
     assert.equal(createProfileImageStorage({ env: { ...validEnv, PROFILE_IMAGE_PUBLIC_BASE_URL: url } }).configured(), false, url);
   }
+});
+
+test('the new server settings are accepted and produce an address the auth responses keep', async () => {
+  const env = { AWS_REGION: 'ap-northeast-2', PROFILE_IMAGE_BUCKET: 'litcut-profile-images-0117', PROFILE_IMAGE_PUBLIC_BASE_URL: 'https://litcut-profile-images-0117.s3.ap-northeast-2.amazonaws.com' };
+  const commands = [];
+  const storage = createProfileImageStorage({ env, clientFactory: () => ({ async send(command) { commands.push(command); } }) });
+  assert.equal(storage.configured(), true);
+  const { key, url } = await storage.store(Buffer.from('image'));
+  assert.equal(url, `https://litcut-profile-images-0117.s3.ap-northeast-2.amazonaws.com/${key}`);
+  assert.equal(safeProfileImageUrl(url), url);
+  assert.equal(commands[0].input.Bucket, 'litcut-profile-images-0117');
+  assert.match(commands[0].input.Key, /^profile-images\//);
 });
 
 test('store and remove send the right S3 commands; the client uses the role, not keys', async () => {

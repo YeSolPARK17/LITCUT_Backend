@@ -117,7 +117,7 @@ paths['/api/auth/me']={
       429:rateLimited,
     }},
 };
-const profileImageExample = {user:{...meExample.user,profileImageUrl:'https://bucket.s3.ap-northeast-2.amazonaws.com/profile-images/3f2b8c1e-6d4a-4e9b-9a7c-1d2e3f4a5b6c.webp'}};
+const profileImageExample = {user:{...meExample.user,profileImageUrl:'https://litcut-profile-images-0117.s3.ap-northeast-2.amazonaws.com/profile-images/3f2b8c1e-6d4a-4e9b-9a7c-1d2e3f4a5b6c.webp'}};
 paths['/api/auth/me/profile-image']={
   post:{tags:['인증·회원'],summary:'프로필 사진 업로드',security:[{bearerAuth:[]}],
     description:'multipart/form-data의 image 파일 하나를 받아 512x512 WebP로 다시 인코딩(EXIF 회전 적용, 위치 정보 등 메타데이터 제거)해 저장하고 profileImageUrl과 source=USER를 저장합니다. 이전에 업로드한 사진은 저장 후 삭제합니다. 업로드마다 URL이 바뀌므로 응답의 주소를 그대로 씁니다. 사용자당 시간당 10회. 상세: docs/FRONT_PROFILE_IMAGE_UPLOAD.md',

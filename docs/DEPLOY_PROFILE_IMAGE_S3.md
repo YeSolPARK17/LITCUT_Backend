@@ -2,6 +2,8 @@
 
 프로필 사진을 같은 AWS 계정의 S3에 저장한다. 이 설정 전에는 업로드가 503 `IMAGE_STORAGE_UNAVAILABLE`이고, 서버의 다른 기능은 정상이다.
 
+**새 서버 AWS 설정은 완료됐다(2026-11-05).** 버킷은 `litcut-profile-images-0117`(서울), `profile-images/*`만 공개 읽기이고, EC2 IAM 역할은 `litcut-ec2-profile-images`(`PutObject`, `DeleteObject`, `profile-images/*` 한정, IMDSv2 필수)다. 2절은 같은 구성을 다시 만들 때의 기준이다.
+
 - 코드: `services/profileImageStorage.js`, `services/profileImageProcessor.js`, `middleware/profileImageUpload.js`.
 - 앱 문서: [FRONT_PROFILE_IMAGE_UPLOAD.md](FRONT_PROFILE_IMAGE_UPLOAD.md).
 
@@ -34,14 +36,14 @@
       "Effect": "Allow",
       "Principal": "*",
       "Action": "s3:GetObject",
-      "Resource": "arn:aws:s3:::BUCKET_NAME/profile-images/*"
+      "Resource": "arn:aws:s3:::litcut-profile-images-0117/profile-images/*"
     },
     {
       "Sid": "DenyInsecureTransport",
       "Effect": "Deny",
       "Principal": "*",
       "Action": "s3:*",
-      "Resource": ["arn:aws:s3:::BUCKET_NAME", "arn:aws:s3:::BUCKET_NAME/*"],
+      "Resource": ["arn:aws:s3:::litcut-profile-images-0117", "arn:aws:s3:::litcut-profile-images-0117/*"],
       "Condition": { "Bool": { "aws:SecureTransport": "false" } }
     }
   ]
@@ -72,7 +74,7 @@
     "Sid": "ManageProfileImages",
     "Effect": "Allow",
     "Action": ["s3:PutObject", "s3:DeleteObject"],
-    "Resource": "arn:aws:s3:::BUCKET_NAME/profile-images/*"
+    "Resource": "arn:aws:s3:::litcut-profile-images-0117/profile-images/*"
   }]
 }
 ```
@@ -82,10 +84,31 @@
 | 변수 | 값 | 설명 |
 |---|---|---|
 | `AWS_REGION` | `ap-northeast-2` | 필수 |
-| `PROFILE_IMAGE_BUCKET` | 버킷 이름 | 필수 |
-| `PROFILE_IMAGE_PUBLIC_BASE_URL` | `https://<버킷>.s3.ap-northeast-2.amazonaws.com` | 필수. `https`, 도메인 주소만 가능. http나 IP면 설정이 없는 것으로 처리 |
+| `PROFILE_IMAGE_BUCKET` | `litcut-profile-images-0117` | 필수 |
+| `PROFILE_IMAGE_PUBLIC_BASE_URL` | `https://litcut-profile-images-0117.s3.ap-northeast-2.amazonaws.com` | 필수. `https`, 도메인 주소만 가능. http나 IP면 설정이 없는 것으로 처리 |
 
-**액세스 키를 넣지 않는다.** `AWS_ACCESS_KEY_ID`나 `~/.aws/credentials`가 있으면 SDK가 IAM 역할보다 그 값을 먼저 쓴다.
+**액세스 키를 넣지 않는다.** 예전 값이 남아 있는지 아래 명령으로 확인한다. 값은 출력하지 않고 이름과 상태만 보여 준다.
+
+```bash
+awk '/^[[:space:]]*(AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|AWS_EC2_METADATA_DISABLED)[[:space:]]*=/ { name=$0; sub(/[[:space:]]*=.*/,"",name); gsub(/[[:space:]]/,"",name); v=$0; sub(/^[^=]*=/,"",v); gsub(/[[:space:]"\047]/,"",v); print name, (v=="" ? "empty" : "HAS VALUE") }' .env
+ls -l ~/.aws/credentials 2>/dev/null
+```
+
+| 결과 | 동작 | 조치 |
+|---|---|---|
+| 출력 없음, 또는 모두 `empty` | IAM 역할 사용. 빈 값은 건너뛴다 | 없음. 줄을 지우지 않아도 된다 |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`가 둘 다 `HAS VALUE` | **그 키가 IAM 역할보다 먼저 쓰인다.** 옛 계정 키면 업로드가 실패한다 | 아래 명령으로 삭제 |
+| 둘 중 하나만 `HAS VALUE` | IAM 역할 사용 | 쓰지 않는 값이니 삭제 권장 |
+| `AWS_EC2_METADATA_DISABLED`가 `HAS VALUE` | `true`면 역할을 읽지 못해 503 | 삭제 |
+| `~/.aws/credentials`가 있음 | IAM 역할보다 먼저 쓰일 수 있다 | 내용을 확인해 정리 |
+
+`HAS VALUE`가 있을 때만 실행한다. 이 네 변수의 줄만 지우고, 주석과 다른 줄은 그대로 둔다. 키 값을 `.env` 백업에 남기지 않도록 백업 파일은 만들지 않는다.
+
+```bash
+sed -i '/^[[:space:]]*\(AWS_ACCESS_KEY_ID\|AWS_SECRET_ACCESS_KEY\|AWS_SESSION_TOKEN\|AWS_EC2_METADATA_DISABLED\)[[:space:]]*=/d' .env
+```
+
+지운 뒤 서버를 재시작한다. pm2를 쓰면 `pm2 env <앱 id> | grep -o '^AWS_[A-Z_]*'`로 프로세스에 남은 변수 이름도 확인한다. 프로세스 환경변수는 `.env`보다 우선한다. 지운 키가 더 필요 없으면 옛 계정에서 비활성화한다.
 
 ## 4. 확인
 
