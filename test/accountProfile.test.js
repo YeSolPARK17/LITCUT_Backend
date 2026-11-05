@@ -25,17 +25,18 @@ const rejects = (fn,code) => assert.rejects(fn,e=>e.code===code);
 
 test('PATCH /me updates each field and answers in the GET /me shape',async()=>{
   const f=fixture(),me=await f.current(await f.kakao());
-  const updated=await f.service.updateMe({nickname:'renamed',name:'홍길동',birthDate:'2000-02-29',gender:'FEMALE',profileImageUrl:'https://cdn.example.com/a.png'},me);
-  assert.deepEqual(updated,{user:{id:'1',nickname:'renamed',email:null,name:'홍길동',birthDate:'2000-02-29',gender:'FEMALE',profileImageUrl:'https://cdn.example.com/a.png'}});
+  const updated=await f.service.updateMe({nickname:'renamed',name:'홍길동',birthDate:'2000-02-29',gender:'FEMALE'},me);
+  assert.deepEqual(updated,{user:{id:'1',nickname:'renamed',email:null,name:'홍길동',birthDate:'2000-02-29',gender:'FEMALE',profileImageUrl:null}});
   assert.deepEqual(await f.service.me(me),updated);
-  for(const [field,value] of [['nickname','solo'],['name','이름'],['birthDate','1999-12-31'],['gender','OTHER'],['profileImageUrl','https://img.example.com/p.png']]){
+  for(const [field,value] of [['nickname','solo'],['name','이름'],['birthDate','1999-12-31'],['gender','OTHER']]){
     const result=await f.service.updateMe({[field]:value},me);assert.equal(result.user[field],value);
   }
 });
 
 test('omitted fields are kept and null clears; nickname cannot be null or blank',async()=>{
   const f=fixture(),me=await f.current(await f.kakao());
-  await f.service.updateMe({name:'이름',birthDate:'2001-01-01',gender:'MALE',profileImageUrl:'https://cdn.example.com/a.png'},me);
+  await f.service.updateMe({name:'이름',birthDate:'2001-01-01',gender:'MALE'},me);
+  f.repo.state.users[0].profile_image_url='https://cdn.example.com/a.png';
   const kept=await f.service.updateMe({gender:'UNSPECIFIED'},me);
   assert.deepEqual(kept.user,{id:'1',nickname:'first',email:null,name:'이름',birthDate:'2001-01-01',gender:'UNSPECIFIED',profileImageUrl:'https://cdn.example.com/a.png'});
   const cleared=await f.service.updateMe({name:null,birthDate:null,gender:null,profileImageUrl:null},me);
@@ -68,19 +69,19 @@ test('PATCH /me validation failures are 400 and change nothing',async()=>{
     [{profileImageUrl:'http://cdn.example.com/a.png'},'INVALID_PROFILE_IMAGE_URL'],[{profileImageUrl:'javascript:alert(1)'},'INVALID_PROFILE_IMAGE_URL'],
     [{profileImageUrl:'https://user:pw@cdn.example.com/a.png'},'INVALID_PROFILE_IMAGE_URL'],[{profileImageUrl:`https://cdn.example.com/${'a'.repeat(480)}`},'INVALID_PROFILE_IMAGE_URL'],
     [{profileImageUrl:'https://cdn.example.com/a b.png'},'INVALID_PROFILE_IMAGE_URL'],[{profileImageUrl:'/relative.png'},'INVALID_PROFILE_IMAGE_URL'],
+    [{profileImageUrl:'https://cdn.example.com/a.png'},'INVALID_PROFILE_IMAGE_URL'],[{profileImageUrl:''},'INVALID_PROFILE_IMAGE_URL'],[{profileImageUrl:0},'INVALID_PROFILE_IMAGE_URL'],
     [{id:'2'},'FIELD_NOT_EDITABLE'],[{email:'a@example.com'},'FIELD_NOT_EDITABLE'],[{phone:'01000000000'},'FIELD_NOT_EDITABLE'],[{status:'DELETED'},'FIELD_NOT_EDITABLE'],[{nickname:'ok',unknown:1},'FIELD_NOT_EDITABLE'],
     [{},'EMPTY_PROFILE_UPDATE'],[[],'INVALID_REQUEST'],[null,'INVALID_REQUEST'],
   ];
   for(const [body,code] of cases)await rejects(()=>f.service.updateMe(body,me),code);
   assert.equal((await f.service.updateMe({birthDate:'2026-10-17'},me)).user.birthDate,'2026-10-17');
-  assert.equal((await f.service.updateMe({profileImageUrl:`https://cdn.example.com/${'a'.repeat(476)}`},me)).user.profileImageUrl.length,500);
   assert.equal(f.repo.state.users[0].nickname,'first');assert.equal(f.repo.state.users[0].status,'ACTIVE');
 });
 
 test('withdraw soft-deletes, clears PII, revokes every session and refresh, removes social link',async()=>{
   const f=fixture(),issued=await f.kakao();const me=await f.current(issued);
-  await f.service.updateMe({name:'이름',birthDate:'2000-01-01',gender:'MALE',profileImageUrl:'https://cdn.example.com/a.png'},me);
-  Object.assign(f.repo.state.users[0],{phone:'01000000000',phone_verified_at:new Date(),email:'legacy@example.com'});
+  await f.service.updateMe({name:'이름',birthDate:'2000-01-01',gender:'MALE'},me);
+  Object.assign(f.repo.state.users[0],{profile_image_url:'https://cdn.example.com/a.png',phone:'01000000000',phone_verified_at:new Date(),email:'legacy@example.com'});
   const second=await f.service.social('KAKAO',{identity:'kakao-1'}); // second device session
   assert.deepEqual(await f.service.withdraw(me),{success:true});
   const user=f.repo.state.users[0];
@@ -154,9 +155,9 @@ test('HTTP: PATCH and DELETE /me need Bearer; old token is 401 after DELETE',asy
 
 test('SQL: profile columns come from a fixed map and values are bound',async()=>{
   const calls=[];const repo=createAuthRepository({async execute(options,args){calls.push({options,args});return [{affectedRows:1}];}});
-  await repo.updateProfile('9007199254740993',{name:null,birthDate:'2000-01-01',profileImageUrl:"https://x.example.com/'; DROP TABLE user; --"});
-  assert.equal(calls[0].options.sql,"UPDATE `user` SET name=?,birth_date=?,profile_image_url=?,profile_image_source=? WHERE user_id=? AND status='ACTIVE' AND deleted_at IS NULL");
-  assert.deepEqual(calls[0].args,[null,'2000-01-01',"https://x.example.com/'; DROP TABLE user; --",'USER','9007199254740993']);
+  await repo.updateProfile('9007199254740993',{name:null,birthDate:'2000-01-01',profileImageUrl:null});
+  assert.equal(calls[0].options.sql,"UPDATE `user` SET name=?,birth_date=?,profile_image_url=?,profile_image_source=?,profile_image_key=NULL WHERE user_id=? AND status='ACTIVE' AND deleted_at IS NULL");
+  assert.deepEqual(calls[0].args,[null,'2000-01-01',null,'USER','9007199254740993']);
   assert.equal(calls[0].options.timezone,'Z');
   assert.equal(await repo.updateProfile('1',{['nickname=1, status']:'x'}),null);assert.equal(calls.length,1);
 });

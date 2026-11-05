@@ -56,7 +56,7 @@ test('isolated MySQL: social profile image storage and auth readback', { skip: !
     assert.equal((await login('KAKAO', 'k1', null)).user.profileImageUrl, updated);
     const manual = 'https://images.example.test/manual.jpg';
     const current = await service.authenticate(kakao.accessToken);
-    assert.equal((await service.updateMe({ profileImageUrl: manual }, current)).user.profileImageUrl, manual);
+    await pool.execute("UPDATE `user` SET profile_image_url=?, profile_image_source='USER' WHERE user_id=?", [manual, current.id]);
     assert.equal((await login('KAKAO', 'k1', kakaoImage)).user.profileImageUrl, manual);
     await pool.execute('UPDATE `user` SET profile_image_url=?, profile_image_source=NULL WHERE user_id=?',
       ['https://images.example.test/legacy.jpg', kakao.user.id]);

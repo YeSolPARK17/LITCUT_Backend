@@ -79,9 +79,13 @@ schemas.ProfileUpdate = {
     name:{type:'string',minLength:1,maxLength:100,nullable:true,description:'앞뒤 공백을 제거한 1~100자 문자열. 제어 문자는 허용하지 않습니다.'},
     birthDate:{type:'string',format:'date',nullable:true,description:'YYYY-MM-DD 형식의 실제 날짜. 1900-01-01부터 한국 시간(Asia/Seoul) 기준 오늘까지 허용합니다.'},
     gender:{type:'string',enum:['MALE','FEMALE','OTHER','UNSPECIFIED'],nullable:true},
-    profileImageUrl:{type:'string',format:'uri',maxLength:500,nullable:true,description:'HTTPS 절대 주소. 공백, user:password, 쿼리스트링(?), 프래그먼트(#), 포트, IP·localhost 주소는 INVALID_PROFILE_IMAGE_URL. 이 API는 이미지 업로드를 처리하지 않습니다. 설정하거나 null로 지운 사진은 이후 카카오·네이버 로그인이 덮어쓰거나 다시 채우지 않습니다.'},
+    profileImageUrl:{type:'string',nullable:true,description:'null(사진 삭제)만 허용합니다. DELETE /api/auth/me/profile-image와 같은 처리입니다. 주소를 보내면 400 INVALID_PROFILE_IMAGE_URL입니다. 사진 설정은 POST /api/auth/me/profile-image로 합니다. 지운 사진은 이후 카카오·네이버 로그인이 다시 채우지 않습니다.'},
   },
-  example:{nickname:'litcut',name:null,birthDate:'2000-01-31',gender:'FEMALE',profileImageUrl:'https://cdn.example.com/profile.png'},
+  example:{nickname:'litcut',name:null,birthDate:'2000-01-31',gender:'FEMALE'},
+};
+schemas.ProfileImageUpload = {
+  type:'object',required:['image'],
+  properties:{image:{type:'string',format:'binary',description:'JPEG, PNG, WebP. 최대 5MB, 4천만 픽셀. HEIC는 앱에서 JPEG로 변환해 보냅니다.'}},
 };
 const meExample = {user:{id:'1',nickname:'litcut',email:'user@kakao.example',name:null,birthDate:'2000-01-31',gender:'FEMALE',profileImageUrl:'https://cdn.example.com/profile.png'}};
 const authError = (description,examples) => ({description,content:{'application/json':{schema:ref('AuthError'),
@@ -105,11 +109,32 @@ paths['/api/auth/me']={
       429:rateLimited,
     }},
   delete:{tags:['인증·회원'],summary:'회원 탈퇴',security:[{bearerAuth:[]}],
-    description:'현재 QA 정책에 따라 하나의 트랜잭션으로 처리합니다. user.status를 DELETED로 변경하고 deleted_at을 설정합니다. name, phone, phone_verified_at, birth_date, gender, profile_image_url을 비우고 nickname을 deleted_<userId>로 변경합니다. 모든 세션과 Refresh Token을 무효화하고 소셜 계정 연결 정보를 삭제하므로 같은 카카오 계정으로 새로 가입할 수 있습니다. 감상 기록·즐겨찾기·추천·온보딩 취향은 보존합니다. 카카오 연결 해제는 수행하지 않습니다. 재인증은 요구하지 않으며 앱에서 먼저 탈퇴 의사를 확인해야 합니다. 탈퇴 후 기존 Access Token 요청은 401 INVALID_ACCESS_TOKEN, 토큰 재발급은 401 INVALID_REFRESH_TOKEN을 반환합니다.',
+    description:'현재 QA 정책에 따라 하나의 트랜잭션으로 처리합니다. 업로드한 프로필 사진은 커밋 후 저장소에서도 삭제합니다(삭제 실패는 서버 로그에 남기고 탈퇴는 성공합니다). user.status를 DELETED로 변경하고 deleted_at을 설정합니다. name, phone, phone_verified_at, birth_date, gender, profile_image_url을 비우고 nickname을 deleted_<userId>로 변경합니다. 모든 세션과 Refresh Token을 무효화하고 소셜 계정 연결 정보를 삭제하므로 같은 카카오 계정으로 새로 가입할 수 있습니다. 감상 기록·즐겨찾기·추천·온보딩 취향은 보존합니다. 카카오 연결 해제는 수행하지 않습니다. 재인증은 요구하지 않으며 앱에서 먼저 탈퇴 의사를 확인해야 합니다. 탈퇴 후 기존 Access Token 요청은 401 INVALID_ACCESS_TOKEN, 토큰 재발급은 401 INVALID_REFRESH_TOKEN을 반환합니다.',
     responses:{
       200:{description:'회원 탈퇴 완료',content:{'application/json':{schema:ref('Success'),example:{success:true}}}},
       401:unauthenticated,
       409:authError('동시 요청으로 계정 상태가 변경되어 처리하지 않음',['ACCOUNT_CONFLICT']),
+      429:rateLimited,
+    }},
+};
+const profileImageExample = {user:{...meExample.user,profileImageUrl:'https://bucket.s3.ap-northeast-2.amazonaws.com/profile-images/3f2b8c1e-6d4a-4e9b-9a7c-1d2e3f4a5b6c.webp'}};
+paths['/api/auth/me/profile-image']={
+  post:{tags:['인증·회원'],summary:'프로필 사진 업로드',security:[{bearerAuth:[]}],
+    description:'multipart/form-data의 image 파일 하나를 받아 512x512 WebP로 다시 인코딩(EXIF 회전 적용, 위치 정보 등 메타데이터 제거)해 저장하고 profileImageUrl과 source=USER를 저장합니다. 이전에 업로드한 사진은 저장 후 삭제합니다. 업로드마다 URL이 바뀌므로 응답의 주소를 그대로 씁니다. 사용자당 시간당 10회. 상세: docs/FRONT_PROFILE_IMAGE_UPLOAD.md',
+    requestBody:{required:true,content:{'multipart/form-data':{schema:ref('ProfileImageUpload')}}},
+    responses:{
+      200:{description:'업로드 성공(GET /api/auth/me와 같은 응답 구조)',content:{'application/json':{schema:ref('Me'),example:profileImageExample}}},
+      400:authError('파일이 없거나(필드 이름은 image) 이미지로 읽을 수 없음',['IMAGE_REQUIRED','INVALID_IMAGE']),
+      401:unauthenticated,
+      413:authError('5MB 또는 4천만 픽셀 초과',['IMAGE_TOO_LARGE']),
+      415:authError('JPEG, PNG, WebP가 아님(파일 내용으로 판별)',['UNSUPPORTED_IMAGE_TYPE']),
+      429:authError('요청 횟수 또는 동시 업로드 수 제한 초과',['RATE_LIMITED']),
+    }},
+  delete:{tags:['인증·회원'],summary:'프로필 사진 삭제',security:[{bearerAuth:[]}],
+    description:'프로필 사진을 지우고 업로드한 파일을 저장소에서도 삭제합니다. PATCH /api/auth/me {"profileImageUrl":null}과 같은 처리입니다. source=USER를 유지하므로 이후 카카오·네이버 로그인이 사진을 다시 채우지 않습니다. 사진이 없어도 200입니다.',
+    responses:{
+      200:{description:'삭제 성공(GET /api/auth/me와 같은 응답 구조)',content:{'application/json':{schema:ref('Me'),example:{user:{...meExample.user,profileImageUrl:null}}}}},
+      401:unauthenticated,
       429:rateLimited,
     }},
 };

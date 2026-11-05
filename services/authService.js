@@ -5,6 +5,8 @@ const v = require('./authValidation');
 const { safeProfileImageUrl } = require('./social/profileImageUrl');
 const { fail } = require('../utils/authError');
 const { logWarning } = require('../utils/logger');
+const { errorCode } = require('../utils/redact');
+const { processProfileImage } = require('./profileImageProcessor');
 const digest = value => crypto.createHash('sha256').update(value).digest('hex');
 const randomToken = () => crypto.randomBytes(32).toString('base64url');
 const active = user => user && user.status === 'ACTIVE' && !user.deleted_at;
@@ -33,7 +35,15 @@ const LOGIN_METHOD_ORDER = ['KAKAO','NAVER','GOOGLE','EMAIL','PHONE'];
 const EMAIL_PURPOSES = ['SIGNUP','RESET'];
 // An email account: has a password and a verified email (phone-era password accounts are not).
 const emailAccount = user => active(user) && user.email_verified_at && /^\$2[aby]\$\d\d\$/.test(user.password || '');
-const createAuthService = ({ repository: repo, config, sms, mail = () => { fail(503,'MAIL_NOT_CONFIGURED'); }, verifier, clock = () => new Date() }) => {
+// Used when no storage is passed in: profile images behave like a server without S3 settings.
+const noProfileImageStorage = { configured: () => false, store: async () => fail(503,'IMAGE_STORAGE_UNAVAILABLE'), remove: async () => fail(503,'IMAGE_STORAGE_UNAVAILABLE') };
+const createAuthService = ({ repository: repo, config, sms, mail = () => { fail(503,'MAIL_NOT_CONFIGURED'); }, verifier, clock = () => new Date(), profileImages = noProfileImageStorage }) => {
+  // Always after the commit, and never fails the request: the database no longer points to the object.
+  const removeStoredImage = async key => {
+    if (!key) return;
+    try { await profileImages.remove(key); }
+    catch (error) { logWarning('profile_image_delete_failed', { imageKey:key, code:errorCode(error) }); }
+  };
   const expiry = seconds => new Date(clock().getTime() + seconds * 1000);
   const otpHash = (phone, purpose, code) => crypto.createHmac('sha256', config.otpSecret).update(`${purpose}:${phone}:${code}`).digest('hex');
   const proof = async (raw, phone, purpose, db) => {
@@ -213,13 +223,20 @@ const createAuthService = ({ repository: repo, config, sms, mail = () => { fail(
     },
     async updateMe(body, current) {
       const changes = v.profileUpdate(body, clock());
+      let removedKey = null;
+      let result;
       try {
-        return await repo.transaction(async db => {
+        result = await repo.transaction(async db => {
           const user = await repo.userById(current.id,db,true);
           if (!active(user)) fail(401,'INVALID_ACCESS_TOKEN');
           if (changes.nickname !== undefined) {
             const owner = await repo.userByNickname(changes.nickname,db);
             if (owner && String(owner.user_id) !== String(user.user_id)) fail(409,'NICKNAME_UNAVAILABLE');
+          }
+          if (Object.hasOwn(changes,'profileImageUrl')) {
+            removedKey = user.profile_image_key || null;
+            // Without settings the object could not be deleted: refuse rather than leave it public.
+            if (removedKey && !profileImages.configured()) fail(503,'IMAGE_STORAGE_UNAVAILABLE');
           }
           await repo.updateProfile(user.user_id,changes,db);
           return { user:profileUser(await repo.userById(user.user_id,db)) };
@@ -229,18 +246,52 @@ const createAuthService = ({ repository: repo, config, sms, mail = () => { fail(
         if (error?.code === 'ER_DUP_ENTRY' && changes.nickname !== undefined) fail(409,'NICKNAME_UNAVAILABLE');
         throw error;
       }
+      await removeStoredImage(removedKey);
+      return result;
+    },
+    // Before the file is read, so a refused request costs no memory.
+    async prepareProfileImageUpload(current) {
+      if (!profileImages.configured()) fail(503,'IMAGE_STORAGE_UNAVAILABLE');
+      await service.rate('profile-image-user',current.id,10,3600);
+    },
+    async uploadProfileImage(file, current) {
+      if (!file || !Buffer.isBuffer(file.buffer) || !file.buffer.length) fail(400,'IMAGE_REQUIRED');
+      const image = await processProfileImage(file.buffer);
+      const stored = await profileImages.store(image);
+      let previousKey = null;
+      let result;
+      try {
+        result = await repo.transaction(async db => {
+          const user = await repo.userById(current.id,db,true);
+          if (!active(user)) fail(401,'INVALID_ACCESS_TOKEN');
+          previousKey = user.profile_image_key || null;
+          await repo.setProfileImage(user.user_id,stored.url,stored.key,db);
+          return { user:profileUser(await repo.userById(user.user_id,db)) };
+        });
+      } catch (error) {
+        await removeStoredImage(stored.key);
+        throw error;
+      }
+      await removeStoredImage(previousKey);
+      return result;
+    },
+    deleteProfileImage(current) {
+      return service.updateMe({ profileImageUrl:null },current);
     },
     // QA policy: soft delete + PII cleared; records stay. Kakao unlink is out of scope.
     async withdraw(current) {
+      let removedKey = null;
       await repo.transaction(async db => {
         const user = await repo.userById(current.id,db,true);
         if (!active(user)) fail(401,'INVALID_ACCESS_TOKEN');
+        removedKey = user.profile_image_key || null;
         await repo.revokeUserRefresh(user.user_id,db);
         await repo.revokeUser(user.user_id,db);
         await repo.deleteSocial(user.user_id,db);
         const result = await repo.withdrawUser(user.user_id,db);
         if (result?.affectedRows !== 1) fail(409,'ACCOUNT_CONFLICT');
       });
+      await removeStoredImage(removedKey);
       return { success:true };
     },
     async refresh(body) {

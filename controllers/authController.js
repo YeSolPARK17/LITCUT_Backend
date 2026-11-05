@@ -17,6 +17,8 @@ const createAuthController = getService => ({
           method === 'logout' ? await service.logout(req.user) :
           method === 'linkSocial' ? await service.linkSocial(input,req.user) :
           method === 'updateMe' ? await service.updateMe(req.body,req.user) :
+          method === 'uploadProfileImage' ? await service.uploadProfileImage(req.file,req.user) :
+          method === 'deleteProfileImage' ? await service.deleteProfileImage(req.user) :
           method === 'withdraw' ? await service.withdraw(req.user) : await service[method](input,...args);
         res.setHeader('Cache-Control','no-store');
         res.status(['signup','phoneSignup','socialSignup','emailSignup'].includes(method)?201:200).json(result);

@@ -18,7 +18,7 @@
 }
 ```
 
-`GET /api/auth/me`는 `Authorization: Bearer <access-token>`으로 조회하며, `user.profileImageUrl`에 같은 이미지를 반환합니다. `PATCH /api/auth/me`에서 사용자가 직접 설정한 `profileImageUrl`은 소셜 사진보다 우선합니다. `null`로 지운 것도 사용자의 선택이라, 다음 소셜 로그인에서 제공사 사진으로 다시 채우지 않습니다(2026-10-28 변경). 다시 설정하려면 `PATCH /api/auth/me`로 새 주소를 보냅니다. 소셜 제공사에서 사진 동의를 하지 않았거나 유효한 HTTPS 주소를 주지 않았다면 새 사용자의 `profileImageUrl`은 `null`입니다. 기존 이미지는 이 경우 유지됩니다.
+`GET /api/auth/me`는 `Authorization: Bearer <access-token>`으로 조회하며, `user.profileImageUrl`에 같은 이미지를 반환합니다. 사용자가 직접 올린 사진은 소셜 사진보다 우선합니다. 지운 것도 사용자의 선택이라, 다음 소셜 로그인에서 제공사 사진으로 다시 채우지 않습니다(2026-10-28 변경). 다시 설정하려면 `POST /api/auth/me/profile-image`로 올립니다([FRONT_PROFILE_IMAGE_UPLOAD.md](FRONT_PROFILE_IMAGE_UPLOAD.md), 2026-11-05부터 `PATCH`는 `null`만 받습니다). 소셜 제공사에서 사진 동의를 하지 않았거나 유효한 HTTPS 주소를 주지 않았다면 새 사용자의 `profileImageUrl`은 `null`입니다. 기존 이미지는 이 경우 유지됩니다.
 
 ```json
 {

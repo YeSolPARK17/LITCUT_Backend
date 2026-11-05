@@ -76,13 +76,6 @@ const birthDate = (birth, now) => {
   if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== birth || birth < '1900-01-01' || birth > today) fail(400, 'INVALID_BIRTH_DATE');
   return birth;
 };
-const { safeProfileImageUrl } = require('./social/profileImageUrl');
-// profile_image_url is varchar(500). Never persist or return a URL with embedded credentials.
-const profileImageUrl = value => {
-  const safe = safeProfileImageUrl(value);
-  if (!safe) fail(400, 'INVALID_PROFILE_IMAGE_URL');
-  return safe;
-};
 const profileUpdate = (body, now = new Date()) => {
   if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'INVALID_REQUEST');
   const keys = Object.keys(body);
@@ -97,7 +90,11 @@ const profileUpdate = (body, now = new Date()) => {
     if (body.gender !== null && !GENDERS.includes(body.gender)) fail(400, 'INVALID_GENDER');
     changes.gender = body.gender;
   }
-  if (has('profileImageUrl')) changes.profileImageUrl = body.profileImageUrl === null ? null : profileImageUrl(body.profileImageUrl);
+  // Only null (delete). An image is set by POST /api/auth/me/profile-image, never from a client URL.
+  if (has('profileImageUrl')) {
+    if (body.profileImageUrl !== null) fail(400, 'INVALID_PROFILE_IMAGE_URL');
+    changes.profileImageUrl = null;
+  }
   return changes;
 };
 module.exports = { phone, nickname, password, profile, signupProfile, profileUpdate, token, email, emailPassword };

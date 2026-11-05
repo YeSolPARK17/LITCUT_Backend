@@ -91,11 +91,12 @@ const createAuthRepository = (pool, { recentContentEnabled = () => process.env.R
       const keys = Object.keys(PROFILE_COLUMNS).filter(key => Object.hasOwn(changes,key));
       if (!keys.length) return null;
       return execute('UPDATE `user` SET ' + keys.map(key => `${PROFILE_COLUMNS[key]}=?`).join(',')
-        + (Object.hasOwn(changes,'profileImageUrl') ? ',profile_image_source=?' : '')
+        + (Object.hasOwn(changes,'profileImageUrl') ? ',profile_image_source=?,profile_image_key=NULL' : '')
         + " WHERE user_id=? AND status='ACTIVE' AND deleted_at IS NULL",
         // Clearing (null) is the member's choice too: USER keeps a later social login from refilling it.
         [...keys.map(key => changes[key]),...(Object.hasOwn(changes,'profileImageUrl') ? ['USER'] : []),uid], db);
     },
+    setProfileImage: (uid,url,key,db) => execute("UPDATE `user` SET profile_image_url=?,profile_image_key=?,profile_image_source='USER' WHERE user_id=? AND status='ACTIVE' AND deleted_at IS NULL",[url,key,uid],db),
     // Withdrawal: refresh tokens are marked used (no revoked column); rows are kept for FK/audit.
     revokeUserRefresh: (uid,db) => execute('UPDATE auth_refresh_token rt INNER JOIN auth_session s ON s.session_id=rt.session_id SET rt.used=true WHERE s.user_id=?',[uid],db),
     deleteSocial: (uid,db) => execute('DELETE FROM user_social_account WHERE user_id=?',[uid],db),
@@ -104,7 +105,7 @@ const createAuthRepository = (pool, { recentContentEnabled = () => process.env.R
       // Enabled only after the history migration/privacy policy has been approved.
       // Runs in withdrawal's existing transaction while the user row is locked.
       if (recentContentEnabled()) await execute('DELETE FROM user_content_view_history WHERE user_id=?',[uid],db);
-      return execute("UPDATE `user` SET status='DELETED',deleted_at=UTC_TIMESTAMP(),nickname=CONCAT('deleted_',user_id),name=NULL,email=NULL,phone=NULL,phone_verified_at=NULL,birth_date=NULL,gender=NULL,profile_image_url=NULL,profile_image_source=NULL WHERE user_id=? AND status='ACTIVE' AND deleted_at IS NULL",[uid],db);
+      return execute("UPDATE `user` SET status='DELETED',deleted_at=UTC_TIMESTAMP(),nickname=CONCAT('deleted_',user_id),name=NULL,email=NULL,phone=NULL,phone_verified_at=NULL,birth_date=NULL,gender=NULL,profile_image_url=NULL,profile_image_source=NULL,profile_image_key=NULL WHERE user_id=? AND status='ACTIVE' AND deleted_at IS NULL",[uid],db);
     },
     addRefresh: (hash,sid,expiry,db) => execute('INSERT INTO auth_refresh_token(token_hash,session_id,expires_at) VALUES (?,?,?)',[hash,sid,expiry],db),
     refresh: (hash,db,lock=false) => one('SELECT * FROM auth_refresh_token WHERE token_hash=?'+(lock?' FOR UPDATE':''),[hash],db),

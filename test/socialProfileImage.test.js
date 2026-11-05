@@ -66,7 +66,7 @@ test('same-provider refresh is allowed; no consent, manual image and unknown leg
   assert.equal((await f.login('KAKAO', 'one', null)).user.profileImageUrl, updated);
   const current = await f.service.authenticate(first.accessToken);
   const manual = 'https://app.example.test/manual.jpg';
-  assert.equal((await f.service.updateMe({ profileImageUrl: manual }, current)).user.profileImageUrl, manual);
+  await f.repo.setProfileImage(current.id, manual, 'profile-images/manual.webp');
   assert.equal((await f.login('KAKAO', 'one', image)).user.profileImageUrl, manual);
   assert.equal(f.repo.state.users[0].profile_image_source, 'USER');
   f.repo.state.users[0].profile_image_url = 'https://legacy.example.test/unknown.jpg';
@@ -118,7 +118,7 @@ test('a member who cleared the image keeps it empty through later social logins'
     assert.equal((await f.me(issued)).profileImageUrl, null);
     // Setting an image again is still possible, and a social login does not replace it.
     const manual = 'https://app.example.test/manual.jpg';
-    assert.equal((await f.service.updateMe({ profileImageUrl: manual }, current)).user.profileImageUrl, manual);
+    await f.repo.setProfileImage(current.id, manual, 'profile-images/manual.webp');
     assert.equal((await f.login(provider, 'one', image)).user.profileImageUrl, manual);
   }
   // Empty image of unknown origin (before the migration, or after withdrawal data reset): filled.

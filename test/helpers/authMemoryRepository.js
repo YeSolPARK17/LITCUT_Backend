@@ -48,13 +48,14 @@ const createMemoryRepository = () => {
       const user=await repo.userById(uid);
       if(Object.hasOwn(changes,'nickname')&&state.users.some(u=>u!==user&&u.nickname.toLowerCase()===changes.nickname.toLowerCase()))throw Object.assign(new Error(),{code:'ER_DUP_ENTRY'});
       for(const [key,column] of Object.entries(columns))if(Object.hasOwn(changes,key))user[column]=changes[key];
-      if(Object.hasOwn(changes,'profileImageUrl'))user.profile_image_source='USER';
+      if(Object.hasOwn(changes,'profileImageUrl')){user.profile_image_source='USER';user.profile_image_key=null;}
     },
+    async setProfileImage(uid,url,key) {Object.assign(await repo.userById(uid),{profile_image_url:url,profile_image_key:key,profile_image_source:'USER'});},
     async revokeUserRefresh(uid) {for(const r of Object.values(state.refresh))if(String(state.sessions[r.session_id]?.user_id)===String(uid))r.used=true;},
     async deleteSocial(uid) {state.social=state.social.filter(s=>String(s.user_id)!==String(uid));},
     async withdrawUser(uid) {
       const user=state.users.find(u=>String(u.user_id)===String(uid)&&u.status==='ACTIVE'&&!u.deleted_at);if(!user)return {affectedRows:0};
-      Object.assign(user,{status:'DELETED',deleted_at:new Date(),nickname:`deleted_${uid}`,name:null,email:null,phone:null,phone_verified_at:null,birth_date:null,gender:null,profile_image_url:null,profile_image_source:null});
+      Object.assign(user,{status:'DELETED',deleted_at:new Date(),nickname:`deleted_${uid}`,name:null,email:null,phone:null,phone_verified_at:null,birth_date:null,gender:null,profile_image_url:null,profile_image_source:null,profile_image_key:null});
       return {affectedRows:1};
     },
     async addRefresh(h,session_id,expires_at) {state.refresh[h]={session_id,expires_at,used:false};},

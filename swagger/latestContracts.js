@@ -100,6 +100,12 @@ module.exports = spec => {
   for (const [path, statuses] of Object.entries(unusedEmailStatuses)) {
     for (const status of statuses) delete emailOp(path).responses[status];
   }
+  // Profile image (services/profileImageStorage.js, docs/FRONT_PROFILE_IMAGE_UPLOAD.md). After the loop above, which sets every 503.
+  const imageStorageError = description => ({ description, ...json(ref('AuthError'), examples(['IMAGE_STORAGE_UNAVAILABLE', 'AUTH_NOT_CONFIGURED', 'AUTH_CONFIG_INVALID'])) });
+  spec.paths['/api/auth/me/profile-image'].post.responses['503'] = imageStorageError('IMAGE_STORAGE_UNAVAILABLE(저장소 설정 없음·S3 실패·이미지 처리 모듈 로드 실패. 사진은 바뀌지 않음) / AUTH_NOT_CONFIGURED / AUTH_CONFIG_INVALID');
+  const imageDeleteError = imageStorageError('IMAGE_STORAGE_UNAVAILABLE(업로드한 사진이 있는데 저장소 설정이 없음. 아무것도 바뀌지 않음) / AUTH_NOT_CONFIGURED / AUTH_CONFIG_INVALID');
+  spec.paths['/api/auth/me/profile-image'].delete.responses['503'] = imageDeleteError;
+  spec.paths['/api/auth/me'].patch.responses['503'] = imageDeleteError;
   const googleLogin = spec.paths['/api/auth/social/google'].post;
   googleLogin.description = 'Android Credential Manager로 받은 Google ID 토큰(idToken)을 서버에서 검증합니다: Google 공개키 서명, aud(GOOGLE_WEB_CLIENT_ID·GOOGLE_ALLOWED_AUDIENCES), iss, exp. 이메일은 email_verified=true일 때만 씁니다. 연결된 활성 회원은 Tokens, 처음이면 requiresSignup=true와 socialSignupToken(이후 POST /api/auth/social/signup, 카카오와 같은 흐름). 새 Google 계정의 확인된 이메일을 다른 활성 회원이 이미 쓰면 자동으로 연결하지 않고 409 EMAIL_ALREADY_REGISTERED와 기존 로그인 방식(existingLoginMethods)을 반환합니다.';
   googleLogin.responses['401'] = { description: 'INVALID_SOCIAL_CREDENTIAL: 서명·aud·iss·만료 검증 실패 또는 idToken 형식 오류', ...json(ref('AuthError'), examples(['INVALID_SOCIAL_CREDENTIAL'])) };

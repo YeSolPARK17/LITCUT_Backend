@@ -2,6 +2,7 @@ const express = require('express');
 const { createAuthController } = require('../controllers/authController');
 const { getAuthService } = require('../services/authRuntime');
 const { createAuthenticate } = require('../middleware/authenticate');
+const { createProfileImageUpload } = require('../middleware/profileImageUpload');
 const createAuthRouter = (getService = getAuthService) => {
   const router = express.Router();
   const controller = createAuthController(getService);
@@ -21,6 +22,8 @@ const createAuthRouter = (getService = getAuthService) => {
   });
   router.patch('/me',authenticate,controller.action('updateMe'));
   router.delete('/me',authenticate,controller.action('withdraw'));
+  router.post('/me/profile-image',authenticate,...createProfileImageUpload(getService),controller.action('uploadProfileImage'));
+  router.delete('/me/profile-image',authenticate,controller.action('deleteProfileImage'));
   router.post('/password/send-code',controller.action('sendCode','RESET'));
   router.post('/password/verify-code',controller.action('verifyCode','RESET'));
   router.post('/password/reset',controller.action('resetPassword'));
