@@ -18,4 +18,4 @@ function interleaveByType(items, limit) {
   }
   return result;
 }
-module.exports = { koreanFirst, interleaveByType };
+module.exports = { isKorean, koreanFirst, interleaveByType };

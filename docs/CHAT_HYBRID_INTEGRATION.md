@@ -99,4 +99,28 @@ npm run docs:openapi
 
 ## 2026-11-10 팀 테스트 피드백 반영
 
-legacy 추천은 사용자 기록 제외 → 개인화 CSV → DB 장르 일치 후보 → 저장 추천 → 인기 후보 순으로 선별한다. 각 단계에서 장르/제목 조건을 다시 확인하고 부족한 수를 부적합 작품으로 채우지 않는다. DB 줄거리는 LLM 작품별 설명에 포함한다. OTT 응답은 content_ott/ott_provider 연결 근거이며 현재 가용성의 보증은 아니다. 하루 요청 한도는 `CHAT_DAILY_LIMIT`(기본 50, KST, 프로세스 메모리)다. 한국 작품 우선은 제작국가 정보가 있는 하이브리드에서 적용되며, 현재 legacy DB에 국적 정보가 없는 작품에는 적용할 수 없다.
+legacy 추천은 사용자 기록 제외 → 개인화 CSV → DB 장르 일치 후보 → 저장 추천 → 인기 후보 순으로 선별한다. 각 단계에서 장르/제목 조건을 다시 확인하고 부족한 수를 부적합 작품으로 채우지 않는다. DB 줄거리는 LLM 작품별 설명에 포함한다. OTT 응답은 content_ott/ott_provider 연결 근거이며 현재 가용성의 보증은 아니다. 하루 요청 한도는 `CHAT_DAILY_LIMIT`(기본 50, KST, 프로세스 메모리)다. legacy에도 앱의 TMDB 상세 클라이언트를 재사용해 준비한 국적 파일을 연결했다. 아래 준비 절차를 수행한 뒤 서버를 재시작하면 적용된다.
+
+
+## legacy 한국 작품 우선: TMDB 연결
+
+`legacy`는 `CHAT_RECOMMENDATION_MODE=legacy`라는 서버 설정값이며, 로컬 폴더나 서버 주소 이름이 아니다. 로컬과 배포 서버 모두 같은 코드에서 이 설정으로 동작한다. `OPENAI_TEXT_MODEL`과는 별개다.
+
+앱의 `tmdbClient.getContentDetailsFromTmdb`가 제공하는 `originalLanguage`, `productionCountries`를 그대로 재사용한다. DB 국적 컬럼 추가, 개인화 CSV, 임베딩, OpenAI 호출 없이 준비할 수 있다. 팀의 요청 중 TMDB 호출 금지 규칙을 유지하기 위해 다음 오프라인 명령으로 DB의 활성 작품 전체(MOVIE/DRAMA 구분)에 대한 파일을 만든다.
+
+```dotenv
+CHAT_TMDB_ORIGINS_PATH=/srv/litcut/recommendation/output/chat_origins.json
+```
+
+```sh
+node scripts/prepare-chat-origins.js --confirm-tmdb
+```
+
+서버 담당자가 배포 코드/DB/TMDB 키를 확인한 뒤 위 명령을 실행하고 서버를 재시작한다. 환경변수만 추가하면 파일이 자동 생성되는 것은 아니다. 명령은 DB를 읽고 앱 TMDB 클라이언트로 원어/제작국가만 추려 저장한다. DB 쓰기와 OpenAI 호출은 없다. 실패하면 이전 정상 파일을 유지한다. 새 작품 추가 또는 국가 정보 변경 시 재생성+재시작한다. 파일은 `recommendation/output` 아래에 두어 Git에서 제외한다.
+
+선택 규칙:
+- 온보딩 관심작에 원어가 외국어인 것으로 확인된 작품이 있으면 기존 후보 순위를 유지한다. 원어 누락 시 알려진 제작국가에 KR이 없을 때 외국 작품으로 본다. 정보 누락은 외국 취향으로 추정하지 않는다.
+- 그 밖에는 원어 ko 작품, 원어가 없으면 제작국가 KR 작품을 먼저 배치한다. 한국 후보 안에서 ANY 영화/드라마를 섞고 나머지 자리는 다른 후보로 채운다. 점수/DB ID/장르 조건은 그대로다.
+- 경로 미설정: 이전 추천 기능 유지, 국가 우선순위는 미적용. 경로 설정 후 파일이 없거나 손상됐으면 안전한 503 `RECOMMENDATIONS_UNAVAILABLE`로 반환한다. 자료 오류를 숨기고 성공으로 처리하지 않는다.
+
+테스트는 모의 TMDB 응답과 국가 파일을 사용한다. 실제 새 서버의 DB/TMDB 키/국가 파일 생성은 배포 담당자가 수행해야 한다.

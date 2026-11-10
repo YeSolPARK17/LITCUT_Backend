@@ -7,9 +7,9 @@ const {displayGenre}=require('../services/chatGenres');
 const user='9007199254740993';
 const intent={contentType:'MOVIE',genres:['Comedy'],keywords:[]};
 const row=(id,title,genres='코미디')=>({content_id:String(id),title,content_type:'MOVIE',genres,overview:`${title} 이야기`});
-function service({genreRows=[row(2,'한국 코미디')],onboardingGenreIds=[],excluded=['3']}={}){
+function service({genreRows=[row(2,'한국 코미디')],onboardingGenreIds=[],excluded=['3'],originPolicy}={}){
   const queries=[];
-  const repo=createChatRecommendationService({readRows:async()=>[],env:{},
+  const repo=createChatRecommendationService({readRows:async()=>[],env:{},...(originPolicy?{originPolicy}:{}),
     excludedIds:async()=>excluded,genreCandidates:async(type,genres)=>{queries.push({type,genres});return genreRows;},
     overviewsFor:async()=>new Map(),ottFor:async()=>new Map([['2',[{name:'웨이브',logoUrl:null,watchUrl:null}]]]),
     onboarding:{getOnboardingPreferences:async()=>({genreIds:onboardingGenreIds})},genreRepository:{getAnimationGenreIds:async()=>['8']},
@@ -56,4 +56,14 @@ test('hybrid excludes animation, puts verified Korean works first and mixes ANY 
   const result=await run({userId:user,message:'심심해',interactions:[],catalog,allowAnimation:false,preferKorean:true,limit:3});
   assert.deepEqual(result.recommendations.map(x=>x.contentId),['2','3','1']);
   assert.equal(result.recommendations[2].scoreBreakdown.finalScore,100);
+});
+
+test('legacy recommendation path applies TMDB country priority before truncating cards',async()=>{
+  const {createChatOriginPolicy}=require('../services/chatOrigins');
+  const metadata=new Map([['MOVIE:10',{originalLanguage:'en',countryCodes:['US']}],['MOVIE:11',{originalLanguage:'ko',countryCodes:['KR']}]]);
+  const originPolicy=createChatOriginPolicy({origins:{get:async()=>metadata},repository:{getContentRefsByIds:async()=>[
+    {content_id:'1',content_type:'MOVIE',tmdb_id:'10'},{content_id:'2',content_type:'MOVIE',tmdb_id:'11'}]}});
+  const {repo}=service({originPolicy,genreRows:[row(1,'한국어로 번역된 외국 영화'),row(2,'한국 영화')]});
+  const out=await repo.recommend({userId:user,intent,limit:1});
+  assert.equal(out[0].contentId,'2');assert.equal(out[0].source,'GENRE_MATCH');
 });

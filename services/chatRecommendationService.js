@@ -7,8 +7,8 @@ const { fail } = require('../utils/authError');
 const { matchesGenres, displayGenre } = require('./chatGenres');
 const { createContentSchema } = require('../repositories/contentSchema');
 const { genreListSql, genreNameColumn } = require('../repositories/genreListSql');
-const { interleaveByType } = require('./chatRanking');
 const onboardingAdapter = require('./homeOnboardingAdapter');
+const { createChatOriginPolicy, createChatOrigins } = require('./chatOrigins');
 const defaultCsv = path.join(__dirname,'../recommendation/output/user_personalized_recommendations.csv');
 
 const readAlgorithmRows = async filename => {
@@ -29,7 +29,8 @@ const toItem = (row,source,reason=null) => ({
 const queryOptions = sql => ({sql,supportBigNumbers:true,bigNumberStrings:true,timeout:10000});
 const createChatRecommendationService = ({repository=homeRepository,db=pool,readRows=readAlgorithmRows,
   env=process.env,schema=createContentSchema({db}),excludedIds,genreCandidates,ottFor,overviewsFor,
-  onboarding=onboardingAdapter,genreRepository=homeRepository}={}) => {
+  onboarding=onboardingAdapter,genreRepository=homeRepository,
+  originPolicy=createChatOriginPolicy({origins:createChatOrigins({env})})}={}) => {
   excludedIds ||= async userId => {
     const [rows]=await db.query(queryOptions(`SELECT CAST(content_id AS CHAR) AS content_id FROM user_content_status WHERE user_id=? AND deleted_at IS NULL
       UNION SELECT CAST(content_id AS CHAR) FROM overall_review WHERE user_id=? AND deleted_at IS NULL
@@ -97,7 +98,7 @@ const createChatRecommendationService = ({repository=homeRepository,db=pool,read
       add(stored,'STORED_RECOMMENDATION');
       if(countType()<limit) add(await repository.getPopularContents({contentType,limit:30}),'POPULAR_FALLBACK');
     }
-    const selected=intent.contentType==='ANY'?interleaveByType(items,limit):items.slice(0,limit);
+    const selected=await originPolicy.order(items,{interestedContentIds:preferences.interestedContentIds||[],contentType:intent.contentType,limit});
     const ids=selected.map(i=>i.contentId);
     const [ott,overviews]=await Promise.all([ottFor(ids),overviewsFor(ids)]);
     return selected.map(item=>({...item,overview:overviews.get(item.contentId)||item.overview,
