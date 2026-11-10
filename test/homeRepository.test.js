@@ -73,6 +73,12 @@ test('chat recommendation service can keep using the shared home repository cont
   });
   const service = createChatRecommendationService({
     repository,
+    excludedIds: async () => [],
+    genreCandidates: async () => [],
+    ottFor: async () => new Map(),
+    overviewsFor: async () => new Map(),
+    onboarding: { getOnboardingPreferences: async () => ({ genreIds: [] }) },
+    genreRepository: { getAnimationGenreIds: async () => [] },
     db: { async query() { return [[]]; } },
     readRows: async () => [],
     env: {},

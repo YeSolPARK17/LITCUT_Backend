@@ -16,9 +16,10 @@ const {createMemoryRepository}=require('./helpers/authMemoryRepository');
 const {getAuthConfig}=require('../config/auth');
 const intent={contentType:'MOVIE',genres:['Drama'],keywords:[]};
 const item={contentId:'25',title:'Synthetic movie',contentType:'MOVIE',genres:'Drama',posterUrl:null,detailPath:'/api/contents/MOVIE/25/detail',source:'TFIDF_PROFILE',algorithmReason:'similarity'};
-function fakeAI(){return {configured(){},async understand(){return structuredClone(intent);},async explain(m,i,items){return {reply:'추천합니다.',reasons:items.map(c=>({contentId:c.contentId,reason:'선호 장르와 관련된 작품입니다.'}))};}};}
+function fakeAI(){return {configured(){},async understand(){return structuredClone(intent);},async explain(m,i,items){return {reply:'추천해요.',reasons:items.map(c=>({contentId:c.contentId,reason:'선호 장르와 관련돼요.'}))};}};}
 const rejects=(fn,code)=>assert.rejects(fn,e=>e.code===code);
 
+const recFixtures={excludedIds:async()=>[],genreCandidates:async()=>[],ottFor:async()=>new Map(),overviewsFor:async()=>new Map(),onboarding:{getOnboardingPreferences:async()=>({genreIds:[]})},genreRepository:{getAnimationGenreIds:async()=>['16']}};
 test('chat is disabled or unconfigured without constructing SDK',async()=>{
   let calls=0;const clientFactory=()=>{calls++;throw Error('must not construct');};
   await rejects(()=>createOpenAIChatClient({env:{},clientFactory}).understand('hi'),'CHAT_DISABLED');
@@ -40,7 +41,7 @@ test('TF-IDF output scopes REAL_DB user, excludes synthetic users and binds cont
   const calls=[],rows=[{user_id:'1',user_source:'REAL_DB',rank:'1',recommended_tmdb_id:'100',recommended_type:'MOVIE'},
     {user_id:'2',user_source:'REAL_DB',rank:'1',recommended_tmdb_id:'200',recommended_type:'MOVIE'},
     {user_id:'1',user_source:'SYNTHETIC_TEST',rank:'1',recommended_tmdb_id:'300',recommended_type:'MOVIE'}];
-  const service=createChatRecommendationService({readRows:async()=>rows,db:{async query(options,args){if(String(options?.sql??options).includes('information_schema'))return [[]];calls.push({options,args});return [[{content_id:'25',title:'Movie',content_type:'MOVIE',genres:'Drama'}]];}},repository:{async getRecommendedContents(){throw Error('unexpected');}}});
+  const service=createChatRecommendationService({...recFixtures,readRows:async()=>rows,db:{async query(options,args){if(String(options?.sql??options).includes('information_schema'))return [[]];calls.push({options,args});return [[{content_id:'25',title:'Movie',content_type:'MOVIE',genres:'Drama'}]];}},repository:{async getRecommendedContents(){return [];},async getPopularContents(){return [];}}});
   const result=await service.recommend({userId:'1',intent,limit:5});assert.equal(result.length,1);assert.equal(result[0].source,'TFIDF_PROFILE');assert.equal(calls.length,1);assert.deepEqual(calls[0].args,['100','MOVIE']);assert.match(calls[0].options.sql,/deleted_at IS NULL/);
 });
 test('CSV parses BOM/quoted fields and handles absent output without writes',async()=>{
@@ -51,7 +52,7 @@ test('CSV parses BOM/quoted fields and handles absent output without writes',asy
 test('stored/cold-start recommendations reuse repository, deduplicate and apply preferences',async()=>{
   for(const missing of [false,true]){
     const calls=[],row={content_id:25,title:'Keyword movie',content_type:'MOVIE',genres:'Drama'};
-    const service=createChatRecommendationService({readRows:async()=>[],repository:{async getRecommendedContents(input){calls.push(input);if(missing)throw {code:'ER_NO_SUCH_TABLE'};return [row,row];},async getPopularContents(){return [row];}}});
+    const service=createChatRecommendationService({...recFixtures,readRows:async()=>[],repository:{async getRecommendedContents(input){calls.push(input);if(missing)throw {code:'ER_NO_SUCH_TABLE'};return [row,row];},async getPopularContents(){return [row];}}});
     const result=await service.recommend({userId:'9007199254740993',intent,limit:5});assert.equal(result.length,1);assert.equal(result[0].source,missing?'POPULAR_FALLBACK':'STORED_RECOMMENDATION');assert.equal(calls[0].userId,'9007199254740993');
     assert.equal((await service.recommend({userId:'1',intent:{...intent,genres:['Comedy']},limit:5})).length,0);
     assert.equal((await service.recommend({userId:'1',intent:{...intent,keywords:['missing']},limit:5})).length,0);

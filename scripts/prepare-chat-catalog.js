@@ -22,6 +22,7 @@ async function prepareCatalog({ contents, env, fetchImpl = global.fetch, embed =
       contentType: c.contentType, overview: d.overview, genres: d.genres,
       productionCountries: d.production_countries, runtime: d.runtime ?? null,
       episodeRunTime: d.episode_run_time } });
+    value.tmdbMetadata.originalLanguage = d.original_language || null;
     if (!value.overview.trim()) continue; // Missing plot cannot yield a situation embedding.
     output.push({ contentType: c.contentType, tmdbId: c.tmdbId, title: c.title,
       overview: value.overview, tmdbMetadata: value.tmdbMetadata });

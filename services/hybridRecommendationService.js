@@ -3,6 +3,7 @@ const { extractWatchIntent, generateGroundedReply, OpenAiServiceError } = requir
 const { embedTexts, cosineSimilarity } = require('./openAiEmbeddingService');
 const { createPreparedChatData, validVector } = require('./chatPreparedData');
 const { matchesGenres } = require('./chatGenres');
+const { interleaveByType, koreanFirst } = require('./chatRanking');
 
 const WEIGHTS = Object.freeze({ preference: 0.5, situation: 0.3, conditions: 0.2 });
 const round = (n) => Math.round(n * 10000) / 10000;
@@ -88,7 +89,7 @@ function createHybridRecommender({ env = process.env, fetchImpl = global.fetch,
   const options = { env, fetchImpl };
   const clarify = (code, text, intent) => ({ type: 'CLARIFICATION', code, reply: text, recommendations: [], intent });
   return async function generateRecommendation({ userId, message, interactions, catalog = [],
-    previousIntent = null, conversationHistory = [], limit = 5 }) {
+    previousIntent = null, conversationHistory = [], limit = 5, allowAnimation = true, preferKorean = false }) {
     if (typeof message !== 'string' || !message.trim() || message.length > 4000
         || typeof userId !== 'string' || !userId || !Array.isArray(interactions)
         || interactions.some((r) => r.user_id !== userId)
@@ -119,6 +120,7 @@ function createHybridRecommender({ env = process.env, fetchImpl = global.fetch,
       seen.add(key);
       const c = byKey.get(key);
       if (!c || excluded.has(key)) continue;
+      if (!allowAnimation && (c.tmdbMetadata?.genreIds?.includes(16) || matchesGenres(c.genres, ['Animation']))) continue;
       if (intent.keywords?.length && !intent.keywords.some(k => c.title.toLocaleLowerCase().includes(k.toLocaleLowerCase()))) continue;
       const condition = scoreConditions(c, intent);
       // No fabricated plot: caller must provide a DB/TMDB overview.
@@ -159,11 +161,15 @@ function createHybridRecommender({ env = process.env, fetchImpl = global.fetch,
         scoreBreakdown: combineScores(row.personalized_score * 100, Math.max(0, similarity) * 100, condition.score),
         evidence: { personalizedScore: row.personalized_score, rawProfileSimilarity: row.raw_profile_similarity,
           profileQuality: row.profile_quality, mappingConfidence: row.recommended_mapping_confidence,
-          situationCosine: round(similarity), embeddingModel: model, conditionChecks: condition.checks } };
+          situationCosine: round(similarity), embeddingModel: model, conditionChecks: condition.checks,
+          origin: { originalLanguage: c.tmdbMetadata?.originalLanguage || null,
+            countryCodes: c.tmdbMetadata?.countryCodes || null } } };
     }).sort((a, b) => b.scoreBreakdown.finalScore - a.scoreBreakdown.finalScore
-      || keyOf(a).localeCompare(keyOf(b))).slice(0, limit);
-    const text = await reply({ userMessage: message, conversationHistory, intent, recommendations }, options);
-    return { type: 'RECOMMENDATION', reply: text, recommendations, intent };
+      || keyOf(a).localeCompare(keyOf(b)));
+    const ordered = preferKorean && !intent.conditions.countryCodes.length ? koreanFirst(recommendations) : recommendations;
+    const selected = intent.contentType === 'ANY' ? interleaveByType(ordered, limit) : ordered.slice(0, limit);
+    const text = await reply({ userMessage: message, conversationHistory, intent, recommendations: selected }, options);
+    return { type: 'RECOMMENDATION', reply: text, recommendations: selected, intent };
   };
 }
 

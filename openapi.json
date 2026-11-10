@@ -8147,7 +8147,7 @@
             }
           },
           "429": {
-            "description": "CHAT_RATE_LIMITED(사용자당 60초 10회 초과)",
+            "description": "CHAT_RATE_LIMITED(사용자당 60초 10회 초과), CHAT_DAILY_LIMITED(한국 시간 하루 기본 50회 초과)",
             "content": {
               "application/json": {
                 "schema": {
@@ -8290,7 +8290,7 @@
             }
           },
           "429": {
-            "description": "CHAT_RATE_LIMITED(사용자당 60초 10회 초과)",
+            "description": "CHAT_RATE_LIMITED(사용자당 60초 10회 초과), CHAT_DAILY_LIMITED(한국 시간 하루 기본 50회 초과)",
             "content": {
               "application/json": {
                 "schema": {
@@ -11616,7 +11616,8 @@
                   "enum": [
                     "TFIDF_PROFILE",
                     "STORED_RECOMMENDATION",
-                    "POPULAR_FALLBACK"
+                    "POPULAR_FALLBACK",
+                    "GENRE_MATCH"
                   ]
                 },
                 "reason": {
@@ -11637,6 +11638,30 @@
                 "algorithmReason": {
                   "type": "string",
                   "description": "기존 추천 모델 근거. reason은 LLM의 작품별 한국어 설명."
+                },
+                "overview": {
+                  "type": "string",
+                  "description": "DB에 저장된 작품 줄거리 요약. 없으면 빈 문자열"
+                },
+                "ottProviders": {
+                  "type": "array",
+                  "description": "DB content_ott 연결 정보. 현재 시청 가능 여부를 보증하지 않음",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "logoUrl": {
+                        "type": "string",
+                        "nullable": true
+                      },
+                      "watchUrl": {
+                        "type": "string",
+                        "nullable": true
+                      }
+                    }
+                  }
                 }
               }
             }

@@ -23,10 +23,12 @@ function setup({ rows=[score], extract=async()=>intent(), explain, history, prep
   let prompt; let embedCalls=0;
   const data=prepared||createPreparedChatData({env:{...env,CHAT_RECOMMENDATIONS_CSV:'scores.csv',CHAT_HYBRID_CATALOG_PATH:'catalog.json'},
     readRows:async()=>rows,readFile:async()=>JSON.stringify(artifact())});
-  const hybrid=createChatHybridService({env,prepared:data,extract,repository:{
+  const hybrid=createChatHybridService({env,prepared:data,extract,
+    onboarding:{async getOnboardingPreferences(){return {genreIds:[]};}},
+    genreRepository:{async getAnimationGenreIds(){return ['16'];}}, repository:{
     async interactions(id){assert.equal(id,userId);return history||[{user_id:userId,tmdb_id:'99',content_type:'MOVIE',interaction_status:'WATCHED'}];},
     async catalog(keys){assert.deepEqual(keys.map(k=>k.tmdbId),['123']);return [c];},
-  },explain:explain|| (async args=>{prompt=args;return {reply:'DB 제목을 추천합니다.',reasons:[{contentId:'456',reason:'짧은 코미디를 찾는 요청에 맞아요.'}]};}),
+  },explain:explain|| (async args=>{prompt=args;return {reply:'DB 제목을 추천해요.',reasons:[{contentId:'456',reason:'짧은 코미디를 찾는 요청에 맞아요.'}]};}),
   createRecommender:options=>createHybridRecommender({...options,
     embed:async texts=>{embedCalls++;assert.deepEqual(texts,['퇴근 후 웃고 싶음']);return [[1,0]];},
   })});

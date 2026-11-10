@@ -39,6 +39,7 @@ function createPreparedChatData({ env = process.env, readRows = readAlgorithmRow
           || m?.source !== 'TMDB' || m.tmdbId !== c.tmdbId || m.contentType !== c.contentType
           || !(m.genreIds === null || (Array.isArray(m.genreIds) && m.genreIds.every(n => Number.isInteger(n) && n > 0)))
           || !(m.countryCodes === null || (Array.isArray(m.countryCodes) && m.countryCodes.every(s => /^[A-Z]{2}$/.test(s))))
+          || !(m.originalLanguage === undefined || m.originalLanguage === null || /^[a-z]{2}$/.test(m.originalLanguage))
           || !(m.runtimeMinutes === null || (Number.isFinite(m.runtimeMinutes) && m.runtimeMinutes > 0))) fail(503, 'CHAT_CATALOG_INVALID');
         dimensions = c.embedding.length;
         catalog.set(keyOf(c), c);

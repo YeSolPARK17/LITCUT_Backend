@@ -4,6 +4,8 @@ const { createPreparedChatData } = require('./chatPreparedData');
 const { extractWatchIntent, generateGroundedReply } = require('./openAiChatService');
 const { AuthError, fail } = require('../utils/authError');
 const { redactText } = require('../utils/redact');
+const onboardingAdapter = require('./homeOnboardingAdapter');
+const homeRepository = require('../repositories/homeRepository');
 
 function validateChatIntent(value) {
   try { validateIntent(value); } catch { fail(502, 'OPENAI_INVALID_RESPONSE'); }
@@ -28,11 +30,13 @@ function validateExplanation(value, recommendations) {
       || !r.reason.trim() || r.reason.length > 500) fail(502, 'OPENAI_INVALID_RESPONSE');
     reasons.set(r.contentId, redactText(r.reason));
   }
+  if (/(?:습니다|ㅂ니다|습니까)(?:[.!?\s]|$)/u.test([value.reply, ...reasons.values()].join(' '))) fail(502, 'OPENAI_INVALID_RESPONSE');
   return { reply: redactText(value.reply), reasons };
 }
 
 function createChatHybridService({ env = process.env, repository = createChatHybridRepository(),
   prepared = createPreparedChatData({ env }), extract = extractWatchIntent,
+  onboarding = onboardingAdapter, genreRepository = homeRepository,
   explain = (args, options) => generateGroundedReply({ ...args, structured: true }, options),
   createRecommender = createHybridRecommender } = {}) {
   const configuredLimit = Number(env.CHAT_HYBRID_CANDIDATE_LIMIT || 40);
@@ -50,15 +54,25 @@ function createChatHybridService({ env = process.env, repository = createChatHyb
       if (keys.length > 2000) fail(503, 'CHAT_CATALOG_TOO_LARGE');
       const mapped = await repository.catalog(keys);
       const scores = new Map(keys.map(k => [`${k.contentType}:${k.tmdbId}`, k.score]));
-      return prepared.enrich(mapped.sort((a, b) => (scores.get(`${b.contentType}:${b.tmdbId}`) || 0)
-        - (scores.get(`${a.contentType}:${a.tmdbId}`) || 0)).slice(0, configuredLimit));
+      const ranked = mapped.sort((a, b) => (scores.get(`${b.contentType}:${b.tmdbId}`) || 0)
+        - (scores.get(`${a.contentType}:${a.tmdbId}`) || 0));
+      const shortlist = intent.contentType === 'ANY'
+        ? [...ranked.filter(c => c.contentType === 'MOVIE').slice(0, Math.ceil(configuredLimit / 2)),
+          ...ranked.filter(c => c.contentType === 'DRAMA').slice(0, Math.ceil(configuredLimit / 2))]
+            .sort((a,b) => (scores.get(`${b.contentType}:${b.tmdbId}`) || 0) - (scores.get(`${a.contentType}:${a.tmdbId}`) || 0))
+        : ranked.slice(0, configuredLimit);
+      return prepared.enrich(shortlist);
     },
   });
   return {
     async chat(userId, { message, limit }) {
       try {
-        const interactions = await repository.interactions(userId);
-        const result = await generate({ userId, message, limit, interactions });
+        const [interactions, preferences, animationIds] = await Promise.all([
+          repository.interactions(userId), onboarding.getOnboardingPreferences(userId), genreRepository.getAnimationGenreIds(),
+        ]);
+        const allowAnimation = preferences.genreIds.some(id => animationIds.map(String).includes(String(id)));
+        const result = await generate({ userId, message, limit, interactions,
+          allowAnimation, preferKorean: true });
         const explanation = result.recommendations.length
           ? validateExplanation(await explain({ userMessage: message, intent: result.intent,
             recommendations: result.recommendations }, { env }), result.recommendations) : null;
