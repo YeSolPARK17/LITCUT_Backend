@@ -76,14 +76,6 @@ const birthDate = (birth, now) => {
   if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== birth || birth < '1900-01-01' || birth > today) fail(400, 'INVALID_BIRTH_DATE');
   return birth;
 };
-// profile_image_url is varchar(500). Only absolute https URLs without credentials.
-const profileImageUrl = value => {
-  if (typeof value !== 'string' || value.length > 500 || /[\s\x00-\x1f\x7f]/.test(value)) fail(400, 'INVALID_PROFILE_IMAGE_URL');
-  let url;
-  try { url = new URL(value); } catch { fail(400, 'INVALID_PROFILE_IMAGE_URL'); }
-  if (url.protocol !== 'https:' || !url.hostname || url.username || url.password) fail(400, 'INVALID_PROFILE_IMAGE_URL');
-  return value;
-};
 const profileUpdate = (body, now = new Date()) => {
   if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'INVALID_REQUEST');
   const keys = Object.keys(body);
@@ -98,7 +90,11 @@ const profileUpdate = (body, now = new Date()) => {
     if (body.gender !== null && !GENDERS.includes(body.gender)) fail(400, 'INVALID_GENDER');
     changes.gender = body.gender;
   }
-  if (has('profileImageUrl')) changes.profileImageUrl = body.profileImageUrl === null ? null : profileImageUrl(body.profileImageUrl);
+  // Only null (delete). An image is set by POST /api/auth/me/profile-image, never from a client URL.
+  if (has('profileImageUrl')) {
+    if (body.profileImageUrl !== null) fail(400, 'INVALID_PROFILE_IMAGE_URL');
+    changes.profileImageUrl = null;
+  }
   return changes;
 };
 module.exports = { phone, nickname, password, profile, signupProfile, profileUpdate, token, email, emailPassword };

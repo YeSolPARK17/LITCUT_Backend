@@ -2,8 +2,8 @@
 
 > 이 문서의 기본 동작은 legacy 모드다. opt-in hybrid의 필드 추가/오류/배치 준비는 [FRONT_CHAT_HYBRID.md](docs/FRONT_CHAT_HYBRID.md)와 [CHAT_HYBRID_INTEGRATION.md](docs/CHAT_HYBRID_INTEGRATION.md)를 함께 본다. 요청 중 상황 계산 예외는 리뷰 대상이며 기본값은 legacy다.
 
-> **하이브리드 추천(`feat/hybrid-recommendation`) 통합 전 버전** (2026-10-25, `feature/qa-1018` 코드 기준).
-> 통합 때 바뀔 수 있는 부분은 **[통합 시 변경 가능]** 으로 표시했다. 설계·보안 경계 메모는 [docs/CHAT_API.md](docs/CHAT_API.md).
+> **`CHAT_RECOMMENDATION_MODE=legacy`(기본값) 동작 기준** (2026-11-04, `feature/qa-1018` 코드 기준).
+> hybrid에서 달라지는 부분은 **[hybrid]** 로 표시했다. 설계·보안 경계 메모는 [docs/CHAT_API.md](docs/CHAT_API.md).
 
 Base URL:
 
@@ -28,7 +28,7 @@ GET /api-docs   (태그: 챗봇)
 | 3. 설명 | 고른 후보만 대상으로 한국어 답변과 작품별 이유를 만든다 | OpenAI 호출 1회 (`explain`). 후보가 없으면 호출하지 않음 |
 
 - 순위와 후보는 코드가 정한다. OpenAI는 후보를 추가하거나 순서를 바꿀 수 없다(응답의 contentId를 후보와 대조해 검증).
-- **대화 세션 없음.** 요청마다 독립이며 이전 메시지·해석 결과를 기억하지 않는다. 대화 내용·추천 결과를 DB에 저장하지 않는다. **[통합 시 변경 가능]** 하이브리드 모듈은 `conversationId`, 이전 의도(`previousIntent`)와 대화 이력(`conversationHistory`) 저장을 전제로 한다.
+- **대화 세션 없음.** 요청마다 독립이며 이전 메시지·해석 결과를 기억하지 않는다. 대화 내용·추천 결과를 DB에 저장하지 않는다. **[hybrid]** hybrid도 요청마다 독립이다. `conversationId`와 대화 이력 저장은 구현되어 있지 않다.
 
 ## 2. Endpoint
 
@@ -139,9 +139,9 @@ Content-Type: application/json
 | `reason` | string | OpenAI가 쓴 작품별 이유(500자 이하) |
 
 - 같은 `contentId`는 한 번만 나온다. 순서는 5절의 후보 순서 그대로다.
-- **[통합 시 변경 가능]** 하이브리드 모듈은 `type`(예: 확인 질문 `CLARIFICATION`), 점수(취향·상황·조건), 다른 출처 값을 내린다. 필드 추가·`source` 값 변경 가능.
+- **[hybrid]** `type`(`RECOMMENDATION`, `CLARIFICATION`, `NO_RESULTS`), `code`, `scoring`과 작품별 `tmdbId`, `scoreBreakdown`, `algorithmReason`, `evidence`가 추가된다. 상세는 [FRONT_CHAT_HYBRID.md](docs/FRONT_CHAT_HYBRID.md).
 
-## 5. Recommendation Logic (통합 전)
+## 5. Recommendation Logic (legacy)
 
 작품 유형별(`ANY`면 MOVIE 다음 DRAMA)로 아래 순서 중 **처음 결과가 있는 단계**만 쓴다.
 
@@ -154,14 +154,14 @@ Content-Type: application/json
 그다음:
 
 1. 유형별 결과를 이어 붙이고(ANY는 영화가 먼저. 영화·드라마 점수를 다시 비교하지 않음) 중복 contentId를 뺀다.
-2. `intent.genres`가 있으면 작품 `genres` 문자열에 그중 하나가 들어 있는 것만, `intent.keywords`가 있으면 제목·장르에 그중 하나가 들어 있는 것만 남긴다(대소문자 무시, 부분 일치).
+2. `intent.genres`가 있으면 작품 `genres`의 라벨 중 하나가 같은 장르인 것만 남긴다(한국어·영어 별칭 포함, 부분 일치 아님, `services/chatGenres.js`). `intent.keywords`가 있으면 제목·장르에 그중 하나가 들어 있는 것만 남긴다(대소문자 무시, 부분 일치).
 3. 앞에서 `limit`개.
 
 - CSV 파일이 없으면 1단계를 건너뛴다. 파일이 5MB를 넘거나 읽기·파싱에 실패하면 503 `RECOMMENDATIONS_UNAVAILABLE`.
 - `recommendation` 테이블·컬럼이 없으면 3단계로 넘어간다. 그 밖의 DB 오류는 503 `RECOMMENDATIONS_UNAVAILABLE`.
 - 현재 저장소의 CSV는 시험용 합성 사용자 행이라 실제 사용자에게는 1단계 결과가 없다. 실제로는 2·3단계가 쓰인다.
-- **알려진 문제:** 요청 해석 프롬프트가 장르를 **영어**(`Comedy` 등)로 받는데 DB 장르 이름은 **한국어**(`코미디`, `스릴러` 등)라서, 장르를 말한 요청은 `SF`처럼 표기가 같은 장르 말고는 2단계 필터에서 거의 다 빠져 "조건에 맞는 추천 콘텐츠가 없습니다"가 될 수 있다. 위 성공 예시의 `"genres": ["코미디"]`는 필터가 맞는 경우를 보인 것이다. 수정은 통합 방향이 정해진 뒤 결정한다.
-- **[통합 시 변경 가능]** 하이브리드 모듈은 기록 기반 취향 점수 × 0.5 + 메시지·줄거리 임베딩 유사도 × 0.3 + 조건 충족 × 0.2로 순위를 매기고, 기록이 없으면 추천 대신 확인 질문을 돌려준다. 위 1~3단계와 필터는 대체될 수 있다.
+- 요청 해석 프롬프트는 장르를 **영어**(`Comedy` 등)로 받고 DB 장르 이름은 **한국어**(`코미디` 등)다. 필터가 두 표기를 같은 장르로 비교하므로(2026-10-25 수정) 표기 차이로 후보가 빠지지 않는다. 다만 응답의 `intent.genres`는 영어로 올 수 있어 작품 `genres`와 언어가 다를 수 있다.
+- **[hybrid]** 위 1~3단계 대신 기록 기반 취향 점수 × 0.5 + 메시지·줄거리 임베딩 유사도 × 0.3 + 조건 충족 × 0.2로 순위를 매기고, 기록이 없으면 추천 대신 확인 질문(`CLARIFICATION`)을 돌려준다.
 
 ## 6. `OPENAI_CHAT_ENABLED` Switch
 
@@ -183,7 +183,8 @@ Content-Type: application/json
 - 횟수는 스위치·설정 검사를 통과한 요청부터 센다. 그 뒤 502·503으로 끝난 요청도 1회로 센다.
 - 동시에 제한 기록을 가진 사용자가 5000명이면 새 사용자는 503 `CHAT_BUSY`.
 - 서버 프로세스 메모리에 저장한다. 재시작하면 초기화되고, 서버가 여러 대(또는 여러 워커)면 서버마다 따로 센다. `Retry-After` 헤더는 없다.
-- **[통합 시 변경 가능]** 분산 제한(공유 저장소) 도입 시 기준이 바뀔 수 있다.
+- 분산 제한(공유 저장소)은 구현되어 있지 않다.
+- **[hybrid]** 같은 사용자 동시 1개(409 `CHAT_IN_PROGRESS`), 서버 인스턴스당 동시 4개(503 `CHAT_BUSY`) 제한이 추가된다.
 
 ## 8. Error Responses
 
@@ -206,6 +207,7 @@ Content-Type: application/json
 | 401 | `AUTHENTICATION_REQUIRED` | `Authorization` 헤더 없음·형식 오류 |
 | 401 | `INVALID_ACCESS_TOKEN` | 토큰 서명·만료·세션 무효, 탈퇴·비활성 계정 |
 | 403 | `USER_ID_MISMATCH` | 보낸 `userId`가 토큰 사용자와 다름 |
+| 409 | `CHAT_IN_PROGRESS` | `CHAT_RECOMMENDATION_MODE=hybrid`에서 같은 사용자의 이전 요청이 처리 중. legacy에서는 나오지 않는다 |
 | 413 | `PAYLOAD_TOO_LARGE` | 본문이 너무 큼(express 기본 100kb, 앱 공통 처리) |
 | 429 | `CHAT_RATE_LIMITED` | 60초 10회 초과 |
 | 500 | `CHAT_INTERNAL_ERROR` | 예상하지 못한 서버 오류 (message: `Chat request failed.`) |
@@ -217,7 +219,7 @@ Content-Type: application/json
 | 503 | `CHAT_BUSY` | 횟수 제한 대상 사용자 수 5000명 초과 |
 | 503 | `RECOMMENDATIONS_UNAVAILABLE` | 추천 후보 조회 실패(CSV 읽기 실패·5MB 초과, DB 오류) |
 
-OpenAI·DB 오류 원문은 응답·로그에 남기지 않는다.
+OpenAI·DB 오류 원문은 응답·로그에 남기지 않는다. OpenAI 호출이 실패하면 `error.log`에 `openai_chat_request_failed` 이벤트로 단계(`INTENT`/`EXPLANATION`), 모델, 걸린 시간, HTTP 상태, `type`·`code`·`param`, 예외 클래스, 연결 오류 코드만 남긴다. 서버에서 1회 확인: `node scripts/diagnose_chat_openai.cjs [--stage=intent|explanation]`(유료 호출 1회).
 
 ## 9. Configuration
 
@@ -228,4 +230,4 @@ OpenAI·DB 오류 원문은 응답·로그에 남기지 않는다.
 | `OPENAI_TEXT_MODEL` | (없음) | Responses JSON 스키마 출력을 지원하는 모델 |
 | `CHAT_RECOMMENDATIONS_CSV` | `recommendation/output/user_personalized_recommendations.csv` | 5절 1단계 CSV 경로 |
 
-**[통합 시 변경 가능]** 하이브리드 모듈은 임베딩 모델(기본 `text-embedding-3-small`) 등 설정을 추가한다.
+`CHAT_RECOMMENDATION_MODE`의 기본은 `legacy`다. **[hybrid]** `CHAT_RECOMMENDATIONS_CSV`와 `CHAT_HYBRID_CATALOG_PATH`가 필수이고, `CHAT_HYBRID_CANDIDATE_LIMIT`(기본 40), `OPENAI_EMBEDDING_MODEL`(기본 `text-embedding-3-small`), `OPENAI_REQUEST_TIMEOUT_MS`(기본 20000)를 추가로 쓴다.

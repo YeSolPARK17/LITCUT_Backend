@@ -20,7 +20,7 @@ const rejectsWith = (promise, code) => assert.rejects(promise, (e) => e.code ===
 test('a valid token gives response.id and the profile email', async () => {
   const calls = [];
   const identity = await verifier(ok({ id: 'naver-app-scoped-id', email: 'user@naver.test', nickname: 'n' }), { calls }).verify('NAVER', { accessToken: 'AAAA.token' });
-  assert.deepEqual(identity, { providerUserId: 'naver-app-scoped-id', email: 'user@naver.test' });
+  assert.deepEqual(identity, { providerUserId: 'naver-app-scoped-id', email: 'user@naver.test', profileImageUrl: null });
   for (const email of [undefined, '', 'not-an-email', 12, `${'a'.repeat(250)}@x.test`]) {
     assert.equal((await verifier(ok({ id: 'x', email })).verify('NAVER', { accessToken: 't' })).email, null, String(email));
   }

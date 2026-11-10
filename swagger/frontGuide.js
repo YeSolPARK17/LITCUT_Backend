@@ -47,6 +47,7 @@ Binge(LITCUT) 영화·드라마 감상 기록 앱의 REST API입니다. **이 �
 | 좋아요(TMDB ID만 있을 때) | \`PUT /api/contents/tmdb/{contentType}/{tmdbId}/user-state\` | 미등록 작품을 등록한 뒤 저장. 응답 \`contentId\`가 내부 ID |
 | 좋아요 목록 | \`GET /api/favorites\` | 마이페이지. 페이지 나누기 없음 |
 | 내 정보 수정 | \`PATCH /api/auth/me\` | 바뀐 필드만 전송. 응답으로 화면 갱신 |
+| 프로필 사진 | \`POST /api/auth/me/profile-image\` (multipart \`image\`), 삭제는 \`DELETE\` | 사진을 고르는 즉시 업로드. 응답의 \`user.profileImageUrl\`로 화면 갱신. 상세: docs/FRONT_PROFILE_IMAGE_UPLOAD.md |
 | 탈퇴 | \`DELETE /api/auth/me\` | 이후 기존 토큰 모두 401. 기기 저장 데이터 삭제 후 시작 화면으로 |
 
 ### 4. 정책
@@ -77,6 +78,7 @@ Binge(LITCUT) 영화·드라마 감상 기록 앱의 REST API입니다. **이 �
 
 | 날짜 | 내용 |
 | --- | --- |
+| 2026-11-05 | **프로필 사진 업로드**: \`POST\`·\`DELETE /api/auth/me/profile-image\` 추가. \`PATCH /api/auth/me\`의 \`profileImageUrl\`은 이제 \`null\`(삭제)만 받고, 주소를 보내면 400 \`INVALID_PROFILE_IMAGE_URL\`. 상세: docs/FRONT_PROFILE_IMAGE_UPLOAD.md |
 | 2026-10-26 | **이메일 로그인**: \`/api/auth/email/*\` 7개(가입 인증번호 발송·확인 → 가입, 로그인, 비밀번호 재설정 3단계). 비밀번호 8자 이상 영문+숫자. 이미 가입된 이메일은 인증번호 확인 단계에서 409 \`EMAIL_ALREADY_REGISTERED\`. 5회 실패 시 429 \`LOGIN_LOCKED\`. 메일 발송 수단이 없으면 503 \`MAIL_NOT_CONFIGURED\`. 상세: docs/FRONT_EMAIL_LOGIN.md |
 | 2026-10-25 | **네이버 로그인**: \`POST /api/auth/social/naver\`에 네이버 SDK의 \`accessToken\` 전송. 흐름은 카카오와 같음. 네이버 이메일을 계정 이메일로 쓰고, 다른 회원이 쓰는 이메일이면 구글과 같은 409 \`EMAIL_ALREADY_REGISTERED\`. 상세: docs/FRONT_NAVER_LOGIN.md |
 | 2026-10-25 | **구글 로그인**: \`POST /api/auth/social/google\`에 Credential Manager의 \`idToken\` 전송. 흐름은 카카오와 같음(\`requiresSignup\` → \`/social/signup\`). 확인된 이메일이 다른 계정에 있으면 409 \`EMAIL_ALREADY_REGISTERED\` + \`existingLoginMethods\`(자동 연결 안 함). 상세: docs/FRONT_GOOGLE_LOGIN.md |
@@ -105,6 +107,8 @@ const notes = {
   'post /api/auth/token/refresh': '다른 API가 401 `INVALID_ACCESS_TOKEN`을 주거나 앱 재시작으로 accessToken이 없을 때 호출합니다. 받은 refreshToken으로 교체 저장하고 원래 요청을 한 번만 재시도합니다. 이 API도 401이면 로그인 화면으로 보냅니다.',
   'get /api/auth/me': '마이페이지·내 정보 수정 화면 진입 시 초기값을 채울 때 호출합니다. Android `AuthInterceptor`는 `/auth/` 경로에 토큰을 자동으로 붙이지 않으므로 호출부에서 Authorization 헤더를 넣어야 합니다.',
   'patch /api/auth/me': '내 정보 수정 저장 시 **바뀐 필드만** 보냅니다. 생략한 필드는 유지, `null`은 삭제(닉네임은 삭제 불가)입니다. 바뀐 게 없으면 호출하지 마세요(`{}`는 400 `EMPTY_PROFILE_UPDATE`). 다른 필드를 넣으면 400 `FIELD_NOT_EDITABLE`입니다. 성공 응답으로 마이페이지·홈 인사말 닉네임을 갱신합니다. 이 경로도 Authorization 헤더를 직접 넣어야 합니다.',
+  'post /api/auth/me/profile-image': '사진을 고르는 즉시 호출합니다. 앱에서 긴 변 약 1024px의 JPEG로 변환해 `image` 필드로 보내고, 응답의 `user.profileImageUrl`로 화면과 캐시를 갱신합니다. 실패하면 이전 사진으로 되돌립니다. 코드별 안내 문구: docs/FRONT_PROFILE_IMAGE_UPLOAD.md',
+  'delete /api/auth/me/profile-image': '사진 삭제 버튼을 만들 때 호출합니다. 응답의 `user.profileImageUrl`은 null이고, 이후 소셜 로그인이 사진을 다시 채우지 않습니다.',
   'delete /api/auth/me': '탈퇴 확인 창에서 [탈퇴]를 누른 뒤 호출합니다(서버는 재인증을 요구하지 않음). 성공하면 다른 기기 세션을 포함해 기존 토큰이 모두 401이 되므로 기기에 저장된 토큰·사용자 정보를 지우고 시작 화면으로 보냅니다. 401이면 이미 세션이 없는 것이니 같은 처리를 하고, 5xx·409 `ACCOUNT_CONFLICT`는 탈퇴되지 않은 것입니다. 같은 카카오 계정으로 다시 로그인하면 새 회원으로 가입되고 온보딩이 다시 나오며, 예전 기록은 이어지지 않습니다.',
   'get /api/contents/{contentId}/user-state': '상세 화면에서 하트 초기 상태를 채울 때 내부 contentId로 호출합니다. 상태가 없으면 `watchStatus: null`, `isFavorite: false`입니다.',
   'put /api/contents/{contentId}/user-state': '하트 탭 시 `{"isFavorite": true|false}`로 호출합니다. 그 작품에 시청 상태가 없으면 `WANT_TO_WATCH`(보고싶어요) 상태가 함께 만들어지고, 좋아요를 취소해도 그 상태는 남습니다. 상태가 생긴 작품은 홈 추천에서 빠집니다. 저장 성공 후 하트를 바꾸고, 실패하면 이전 상태로 되돌립니다. 연속 탭은 직렬화하세요.',

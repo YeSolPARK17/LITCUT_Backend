@@ -3,7 +3,7 @@
   "info": {
     "title": "Binge API",
     "version": "1.0.0",
-    "description": "Binge(LITCUT) 영화·드라마 감상 기록 앱의 REST API입니다. **이 페이지 하나로 요청·응답 형식과 화면 흐름을 확인할 수 있습니다.** 각 API 설명의 「프론트 안내」에 호출 시점과 부수 효과를 적었습니다.\n\n### 1. 시작하기\n\n| 항목 | 내용 |\n| --- | --- |\n| 서버 주소 | QA 배포 `http://52.53.12.26:3000` · API는 `/api/...` · 이 문서는 `/api-docs`, JSON은 `/api-docs.json` |\n| 로그인 | ① 카카오 SDK accessToken으로 `POST /api/auth/social/kakao` → ② 기존 회원이면 `accessToken`·`refreshToken` 바로 발급, 처음이면 `requiresSignup: true`와 `socialSignupToken` → ③ `POST /api/auth/social/signup`(socialSignupToken + nickname) → 토큰 발급(201) |\n| 인증 헤더 | `Authorization: Bearer <accessToken>`. 이 페이지에서는 오른쪽 위 **Authorize** 버튼에 accessToken 값만 넣습니다(`Bearer ` 접두어 없이) |\n| 토큰 만료 | accessToken 만료는 응답의 `expiresIn`(초) 참고. 401 `INVALID_ACCESS_TOKEN`이면 `POST /api/auth/token/refresh`로 새 토큰 쌍을 받고 **한 번만** 재시도. refreshToken은 1회용이라 새로 받은 값으로 바꿔 저장합니다. refresh도 401이면 로그인 화면으로 |\n| 사용자 식별 | 서버는 토큰으로만 사용자를 식별합니다. `userId`를 보내지 않습니다(보내면 토큰 사용자와 같아야 하며 다르면 403 `USER_ID_MISMATCH`) |\n| ID 형식 | 온보딩·최근 본 콘텐츠·회원 `id`는 문자열입니다. `contentId`는 **내부 DB ID**, `tmdbId`는 TMDB ID로 서로 다릅니다 |\n\n### 2. 화면 흐름\n\n| 시점 | 호출 | 다음 화면 |\n| --- | --- | --- |\n| 로그인·가입 직후, 앱 재시작 시 | `GET /api/onboarding` → 응답 `status` | `REQUIRED` → 온보딩 설문 · `COMPLETED`·`LEGACY_SKIPPED`(기존 회원) → 홈 |\n| 온보딩 설문 | `GET /api/onboarding/options` → `PUT /api/onboarding` | PUT 성공(`COMPLETED`) 후에만 홈으로 |\n| 홈 | `GET /api/home` | 응답 `onboardingStatus`는 참고용(`UNAVAILABLE` = 온보딩 정보를 읽지 못함, 인기 추천으로 대체) |\n| 작품 상세 | `GET /api/contents/{contentType}/{contentId}/detail` → 표시 후 `PUT /api/contents/{contentId}/view-history` | — |\n| 탈퇴 후 | 같은 카카오 계정으로 로그인 | 새 회원 가입 → 온보딩 `REQUIRED`로 **다시 표시** |\n\n**홈 추천 출처** (`recommendationSources`는 섹션 첫 카드의 출처, 섹션 채움 정보는 `recommendationSections`, 카드별 출처는 `recommendationSource`)\n\n| 값 | 의미 |\n| --- | --- |\n| `RECORD` | 기록 기반 추천. 기준 확정 전이라 현재는 오지 않음 |\n| `INTERESTED_SIMILAR` | 온보딩에서 좋아한 작품과 비슷한 작품(TMDB 추천, 한국 작품 우선). 카드 `reason`은 \"좋아하신 OO와 비슷해요\" |\n| `ONBOARDING_PREFERENCE` | 온보딩 완료 사용자의 선호 장르·OTT와 맞는 작품. 카드 `reason`에 이유 문자열 |\n| `POPULAR_FALLBACK` | 국내 인기작(TMDB, 한국어 원작 우선) 또는 DB 인기순(`reason`은 null). 어느 쪽인지는 `recommendationSections.*.origins` |\n| `EMPTY` | 그 섹션에 보여 줄 추천이 없음(TMDB·DB 모두 실패한 경우 등) |\n| `ALGORITHM` | 예약 값. 현재는 오지 않음. 모르는 값은 인기 추천처럼 처리 |\n\n### 3. 기능별 호출 시점\n\n| 기능 | 호출 | 언제 / 부수 효과 |\n| --- | --- | --- |\n| 최근 본 콘텐츠 저장 | `PUT /api/contents/{contentId}/view-history` | 상세 화면 표시 성공 후 1회, 상세 응답의 `content.contentId`(내부 ID)로. 실패해도 상세 화면은 유지 |\n| 최근 본 콘텐츠 목록 | `GET /api/recent-contents?limit=20` | 마이페이지. 좋아요 목록과 별개 |\n| 좋아요 | `PUT /api/contents/{contentId}/user-state` `{\"isFavorite\": true}` | 하트 탭. 그 작품에 상태가 없으면 **`WANT_TO_WATCH`(보고싶어요) 상태가 함께 생깁니다**. 좋아요를 취소해도 그 상태는 남습니다 |\n| 좋아요(TMDB ID만 있을 때) | `PUT /api/contents/tmdb/{contentType}/{tmdbId}/user-state` | 미등록 작품을 등록한 뒤 저장. 응답 `contentId`가 내부 ID |\n| 좋아요 목록 | `GET /api/favorites` | 마이페이지. 페이지 나누기 없음 |\n| 내 정보 수정 | `PATCH /api/auth/me` | 바뀐 필드만 전송. 응답으로 화면 갱신 |\n| 탈퇴 | `DELETE /api/auth/me` | 이후 기존 토큰 모두 401. 기기 저장 데이터 삭제 후 시작 화면으로 |\n\n### 4. 정책\n\n- **최근 본 콘텐츠**: 최근 30일만 표시, 계정당 최대 100개(넘으면 오래된 것부터 삭제), 같은 작품은 한 줄(다시 보면 맨 위로), 탈퇴 시 삭제, 30일이 지난 기록은 매일 서버에서 삭제. 서버에서 기능이 꺼져 있으면 503 `RECENT_CONTENT_DISABLED`\n- **온보딩 장르·OTT 목록**: 서버가 **이름순**으로 보냅니다. 화면 순서가 필요하면 앱에서 정렬하세요. 분위기는 서버가 화면 순서로 보냅니다\n- 이미 기록·좋아요(상태 있음)한 작품과 온보딩 관심 작품은 홈 추천에서 빠집니다\n\n### 5. 공통 오류 형식\n\n`{ \"success\": false, \"code\": \"AUTHENTICATION_REQUIRED\", \"message\": \"...\" }` — 분기는 `code`로 하고 `message`는 화면에 그대로 쓰지 않습니다.\n\n| code | HTTP | 뜻 / 처리 |\n| --- | --- | --- |\n| `AUTHENTICATION_REQUIRED` | 401 | 토큰 없음·형식 오류 → 로그인 |\n| `INVALID_ACCESS_TOKEN` | 401 | 만료·폐기·탈퇴 계정 → refresh 후 1회 재시도 |\n| `INVALID_REFRESH_TOKEN` | 401 | refresh 실패 → 로그인 화면 |\n| `USER_ID_MISMATCH` | 403 | 보낸 userId가 토큰과 다름 → userId를 보내지 않기 |\n| `INVALID_REQUEST`, `INVALID_JSON` | 400 | 요청 형식 오류(앱 버그) |\n| `NOT_FOUND` | 404 | 없거나 삭제된 리소스 |\n| `RESOURCE_CONFLICT`, `NICKNAME_UNAVAILABLE` | 409 | 중복·충돌 |\n| `RATE_LIMITED` | 429 | 잠시 후 재시도 |\n| `RECENT_CONTENT_DISABLED` | 503 | 최근 본 콘텐츠 기능 꺼짐 → \"준비 중\" |\n| `UPSTREAM_API_ERROR` | 502 | TMDB 등 외부 조회 실패 → 재시도 |\n| `DATABASE_ERROR`, `INTERNAL_SERVER_ERROR` | 500 | 서버 오류 → 재시도 안내 |\n\n### 6. 변경 이력\n\n| 날짜 | 내용 |\n| --- | --- |\n| 2026-10-26 | **이메일 로그인**: `/api/auth/email/*` 7개(가입 인증번호 발송·확인 → 가입, 로그인, 비밀번호 재설정 3단계). 비밀번호 8자 이상 영문+숫자. 이미 가입된 이메일은 인증번호 확인 단계에서 409 `EMAIL_ALREADY_REGISTERED`. 5회 실패 시 429 `LOGIN_LOCKED`. 메일 발송 수단이 없으면 503 `MAIL_NOT_CONFIGURED`. 상세: docs/FRONT_EMAIL_LOGIN.md |\n| 2026-10-25 | **네이버 로그인**: `POST /api/auth/social/naver`에 네이버 SDK의 `accessToken` 전송. 흐름은 카카오와 같음. 네이버 이메일을 계정 이메일로 쓰고, 다른 회원이 쓰는 이메일이면 구글과 같은 409 `EMAIL_ALREADY_REGISTERED`. 상세: docs/FRONT_NAVER_LOGIN.md |\n| 2026-10-25 | **구글 로그인**: `POST /api/auth/social/google`에 Credential Manager의 `idToken` 전송. 흐름은 카카오와 같음(`requiresSignup` → `/social/signup`). 확인된 이메일이 다른 계정에 있으면 409 `EMAIL_ALREADY_REGISTERED` + `existingLoginMethods`(자동 연결 안 함). 상세: docs/FRONT_GOOGLE_LOGIN.md |\n| 2026-10-25 | **회차 러닝타임**: 상세 `content.episodes` 추가(통산 번호 ↔ 시즌·화, 회차별 `runtime` 분). 넷플릭스 남은 시간 → 현재 시간 계산용. 시즌 조회 실패·값 없음은 runtime null(`episodeRunTime` 참고). 영화는 기존 `content.runtime`. 기존 필드 변경 없음 |\n| 2026-10-21 | **선호 작품 기반 추천**: 홈 추천에 `INTERESTED_SIMILAR` 단계 추가(기록 기반 다음, 온보딩 장르·OTT 앞), `origins`에 `INTERESTED_SIMILAR` 추가. 상세 `similarContents`가 TMDB /similar 대신 /recommendations(한국 작품 우선) |\n| 2026-10-21 | **QA 소규모**: `GET /api/auth/me`에 `email` 추가(카카오 확인 이메일, 없으면 null). 명장면 `sceneEndTime` 추가(생성·수정·목록·상세). 회차 기록 목록은 이미 `emotionIds`를 내려줌(앱 카드 표시 필요) |\n| 2026-10-21 | **유사 콘텐츠 이동**: `GET /api/contents/tmdb/{contentType}/{tmdbId}/detail` 추가(경로 ID는 항상 TMDB ID). `similarContents` 항목에 `tmdbId`·`detailPath` 추가, 항목의 `contentId`는 TMDB ID이므로 이동에 쓰지 않음 |\n| 2026-10-21 | **홈 콜드스타트**: 기록·온보딩이 없어도 TMDB 국내 인기작으로 추천을 채움, `recommendationSections`(섹션별 source·sources·origins·count·limit) 추가, 출처 값 `RECORD` 추가(현재 미사용), 추천·최근 기록·온보딩 조회 실패 시에도 200 |\n| 2026-10-21 | **기록 삭제**: 명장면·총평·회차 기록 단건 삭제 응답에 `contentId`·`archive`(바뀐 기록 상태) 추가, 작품 기록 전체 삭제 `DELETE /api/contents/{contentId}/records` 추가 |\n| 2026-10-20 | **작품 상세 TMDB 개선**: `content.ageRating`·`overviewLanguage`·`totalEpisodes` 추가, `seasons`에서 스페셜(0) 제외, 빈 `overview`는 null. 영상은 공식 YouTube 영상만(`key`·`webUrl`·`appUrlAndroid`·`appUrlIos` 추가, YouTube 검색 대체 제거, `source`는 TMDB/NONE). OTT에 `linkUrl`·`type` 추가, `watchUrl`에 같은 값이 채워짐 |\n| 2026-10-17 | **`GET /api/videos` 계약 변경**: `contentId`는 내부 ID(이전엔 TMDB ID로 잘못 처리), 이전 방식은 `tmdbId`+`contentType`. TMDB 영상이 없으면 서버가 YouTube 검색으로 자동 대체. 응답 항목 형식 통일(`Video`), 상세 응답에 `videosSource` 추가 |\n| 2026-10-17 | 최근 본 콘텐츠 API 추가(`/api/recent-contents`, `view-history`), 좋아요 호출 안내, Swagger 설명 한글화, 이 안내 섹션 추가 |\n| 2026-10-16 | 온보딩 API 3종, 내 정보 수정(`PATCH /api/auth/me`)·탈퇴(`DELETE /api/auth/me`), 홈 추천 출처 변경(`STORED_RECOMMENDATION` 제거 → `ONBOARDING_PREFERENCE`·`POPULAR_FALLBACK`), 홈 `onboardingStatus` 추가, 홈·온보딩·회원 API Bearer 필수 |"
+    "description": "Binge(LITCUT) 영화·드라마 감상 기록 앱의 REST API입니다. **이 페이지 하나로 요청·응답 형식과 화면 흐름을 확인할 수 있습니다.** 각 API 설명의 「프론트 안내」에 호출 시점과 부수 효과를 적었습니다.\n\n### 1. 시작하기\n\n| 항목 | 내용 |\n| --- | --- |\n| 서버 주소 | QA 배포 `http://52.53.12.26:3000` · API는 `/api/...` · 이 문서는 `/api-docs`, JSON은 `/api-docs.json` |\n| 로그인 | ① 카카오 SDK accessToken으로 `POST /api/auth/social/kakao` → ② 기존 회원이면 `accessToken`·`refreshToken` 바로 발급, 처음이면 `requiresSignup: true`와 `socialSignupToken` → ③ `POST /api/auth/social/signup`(socialSignupToken + nickname) → 토큰 발급(201) |\n| 인증 헤더 | `Authorization: Bearer <accessToken>`. 이 페이지에서는 오른쪽 위 **Authorize** 버튼에 accessToken 값만 넣습니다(`Bearer ` 접두어 없이) |\n| 토큰 만료 | accessToken 만료는 응답의 `expiresIn`(초) 참고. 401 `INVALID_ACCESS_TOKEN`이면 `POST /api/auth/token/refresh`로 새 토큰 쌍을 받고 **한 번만** 재시도. refreshToken은 1회용이라 새로 받은 값으로 바꿔 저장합니다. refresh도 401이면 로그인 화면으로 |\n| 사용자 식별 | 서버는 토큰으로만 사용자를 식별합니다. `userId`를 보내지 않습니다(보내면 토큰 사용자와 같아야 하며 다르면 403 `USER_ID_MISMATCH`) |\n| ID 형식 | 온보딩·최근 본 콘텐츠·회원 `id`는 문자열입니다. `contentId`는 **내부 DB ID**, `tmdbId`는 TMDB ID로 서로 다릅니다 |\n\n### 2. 화면 흐름\n\n| 시점 | 호출 | 다음 화면 |\n| --- | --- | --- |\n| 로그인·가입 직후, 앱 재시작 시 | `GET /api/onboarding` → 응답 `status` | `REQUIRED` → 온보딩 설문 · `COMPLETED`·`LEGACY_SKIPPED`(기존 회원) → 홈 |\n| 온보딩 설문 | `GET /api/onboarding/options` → `PUT /api/onboarding` | PUT 성공(`COMPLETED`) 후에만 홈으로 |\n| 홈 | `GET /api/home` | 응답 `onboardingStatus`는 참고용(`UNAVAILABLE` = 온보딩 정보를 읽지 못함, 인기 추천으로 대체) |\n| 작품 상세 | `GET /api/contents/{contentType}/{contentId}/detail` → 표시 후 `PUT /api/contents/{contentId}/view-history` | — |\n| 탈퇴 후 | 같은 카카오 계정으로 로그인 | 새 회원 가입 → 온보딩 `REQUIRED`로 **다시 표시** |\n\n**홈 추천 출처** (`recommendationSources`는 섹션 첫 카드의 출처, 섹션 채움 정보는 `recommendationSections`, 카드별 출처는 `recommendationSource`)\n\n| 값 | 의미 |\n| --- | --- |\n| `RECORD` | 기록 기반 추천. 기준 확정 전이라 현재는 오지 않음 |\n| `INTERESTED_SIMILAR` | 온보딩에서 좋아한 작품과 비슷한 작품(TMDB 추천, 한국 작품 우선). 카드 `reason`은 \"좋아하신 OO와 비슷해요\" |\n| `ONBOARDING_PREFERENCE` | 온보딩 완료 사용자의 선호 장르·OTT와 맞는 작품. 카드 `reason`에 이유 문자열 |\n| `POPULAR_FALLBACK` | 국내 인기작(TMDB, 한국어 원작 우선) 또는 DB 인기순(`reason`은 null). 어느 쪽인지는 `recommendationSections.*.origins` |\n| `EMPTY` | 그 섹션에 보여 줄 추천이 없음(TMDB·DB 모두 실패한 경우 등) |\n| `ALGORITHM` | 예약 값. 현재는 오지 않음. 모르는 값은 인기 추천처럼 처리 |\n\n### 3. 기능별 호출 시점\n\n| 기능 | 호출 | 언제 / 부수 효과 |\n| --- | --- | --- |\n| 최근 본 콘텐츠 저장 | `PUT /api/contents/{contentId}/view-history` | 상세 화면 표시 성공 후 1회, 상세 응답의 `content.contentId`(내부 ID)로. 실패해도 상세 화면은 유지 |\n| 최근 본 콘텐츠 목록 | `GET /api/recent-contents?limit=20` | 마이페이지. 좋아요 목록과 별개 |\n| 좋아요 | `PUT /api/contents/{contentId}/user-state` `{\"isFavorite\": true}` | 하트 탭. 그 작품에 상태가 없으면 **`WANT_TO_WATCH`(보고싶어요) 상태가 함께 생깁니다**. 좋아요를 취소해도 그 상태는 남습니다 |\n| 좋아요(TMDB ID만 있을 때) | `PUT /api/contents/tmdb/{contentType}/{tmdbId}/user-state` | 미등록 작품을 등록한 뒤 저장. 응답 `contentId`가 내부 ID |\n| 좋아요 목록 | `GET /api/favorites` | 마이페이지. 페이지 나누기 없음 |\n| 내 정보 수정 | `PATCH /api/auth/me` | 바뀐 필드만 전송. 응답으로 화면 갱신 |\n| 프로필 사진 | `POST /api/auth/me/profile-image` (multipart `image`), 삭제는 `DELETE` | 사진을 고르는 즉시 업로드. 응답의 `user.profileImageUrl`로 화면 갱신. 상세: docs/FRONT_PROFILE_IMAGE_UPLOAD.md |\n| 탈퇴 | `DELETE /api/auth/me` | 이후 기존 토큰 모두 401. 기기 저장 데이터 삭제 후 시작 화면으로 |\n\n### 4. 정책\n\n- **최근 본 콘텐츠**: 최근 30일만 표시, 계정당 최대 100개(넘으면 오래된 것부터 삭제), 같은 작품은 한 줄(다시 보면 맨 위로), 탈퇴 시 삭제, 30일이 지난 기록은 매일 서버에서 삭제. 서버에서 기능이 꺼져 있으면 503 `RECENT_CONTENT_DISABLED`\n- **온보딩 장르·OTT 목록**: 서버가 **이름순**으로 보냅니다. 화면 순서가 필요하면 앱에서 정렬하세요. 분위기는 서버가 화면 순서로 보냅니다\n- 이미 기록·좋아요(상태 있음)한 작품과 온보딩 관심 작품은 홈 추천에서 빠집니다\n\n### 5. 공통 오류 형식\n\n`{ \"success\": false, \"code\": \"AUTHENTICATION_REQUIRED\", \"message\": \"...\" }` — 분기는 `code`로 하고 `message`는 화면에 그대로 쓰지 않습니다.\n\n| code | HTTP | 뜻 / 처리 |\n| --- | --- | --- |\n| `AUTHENTICATION_REQUIRED` | 401 | 토큰 없음·형식 오류 → 로그인 |\n| `INVALID_ACCESS_TOKEN` | 401 | 만료·폐기·탈퇴 계정 → refresh 후 1회 재시도 |\n| `INVALID_REFRESH_TOKEN` | 401 | refresh 실패 → 로그인 화면 |\n| `USER_ID_MISMATCH` | 403 | 보낸 userId가 토큰과 다름 → userId를 보내지 않기 |\n| `INVALID_REQUEST`, `INVALID_JSON` | 400 | 요청 형식 오류(앱 버그) |\n| `NOT_FOUND` | 404 | 없거나 삭제된 리소스 |\n| `RESOURCE_CONFLICT`, `NICKNAME_UNAVAILABLE` | 409 | 중복·충돌 |\n| `RATE_LIMITED` | 429 | 잠시 후 재시도 |\n| `RECENT_CONTENT_DISABLED` | 503 | 최근 본 콘텐츠 기능 꺼짐 → \"준비 중\" |\n| `UPSTREAM_API_ERROR` | 502 | TMDB 등 외부 조회 실패 → 재시도 |\n| `DATABASE_ERROR`, `INTERNAL_SERVER_ERROR` | 500 | 서버 오류 → 재시도 안내 |\n\n### 6. 변경 이력\n\n| 날짜 | 내용 |\n| --- | --- |\n| 2026-11-05 | **프로필 사진 업로드**: `POST`·`DELETE /api/auth/me/profile-image` 추가. `PATCH /api/auth/me`의 `profileImageUrl`은 이제 `null`(삭제)만 받고, 주소를 보내면 400 `INVALID_PROFILE_IMAGE_URL`. 상세: docs/FRONT_PROFILE_IMAGE_UPLOAD.md |\n| 2026-10-26 | **이메일 로그인**: `/api/auth/email/*` 7개(가입 인증번호 발송·확인 → 가입, 로그인, 비밀번호 재설정 3단계). 비밀번호 8자 이상 영문+숫자. 이미 가입된 이메일은 인증번호 확인 단계에서 409 `EMAIL_ALREADY_REGISTERED`. 5회 실패 시 429 `LOGIN_LOCKED`. 메일 발송 수단이 없으면 503 `MAIL_NOT_CONFIGURED`. 상세: docs/FRONT_EMAIL_LOGIN.md |\n| 2026-10-25 | **네이버 로그인**: `POST /api/auth/social/naver`에 네이버 SDK의 `accessToken` 전송. 흐름은 카카오와 같음. 네이버 이메일을 계정 이메일로 쓰고, 다른 회원이 쓰는 이메일이면 구글과 같은 409 `EMAIL_ALREADY_REGISTERED`. 상세: docs/FRONT_NAVER_LOGIN.md |\n| 2026-10-25 | **구글 로그인**: `POST /api/auth/social/google`에 Credential Manager의 `idToken` 전송. 흐름은 카카오와 같음(`requiresSignup` → `/social/signup`). 확인된 이메일이 다른 계정에 있으면 409 `EMAIL_ALREADY_REGISTERED` + `existingLoginMethods`(자동 연결 안 함). 상세: docs/FRONT_GOOGLE_LOGIN.md |\n| 2026-10-25 | **회차 러닝타임**: 상세 `content.episodes` 추가(통산 번호 ↔ 시즌·화, 회차별 `runtime` 분). 넷플릭스 남은 시간 → 현재 시간 계산용. 시즌 조회 실패·값 없음은 runtime null(`episodeRunTime` 참고). 영화는 기존 `content.runtime`. 기존 필드 변경 없음 |\n| 2026-10-21 | **선호 작품 기반 추천**: 홈 추천에 `INTERESTED_SIMILAR` 단계 추가(기록 기반 다음, 온보딩 장르·OTT 앞), `origins`에 `INTERESTED_SIMILAR` 추가. 상세 `similarContents`가 TMDB /similar 대신 /recommendations(한국 작품 우선) |\n| 2026-10-21 | **QA 소규모**: `GET /api/auth/me`에 `email` 추가(카카오 확인 이메일, 없으면 null). 명장면 `sceneEndTime` 추가(생성·수정·목록·상세). 회차 기록 목록은 이미 `emotionIds`를 내려줌(앱 카드 표시 필요) |\n| 2026-10-21 | **유사 콘텐츠 이동**: `GET /api/contents/tmdb/{contentType}/{tmdbId}/detail` 추가(경로 ID는 항상 TMDB ID). `similarContents` 항목에 `tmdbId`·`detailPath` 추가, 항목의 `contentId`는 TMDB ID이므로 이동에 쓰지 않음 |\n| 2026-10-21 | **홈 콜드스타트**: 기록·온보딩이 없어도 TMDB 국내 인기작으로 추천을 채움, `recommendationSections`(섹션별 source·sources·origins·count·limit) 추가, 출처 값 `RECORD` 추가(현재 미사용), 추천·최근 기록·온보딩 조회 실패 시에도 200 |\n| 2026-10-21 | **기록 삭제**: 명장면·총평·회차 기록 단건 삭제 응답에 `contentId`·`archive`(바뀐 기록 상태) 추가, 작품 기록 전체 삭제 `DELETE /api/contents/{contentId}/records` 추가 |\n| 2026-10-20 | **작품 상세 TMDB 개선**: `content.ageRating`·`overviewLanguage`·`totalEpisodes` 추가, `seasons`에서 스페셜(0) 제외, 빈 `overview`는 null. 영상은 공식 YouTube 영상만(`key`·`webUrl`·`appUrlAndroid`·`appUrlIos` 추가, YouTube 검색 대체 제거, `source`는 TMDB/NONE). OTT에 `linkUrl`·`type` 추가, `watchUrl`에 같은 값이 채워짐 |\n| 2026-10-17 | **`GET /api/videos` 계약 변경**: `contentId`는 내부 ID(이전엔 TMDB ID로 잘못 처리), 이전 방식은 `tmdbId`+`contentType`. TMDB 영상이 없으면 서버가 YouTube 검색으로 자동 대체. 응답 항목 형식 통일(`Video`), 상세 응답에 `videosSource` 추가 |\n| 2026-10-17 | 최근 본 콘텐츠 API 추가(`/api/recent-contents`, `view-history`), 좋아요 호출 안내, Swagger 설명 한글화, 이 안내 섹션 추가 |\n| 2026-10-16 | 온보딩 API 3종, 내 정보 수정(`PATCH /api/auth/me`)·탈퇴(`DELETE /api/auth/me`), 홈 추천 출처 변경(`STORED_RECOMMENDATION` 제거 → `ONBOARDING_PREFERENCE`·`POPULAR_FALLBACK`), 홈 `onboardingStatus` 추가, 홈·온보딩·회원 API Bearer 필수 |"
   },
   "servers": [
     {
@@ -4608,7 +4608,7 @@
         },
         "responses": {
           "200": {
-            "description": "요청 처리 성공",
+            "description": "기존 계정은 Tokens(user.profileImageUrl 포함), 신규 제공사 ID는 SocialPending을 반환합니다.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4753,7 +4753,7 @@
         },
         "responses": {
           "200": {
-            "description": "요청 처리 성공",
+            "description": "기존 계정은 Tokens(user.profileImageUrl 포함), 신규 제공사 ID는 SocialPending을 반환합니다.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5671,38 +5671,8 @@
               }
             }
           },
-          "401": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
           "429": {
-            "description": "OTP_RESEND_LIMITED(같은 이메일·목적 재발송 간격 AUTH_OTP_RESEND_SECONDS, 기본 60초) / RATE_LIMITED(같은 이메일·목적 시간당 5회, 또는 같은 이메일 하루 AUTH_EMAIL_DAILY_SEND_LIMIT회, 기본 10회, 가입·재설정 합산)",
+            "description": "OTP_RESEND_LIMITED(같은 이메일·목적 재발송 간격 AUTH_OTP_RESEND_SECONDS, 기본 60초) / RATE_LIMITED(같은 이메일·목적 시간당 5회, 또는 같은 이메일 하루 AUTH_EMAIL_DAILY_SEND_LIMIT회, 기본 10회, 가입·재설정 합산, 또는 같은 IP 요청 과다)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5747,7 +5717,7 @@
             }
           },
           "503": {
-            "description": "MAIL_NOT_CONFIGURED(메일 발송 수단 없음: AUTH_MAIL_PROVIDER=smtp와 SMTP_HOST·SMTP_PORT·SMTP_USER·SMTP_PASS가 모두 있어야 함) / MAIL_DELIVERY_FAILED(SMTP 로그인 실패·10초 타임아웃·연결 실패·거부. 인증번호는 저장되지 않으며 다시 요청 가능) / MAIL_DAILY_LIMIT_REACHED(서버 하루 발송 한도 AUTH_MAIL_DAILY_LIMIT, 기본 400. 다음 날 다시) / AUTH_NOT_CONFIGURED",
+            "description": "MAIL_NOT_CONFIGURED(메일 발송 수단 없음: AUTH_MAIL_PROVIDER=smtp와 SMTP_HOST·SMTP_PORT·SMTP_USER·SMTP_PASS가 모두 있어야 함) / MAIL_DELIVERY_FAILED(SMTP 로그인 실패·10초 타임아웃·연결 실패·거부. 인증번호는 저장되지 않으며 다시 요청 가능) / MAIL_DAILY_LIMIT_REACHED(서버 하루 발송 한도 AUTH_MAIL_DAILY_LIMIT, 기본 400. 다음 날 다시) / AUTH_NOT_CONFIGURED / AUTH_CONFIG_INVALID",
             "content": {
               "application/json": {
                 "schema": {
@@ -5848,26 +5818,6 @@
               }
             }
           },
-          "401": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
           "409": {
             "description": "EMAIL_ALREADY_REGISTERED: 이미 가입된 이메일. existingLoginMethods로 안내",
             "content": {
@@ -5879,11 +5829,20 @@
             }
           },
           "429": {
-            "description": "요청 횟수 제한 초과",
+            "description": "RATE_LIMITED: 같은 IP(인증번호 확인은 같은 이메일 포함) 요청 과다",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "RATE_LIMITED": {
+                    "value": {
+                      "success": false,
+                      "code": "RATE_LIMITED",
+                      "message": "RATE_LIMITED"
+                    }
+                  }
                 }
               }
             }
@@ -5977,7 +5936,7 @@
             }
           },
           "400": {
-            "description": "INVALID_PASSWORD / PASSWORD_MISMATCH / INVALID_NICKNAME",
+            "description": "INVALID_PASSWORD / PASSWORD_MISMATCH / INVALID_NICKNAME / INVALID_NAME / INVALID_BIRTH_DATE / INVALID_GENDER",
             "content": {
               "application/json": {
                 "schema": {
@@ -6004,17 +5963,47 @@
                       "code": "INVALID_NICKNAME",
                       "message": "INVALID_NICKNAME"
                     }
+                  },
+                  "INVALID_NAME": {
+                    "value": {
+                      "success": false,
+                      "code": "INVALID_NAME",
+                      "message": "INVALID_NAME"
+                    }
+                  },
+                  "INVALID_BIRTH_DATE": {
+                    "value": {
+                      "success": false,
+                      "code": "INVALID_BIRTH_DATE",
+                      "message": "INVALID_BIRTH_DATE"
+                    }
+                  },
+                  "INVALID_GENDER": {
+                    "value": {
+                      "success": false,
+                      "code": "INVALID_GENDER",
+                      "message": "INVALID_GENDER"
+                    }
                   }
                 }
               }
             }
           },
           "401": {
-            "description": "요청 거부",
+            "description": "INVALID_TOKEN: verificationToken 형식 오류",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "success": false,
+                      "code": "INVALID_TOKEN",
+                      "message": "INVALID_TOKEN"
+                    }
+                  }
                 }
               }
             }
@@ -6039,7 +6028,7 @@
             }
           },
           "409": {
-            "description": "NICKNAME_UNAVAILABLE 또는 EMAIL_ALREADY_REGISTERED(existingLoginMethods 포함)",
+            "description": "NICKNAME_UNAVAILABLE, EMAIL_ALREADY_REGISTERED(existingLoginMethods 포함) 또는 ACCOUNT_CONFLICT(저장 중 중복)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6056,11 +6045,20 @@
             }
           },
           "429": {
-            "description": "요청 횟수 제한 초과",
+            "description": "RATE_LIMITED: 같은 IP(인증번호 확인은 같은 이메일 포함) 요청 과다",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "RATE_LIMITED": {
+                    "value": {
+                      "success": false,
+                      "code": "RATE_LIMITED",
+                      "message": "RATE_LIMITED"
+                    }
+                  }
                 }
               }
             }
@@ -6154,11 +6152,20 @@
             }
           },
           "400": {
-            "description": "요청 거부",
+            "description": "INVALID_EMAIL",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "INVALID_EMAIL": {
+                    "value": {
+                      "success": false,
+                      "code": "INVALID_EMAIL",
+                      "message": "INVALID_EMAIL"
+                    }
+                  }
                 }
               }
             }
@@ -6178,26 +6185,6 @@
                       "message": "INVALID_LOGIN"
                     }
                   }
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
                 }
               }
             }
@@ -6326,38 +6313,8 @@
               }
             }
           },
-          "401": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
           "429": {
-            "description": "OTP_RESEND_LIMITED(같은 이메일·목적 재발송 간격 AUTH_OTP_RESEND_SECONDS, 기본 60초) / RATE_LIMITED(같은 이메일·목적 시간당 5회, 또는 같은 이메일 하루 AUTH_EMAIL_DAILY_SEND_LIMIT회, 기본 10회, 가입·재설정 합산)",
+            "description": "OTP_RESEND_LIMITED(같은 이메일·목적 재발송 간격 AUTH_OTP_RESEND_SECONDS, 기본 60초) / RATE_LIMITED(같은 이메일·목적 시간당 5회, 또는 같은 이메일 하루 AUTH_EMAIL_DAILY_SEND_LIMIT회, 기본 10회, 가입·재설정 합산, 또는 같은 IP 요청 과다)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6402,7 +6359,7 @@
             }
           },
           "503": {
-            "description": "MAIL_NOT_CONFIGURED(메일 발송 수단 없음: AUTH_MAIL_PROVIDER=smtp와 SMTP_HOST·SMTP_PORT·SMTP_USER·SMTP_PASS가 모두 있어야 함) / MAIL_DELIVERY_FAILED(SMTP 로그인 실패·10초 타임아웃·연결 실패·거부. 인증번호는 저장되지 않으며 다시 요청 가능) / MAIL_DAILY_LIMIT_REACHED(서버 하루 발송 한도 AUTH_MAIL_DAILY_LIMIT, 기본 400. 다음 날 다시) / AUTH_NOT_CONFIGURED",
+            "description": "MAIL_NOT_CONFIGURED(메일 발송 수단 없음: AUTH_MAIL_PROVIDER=smtp와 SMTP_HOST·SMTP_PORT·SMTP_USER·SMTP_PASS가 모두 있어야 함) / MAIL_DELIVERY_FAILED(SMTP 로그인 실패·10초 타임아웃·연결 실패·거부. 인증번호는 저장되지 않으며 다시 요청 가능) / MAIL_DAILY_LIMIT_REACHED(서버 하루 발송 한도 AUTH_MAIL_DAILY_LIMIT, 기본 400. 다음 날 다시) / AUTH_NOT_CONFIGURED / AUTH_CONFIG_INVALID",
             "content": {
               "application/json": {
                 "schema": {
@@ -6503,42 +6460,21 @@
               }
             }
           },
-          "401": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
           "429": {
-            "description": "요청 횟수 제한 초과",
+            "description": "RATE_LIMITED: 같은 IP(인증번호 확인은 같은 이메일 포함) 요청 과다",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "RATE_LIMITED": {
+                    "value": {
+                      "success": false,
+                      "code": "RATE_LIMITED",
+                      "message": "RATE_LIMITED"
+                    }
+                  }
                 }
               }
             }
@@ -6658,11 +6594,20 @@
             }
           },
           "401": {
-            "description": "요청 거부",
+            "description": "INVALID_TOKEN: verificationToken 형식 오류",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "INVALID_TOKEN": {
+                    "value": {
+                      "success": false,
+                      "code": "INVALID_TOKEN",
+                      "message": "INVALID_TOKEN"
+                    }
+                  }
                 }
               }
             }
@@ -6686,22 +6631,21 @@
               }
             }
           },
-          "409": {
-            "description": "요청 거부",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AuthError"
-                }
-              }
-            }
-          },
           "429": {
-            "description": "요청 횟수 제한 초과",
+            "description": "RATE_LIMITED: 같은 IP(인증번호 확인은 같은 이메일 포함) 요청 과다",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "RATE_LIMITED": {
+                    "value": {
+                      "success": false,
+                      "code": "RATE_LIMITED",
+                      "message": "RATE_LIMITED"
+                    }
+                  }
                 }
               }
             }
@@ -7199,13 +7143,20 @@
             }
           },
           "503": {
-            "description": "AUTH_NOT_CONFIGURED / AUTH_CONFIG_INVALID. 소셜 로그인은 SOCIAL_NOT_CONFIGURED / SOCIAL_PROVIDER_UNAVAILABLE 가능",
+            "description": "IMAGE_STORAGE_UNAVAILABLE(업로드한 사진이 있는데 저장소 설정이 없음. 아무것도 바뀌지 않음) / AUTH_NOT_CONFIGURED / AUTH_CONFIG_INVALID",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AuthError"
                 },
                 "examples": {
+                  "IMAGE_STORAGE_UNAVAILABLE": {
+                    "value": {
+                      "success": false,
+                      "code": "IMAGE_STORAGE_UNAVAILABLE",
+                      "message": "IMAGE_STORAGE_UNAVAILABLE"
+                    }
+                  },
                   "AUTH_NOT_CONFIGURED": {
                     "value": {
                       "success": false,
@@ -7237,7 +7188,7 @@
             "bearerAuth": []
           }
         ],
-        "description": "현재 QA 정책에 따라 하나의 트랜잭션으로 처리합니다. user.status를 DELETED로 변경하고 deleted_at을 설정합니다. name, phone, phone_verified_at, birth_date, gender, profile_image_url을 비우고 nickname을 deleted_<userId>로 변경합니다. 모든 세션과 Refresh Token을 무효화하고 소셜 계정 연결 정보를 삭제하므로 같은 카카오 계정으로 새로 가입할 수 있습니다. 감상 기록·즐겨찾기·추천·온보딩 취향은 보존합니다. 카카오 연결 해제는 수행하지 않습니다. 재인증은 요구하지 않으며 앱에서 먼저 탈퇴 의사를 확인해야 합니다. 탈퇴 후 기존 Access Token 요청은 401 INVALID_ACCESS_TOKEN, 토큰 재발급은 401 INVALID_REFRESH_TOKEN을 반환합니다.\n\n**프론트 안내** 탈퇴 확인 창에서 [탈퇴]를 누른 뒤 호출합니다(서버는 재인증을 요구하지 않음). 성공하면 다른 기기 세션을 포함해 기존 토큰이 모두 401이 되므로 기기에 저장된 토큰·사용자 정보를 지우고 시작 화면으로 보냅니다. 401이면 이미 세션이 없는 것이니 같은 처리를 하고, 5xx·409 `ACCOUNT_CONFLICT`는 탈퇴되지 않은 것입니다. 같은 카카오 계정으로 다시 로그인하면 새 회원으로 가입되고 온보딩이 다시 나오며, 예전 기록은 이어지지 않습니다.",
+        "description": "현재 QA 정책에 따라 하나의 트랜잭션으로 처리합니다. 업로드한 프로필 사진은 커밋 후 저장소에서도 삭제합니다(삭제 실패는 서버 로그에 남기고 탈퇴는 성공합니다). user.status를 DELETED로 변경하고 deleted_at을 설정합니다. name, phone, phone_verified_at, birth_date, gender, profile_image_url을 비우고 nickname을 deleted_<userId>로 변경합니다. 모든 세션과 Refresh Token을 무효화하고 소셜 계정 연결 정보를 삭제하므로 같은 카카오 계정으로 새로 가입할 수 있습니다. 감상 기록·즐겨찾기·추천·온보딩 취향은 보존합니다. 카카오 연결 해제는 수행하지 않습니다. 재인증은 요구하지 않으며 앱에서 먼저 탈퇴 의사를 확인해야 합니다. 탈퇴 후 기존 Access Token 요청은 401 INVALID_ACCESS_TOKEN, 토큰 재발급은 401 INVALID_REFRESH_TOKEN을 반환합니다.\n\n**프론트 안내** 탈퇴 확인 창에서 [탈퇴]를 누른 뒤 호출합니다(서버는 재인증을 요구하지 않음). 성공하면 다른 기기 세션을 포함해 기존 토큰이 모두 401이 되므로 기기에 저장된 토큰·사용자 정보를 지우고 시작 화면으로 보냅니다. 401이면 이미 세션이 없는 것이니 같은 처리를 하고, 5xx·409 `ACCOUNT_CONFLICT`는 탈퇴되지 않은 것입니다. 같은 카카오 계정으로 다시 로그인하면 새 회원으로 가입되고 온보딩이 다시 나오며, 예전 기록은 이어지지 않습니다.",
         "responses": {
           "200": {
             "description": "회원 탈퇴 완료",
@@ -7354,6 +7305,370 @@
                   "$ref": "#/components/schemas/AuthError"
                 },
                 "examples": {
+                  "AUTH_NOT_CONFIGURED": {
+                    "value": {
+                      "success": false,
+                      "code": "AUTH_NOT_CONFIGURED",
+                      "message": "AUTH_NOT_CONFIGURED"
+                    }
+                  },
+                  "AUTH_CONFIG_INVALID": {
+                    "value": {
+                      "success": false,
+                      "code": "AUTH_CONFIG_INVALID",
+                      "message": "AUTH_CONFIG_INVALID"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": []
+      }
+    },
+    "/api/auth/me/profile-image": {
+      "post": {
+        "tags": [
+          "인증·회원"
+        ],
+        "summary": "프로필 사진 업로드",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "multipart/form-data의 image 파일 하나를 받아 512x512 WebP로 다시 인코딩(EXIF 회전 적용, 위치 정보 등 메타데이터 제거)해 저장하고 profileImageUrl과 source=USER를 저장합니다. 이전에 업로드한 사진은 저장 후 삭제합니다. 업로드마다 URL이 바뀌므로 응답의 주소를 그대로 씁니다. 사용자당 시간당 10회. 상세: docs/FRONT_PROFILE_IMAGE_UPLOAD.md\n\n**프론트 안내** 사진을 고르는 즉시 호출합니다. 앱에서 긴 변 약 1024px의 JPEG로 변환해 `image` 필드로 보내고, 응답의 `user.profileImageUrl`로 화면과 캐시를 갱신합니다. 실패하면 이전 사진으로 되돌립니다. 코드별 안내 문구: docs/FRONT_PROFILE_IMAGE_UPLOAD.md",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileImageUpload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "업로드 성공(GET /api/auth/me와 같은 응답 구조)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                },
+                "example": {
+                  "user": {
+                    "id": "1",
+                    "nickname": "litcut",
+                    "email": "user@kakao.example",
+                    "name": null,
+                    "birthDate": "2000-01-31",
+                    "gender": "FEMALE",
+                    "profileImageUrl": "https://litcut-profile-images-0117.s3.ap-northeast-2.amazonaws.com/profile-images/3f2b8c1e-6d4a-4e9b-9a7c-1d2e3f4a5b6c.webp"
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "사용자별 응답 캐시 방지",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "파일이 없거나(필드 이름은 image) 이미지로 읽을 수 없음",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "IMAGE_REQUIRED": {
+                    "value": {
+                      "success": false,
+                      "code": "IMAGE_REQUIRED",
+                      "message": "IMAGE_REQUIRED"
+                    }
+                  },
+                  "INVALID_IMAGE": {
+                    "value": {
+                      "success": false,
+                      "code": "INVALID_IMAGE",
+                      "message": "INVALID_IMAGE"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Bearer 토큰이 없거나 유효하지 않음, 또는 탈퇴·비활성 계정",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "AUTHENTICATION_REQUIRED": {
+                    "value": {
+                      "success": false,
+                      "code": "AUTHENTICATION_REQUIRED",
+                      "message": "AUTHENTICATION_REQUIRED"
+                    }
+                  },
+                  "INVALID_ACCESS_TOKEN": {
+                    "value": {
+                      "success": false,
+                      "code": "INVALID_ACCESS_TOKEN",
+                      "message": "INVALID_ACCESS_TOKEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "5MB 또는 4천만 픽셀 초과",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "IMAGE_TOO_LARGE": {
+                    "value": {
+                      "success": false,
+                      "code": "IMAGE_TOO_LARGE",
+                      "message": "IMAGE_TOO_LARGE"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "JPEG, PNG, WebP가 아님(파일 내용으로 판별)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "UNSUPPORTED_IMAGE_TYPE": {
+                    "value": {
+                      "success": false,
+                      "code": "UNSUPPORTED_IMAGE_TYPE",
+                      "message": "UNSUPPORTED_IMAGE_TYPE"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "요청 횟수 또는 동시 업로드 수 제한 초과",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "RATE_LIMITED": {
+                    "value": {
+                      "success": false,
+                      "code": "RATE_LIMITED",
+                      "message": "RATE_LIMITED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_SERVER_ERROR: 내부 처리 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "INTERNAL_SERVER_ERROR": {
+                    "value": {
+                      "success": false,
+                      "code": "INTERNAL_SERVER_ERROR",
+                      "message": "INTERNAL_SERVER_ERROR"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "IMAGE_STORAGE_UNAVAILABLE(저장소 설정 없음·S3 실패·이미지 처리 모듈 로드 실패. 사진은 바뀌지 않음) / AUTH_NOT_CONFIGURED / AUTH_CONFIG_INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "IMAGE_STORAGE_UNAVAILABLE": {
+                    "value": {
+                      "success": false,
+                      "code": "IMAGE_STORAGE_UNAVAILABLE",
+                      "message": "IMAGE_STORAGE_UNAVAILABLE"
+                    }
+                  },
+                  "AUTH_NOT_CONFIGURED": {
+                    "value": {
+                      "success": false,
+                      "code": "AUTH_NOT_CONFIGURED",
+                      "message": "AUTH_NOT_CONFIGURED"
+                    }
+                  },
+                  "AUTH_CONFIG_INVALID": {
+                    "value": {
+                      "success": false,
+                      "code": "AUTH_CONFIG_INVALID",
+                      "message": "AUTH_CONFIG_INVALID"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": []
+      },
+      "delete": {
+        "tags": [
+          "인증·회원"
+        ],
+        "summary": "프로필 사진 삭제",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "description": "프로필 사진을 지우고 업로드한 파일을 저장소에서도 삭제합니다. PATCH /api/auth/me {\"profileImageUrl\":null}과 같은 처리입니다. source=USER를 유지하므로 이후 카카오·네이버 로그인이 사진을 다시 채우지 않습니다. 사진이 없어도 200입니다.\n\n**프론트 안내** 사진 삭제 버튼을 만들 때 호출합니다. 응답의 `user.profileImageUrl`은 null이고, 이후 소셜 로그인이 사진을 다시 채우지 않습니다.",
+        "responses": {
+          "200": {
+            "description": "삭제 성공(GET /api/auth/me와 같은 응답 구조)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                },
+                "example": {
+                  "user": {
+                    "id": "1",
+                    "nickname": "litcut",
+                    "email": "user@kakao.example",
+                    "name": null,
+                    "birthDate": "2000-01-31",
+                    "gender": "FEMALE",
+                    "profileImageUrl": null
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Cache-Control": {
+                "description": "사용자별 응답 캐시 방지",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "no-store"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Bearer 토큰이 없거나 유효하지 않음, 또는 탈퇴·비활성 계정",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "AUTHENTICATION_REQUIRED": {
+                    "value": {
+                      "success": false,
+                      "code": "AUTHENTICATION_REQUIRED",
+                      "message": "AUTHENTICATION_REQUIRED"
+                    }
+                  },
+                  "INVALID_ACCESS_TOKEN": {
+                    "value": {
+                      "success": false,
+                      "code": "INVALID_ACCESS_TOKEN",
+                      "message": "INVALID_ACCESS_TOKEN"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "해당 IP의 인증 요청 횟수 제한 초과",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "RATE_LIMITED": {
+                    "value": {
+                      "success": false,
+                      "code": "RATE_LIMITED",
+                      "message": "RATE_LIMITED"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "INTERNAL_SERVER_ERROR: 내부 처리 오류",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "INTERNAL_SERVER_ERROR": {
+                    "value": {
+                      "success": false,
+                      "code": "INTERNAL_SERVER_ERROR",
+                      "message": "INTERNAL_SERVER_ERROR"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "IMAGE_STORAGE_UNAVAILABLE(업로드한 사진이 있는데 저장소 설정이 없음. 아무것도 바뀌지 않음) / AUTH_NOT_CONFIGURED / AUTH_CONFIG_INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthError"
+                },
+                "examples": {
+                  "IMAGE_STORAGE_UNAVAILABLE": {
+                    "value": {
+                      "success": false,
+                      "code": "IMAGE_STORAGE_UNAVAILABLE",
+                      "message": "IMAGE_STORAGE_UNAVAILABLE"
+                    }
+                  },
                   "AUTH_NOT_CONFIGURED": {
                     "value": {
                       "success": false,
@@ -11167,13 +11482,26 @@
           },
           "nickname": {
             "type": "string"
+          },
+          "profileImageUrl": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true,
+            "description": "사용자 설정 또는 동의받은 소셜 프로필 이미지 HTTPS URL. 없으면 null이며 앱 기본 이미지를 표시합니다.",
+            "example": "https://cdn.example.com/profile.png"
           }
         },
         "required": [
           "id",
-          "nickname"
+          "nickname",
+          "profileImageUrl"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "example": {
+          "id": "1",
+          "nickname": "litcut",
+          "profileImageUrl": "https://cdn.example.com/profile.png"
+        }
       },
       "Tokens": {
         "type": "object",
@@ -11204,7 +11532,18 @@
           "expiresIn",
           "user"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "example": {
+          "accessToken": "<access-token>",
+          "refreshToken": "<refresh-token>",
+          "tokenType": "Bearer",
+          "expiresIn": 900,
+          "user": {
+            "id": "1",
+            "nickname": "litcut",
+            "profileImageUrl": "https://cdn.example.com/profile.png"
+          }
+        }
       },
       "Verification": {
         "type": "object",
@@ -11318,7 +11657,9 @@
               },
               "profileImageUrl": {
                 "type": "string",
-                "nullable": true
+                "format": "uri",
+                "nullable": true,
+                "description": "사용자 설정 또는 동의받은 소셜 이미지의 HTTPS URL. 이미지가 없으면 null입니다."
               }
             },
             "required": [
@@ -11504,18 +11845,28 @@
           },
           "profileImageUrl": {
             "type": "string",
-            "format": "uri",
-            "maxLength": 500,
             "nullable": true,
-            "description": "공백이나 user:password 인증 정보가 없는 HTTPS 절대 주소. 이 API는 이미지 업로드를 처리하지 않습니다."
+            "description": "null(사진 삭제)만 허용합니다. DELETE /api/auth/me/profile-image와 같은 처리입니다. 주소를 보내면 400 INVALID_PROFILE_IMAGE_URL입니다. 사진 설정은 POST /api/auth/me/profile-image로 합니다. 지운 사진은 이후 카카오·네이버 로그인이 다시 채우지 않습니다."
           }
         },
         "example": {
           "nickname": "litcut",
           "name": null,
           "birthDate": "2000-01-31",
-          "gender": "FEMALE",
-          "profileImageUrl": "https://cdn.example.com/profile.png"
+          "gender": "FEMALE"
+        }
+      },
+      "ProfileImageUpload": {
+        "type": "object",
+        "required": [
+          "image"
+        ],
+        "properties": {
+          "image": {
+            "type": "string",
+            "format": "binary",
+            "description": "JPEG, PNG, WebP. 최대 5MB, 4천만 픽셀. HEIC는 앱에서 JPEG로 변환해 보냅니다."
+          }
         }
       },
       "SceneImageUrlResponse": {
