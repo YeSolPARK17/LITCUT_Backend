@@ -11,13 +11,27 @@
 // Output path: --out, else CHAT_TMDB_ORIGINS_PATH; must end in .json. The file is replaced atomically;
 // on failure the previous file stays. Restart the server afterwards (the file is read once per process).
 // On failure prints the stage and a code only, never the key, DB values or TMDB response bodies.
+// Load .env first, the same way app.js does: modules below (chatOrigins -> config/db) create the DB
+// pool at require time and would otherwise read empty DB_* values.
+// (Only when run directly, so tests that require this file do not pick up a local .env.)
+if (require.main === module) require('../config/env').loadEnv();
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { validateOrigins } = require('../services/chatOrigins');
 
-const CONCURRENCY = 4;
-const MAX_429_RETRIES = 3;
+const CONCURRENCY = 2;
+const REQUEST_TIMEOUT_MS = 15000;
+const MAX_RETRIES = 3;
+// More failed works than this share -> no file (the previous one stays).
+const MAX_FAILURE_RATIO = 0.05;
+// Same answer for every work: stop at once.
+const FATAL = new Set(['TMDB_HTTP_401', 'TMDB_HTTP_403', 'TMDB_KEY_MISSING']);
+// Intermittent under bulk requests: wait (1s, 2s, 4s) and retry.
+const TRANSIENT = new Set(['NETWORK_ETIMEDOUT', 'NETWORK_ECONNRESET', 'NETWORK_EAI_AGAIN', 'NETWORK_TIMEOUT',
+  'NETWORK_UND_ERR_CONNECT_TIMEOUT', 'NETWORK_UND_ERR_SOCKET', 'NETWORK_UND_ERR_HEADERS_TIMEOUT', 'NETWORK_UND_ERR_BODY_TIMEOUT']);
+const isRetryable = (error, code) => error?.status === 429 || error?.status >= 500 || TRANSIENT.has(code);
+const backoffMs = (error, attempt) => Math.min(error?.status === 429 && error.retryAfterMs != null ? error.retryAfterMs : 1000 * 2 ** attempt, 10000);
 const fail = (stage, code, extra = {}) => {
   throw Object.assign(new Error(`${stage}:${code}`), { originStage: stage, originCode: code, ...extra });
 };
@@ -30,30 +44,40 @@ const tmdbCode = error => {
   return network ? `NETWORK_${network}` : 'TMDB_REQUEST_FAILED';
 };
 
-// A work TMDB no longer has (404) is kept as unknown origin: never assumed Korean.
+// A work TMDB no longer has (404) and a work still failing after retries are kept with unknown origin
+// (never assumed Korean). Failed works over MAX_FAILURE_RATIO stop the batch before any file is written.
 async function prepareOrigins(contents, getDetails, { concurrency = CONCURRENCY, sleep = ms => new Promise(r => setTimeout(r, ms)),
-  onProgress = () => {}, onMissing = () => {} } = {}) {
+  maxFailureRatio = MAX_FAILURE_RATIO, onProgress = () => {}, onMissing = () => {}, onFailure = () => {} } = {}) {
   const output = new Array(contents.length);
+  const failures = new Map();
   let next = 0; let done = 0; let stopped = false;
   const lookup = async c => {
     for (let attempt = 0; ; attempt++) {
-      try { return await getDetails({ contentId: c.tmdbId, contentType: c.contentType }); } catch (error) {
-        if (error?.status === 404) return null;
-        if (error?.status === 429 && attempt < MAX_429_RETRIES) { await sleep(Math.min(error.retryAfterMs ?? 2000, 10000)); continue; }
-        fail('TMDB', tmdbCode(error), { work: `${c.contentType}:${c.tmdbId}` });
+      try { return { value: await getDetails({ contentId: c.tmdbId, contentType: c.contentType, timeoutMs: REQUEST_TIMEOUT_MS }) }; } catch (error) {
+        if (error?.status === 404) return { value: null };
+        const code = tmdbCode(error);
+        if (FATAL.has(code)) fail('TMDB', code, { work: `${c.contentType}:${c.tmdbId}` });
+        if (isRetryable(error, code) && attempt < MAX_RETRIES) { await sleep(backoffMs(error, attempt)); continue; }
+        return { failed: code };
       }
     }
   };
+  const unknown = c => ({ ...c, originalLanguage: null, countryCodes: [] });
   const worker = async () => {
     while (!stopped && next < contents.length) {
       const index = next++;
       const c = contents[index];
-      let value;
-      try { value = await lookup(c); } catch (error) { stopped = true; throw error; }
-      if (value === null) {
+      let result;
+      try { result = await lookup(c); } catch (error) { stopped = true; throw error; }
+      if (result.failed) {
+        failures.set(result.failed, (failures.get(result.failed) || 0) + 1);
+        onFailure(c, result.failed);
+        output[index] = unknown(c);
+      } else if (result.value === null) {
         onMissing(c);
-        output[index] = { ...c, originalLanguage: null, countryCodes: [] };
+        output[index] = unknown(c);
       } else {
+        const value = result.value;
         const detail = value?.content;
         if (!['TMDB', 'TMDB_CACHE'].includes(value?.source) || String(detail?.contentId) !== c.tmdbId || detail.contentType !== c.contentType) {
           stopped = true;
@@ -67,10 +91,15 @@ async function prepareOrigins(contents, getDetails, { concurrency = CONCURRENCY,
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, contents.length) }, worker));
+  const failed = [...failures.values()].reduce((a, b) => a + b, 0);
+  if (failed > contents.length * maxFailureRatio) {
+    fail('TMDB', 'TOO_MANY_FAILURES', { failed, total: contents.length, failureCodes: Object.fromEntries(failures) });
+  }
   const artifact = { version: 'chat-origins-v1', generatedAt: new Date().toISOString(), contents: output };
   try { validateOrigins(artifact); } catch { fail('VALIDATE', 'ORIGIN_FILE_INVALID'); }
   return artifact;
 }
+const describeFailures = codes => Object.entries(codes).map(([code, n]) => `${code}×${n}`).join(', ');
 
 const HINTS = {
   CONFIRM_FLAG_MISSING: 'TMDB를 호출하는 배치예요. --confirm-tmdb(파일 생성) 또는 --check(연결 확인)를 붙여 실행하세요.',
@@ -80,6 +109,7 @@ const HINTS = {
   TMDB_KEY_MISSING: '.env에 TMDB_API_KEY가 없어요. 백엔드와 같은 이름을 써요.',
   TMDB_HTTP_401: 'TMDB_API_KEY 값이 유효하지 않아요(v3 API 키인지 확인).',
   TMDB_HTTP_429: 'TMDB 요청 한도를 넘었어요. 잠시 후 다시 실행하세요.',
+  TOO_MANY_FAILURES: '재시도 후에도 실패한 작품이 5%를 넘었어요. 잠시 후 다시 실행하세요(이전 파일은 그대로예요).',
   TMDB_ORIGIN_MISMATCH: 'TMDB 응답의 ID·유형이 DB와 달라요. work=의 작품을 확인하세요.',
   NO_CONTENT: 'DB에 활성 작품이 없어요. DB_NAME을 확인하세요.',
   ER_ACCESS_DENIED_ERROR: 'DB_USER/DB_PASSWORD를 확인하세요.',
@@ -92,7 +122,6 @@ const hintFor = code => HINTS[code] || (code.startsWith('NETWORK_') ? '서버에
 
 async function main(args = process.argv.slice(2)) {
   const check = args.includes('--check');
-  require('../config/env').loadEnv();
   if (!check && !args.includes('--confirm-tmdb')) fail('CONFIG', 'CONFIRM_FLAG_MISSING');
   const out = args.find(a => a.startsWith('--out='))?.slice('--out='.length) || process.env.CHAT_TMDB_ORIGINS_PATH;
   if (!check && !out?.trim()) fail('CONFIG', 'OUTPUT_PATH_MISSING');
@@ -118,13 +147,17 @@ async function main(args = process.argv.slice(2)) {
 
     const { getContentDetailsFromTmdb } = require('../services/tmdbClient');
     let missing = 0;
+    const failureCodes = {};
     const artifact = await prepareOrigins(targets, getContentDetailsFromTmdb, {
       onMissing: () => { missing++; },
+      onFailure: (_c, code) => { failureCodes[code] = (failureCodes[code] || 0) + 1; },
       onProgress: (n, total) => { if (n % 200 === 0 || n === total) console.log(`진행 ${n}/${total}`); },
     });
     const korean = artifact.contents.filter(c => c.originalLanguage === 'ko').length;
+    const failed = Object.values(failureCodes).reduce((a, b) => a + b, 0);
+    const failedText = failed ? `재시도 후 실패 ${failed}개(${describeFailures(failureCodes)}, 미상으로 저장)` : '재시도 후 실패 0개';
     if (check) {
-      console.log(`확인 완료: DB·TMDB 연결 정상 (TMDB에 없음 ${missing}개). 파일은 쓰지 않았어요.`);
+      console.log(`확인 완료: DB·TMDB 연결 정상 (TMDB에 없음 ${missing}개, ${failedText}). 파일은 쓰지 않았어요.`);
       return;
     }
     const serialized = JSON.stringify(artifact);
@@ -136,7 +169,7 @@ async function main(args = process.argv.slice(2)) {
       await fs.rename(temporary, destination);
       temporary = null;
     } catch (error) { fail('WRITE', safeCode(error?.code) || 'WRITE_FAILED'); }
-    console.log(`완료: ${artifact.contents.length}개 저장 (원어 한국어 ${korean}개, TMDB에 없음 ${missing}개). 서버를 재시작해야 반영돼요.`);
+    console.log(`완료: ${artifact.contents.length}개 저장 (원어 한국어 ${korean}개, TMDB에 없음 ${missing}개, ${failedText}). 서버를 재시작해야 반영돼요.`);
   } finally {
     if (temporary) await fs.rm(temporary, { force: true }).catch(() => {});
     await db.end().catch(() => {});
@@ -148,7 +181,8 @@ if (require.main === module) {
     const stage = error?.originStage || 'UNKNOWN';
     const code = error?.originCode || 'UNEXPECTED_ERROR';
     console.error(`TMDB origin preparation failed; previous file retained. stage=${stage} code=${code}`
-      + (error?.work ? ` work=${error.work}` : '') + (error?.names ? ` missing=${error.names.join(',')}` : ''));
+      + (error?.work ? ` work=${error.work}` : '') + (error?.names ? ` missing=${error.names.join(',')}` : '')
+      + (error?.failureCodes ? ` failed=${error.failed}/${error.total} (${describeFailures(error.failureCodes)})` : ''));
     const hint = hintFor(code);
     if (hint) console.error(hint);
     process.exitCode = 1;

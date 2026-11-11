@@ -123,7 +123,10 @@ pm2 restart litcut-backend
 - 읽는 `.env` 변수: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `TMDB_API_KEY`(백엔드와 같은 이름), `CHAT_TMDB_ORIGINS_PATH`. 실제 환경변수가 `.env`보다 우선한다.
 - 출력 경로는 `--out`, 없으면 `CHAT_TMDB_ORIGINS_PATH`이며 `.json`으로 끝나야 한다. 임시 파일에 쓴 뒤 바꿔치기하므로 실패해도 이전 파일이 남는다.
 - 실패 시 `stage=CONFIG|DB|TMDB|VALIDATE|WRITE code=...`와 한 줄 안내만 출력한다(키·DB 값·TMDB 응답 본문은 출력하지 않음). 예: `OUTPUT_PATH_MISSING`, `DB_CONFIG_MISSING missing=...`, `ER_ACCESS_DENIED_ERROR`, `ECONNREFUSED`, `TMDB_HTTP_401`, `TMDB_HTTP_429`, `NETWORK_ENOTFOUND`, `EACCES`.
-- TMDB에 없는 작품(404)은 원어·국가 미상으로 저장한다(한국 작품으로 추정하지 않음). 429는 최대 3번 기다렸다 다시 요청한다. 동시 요청 4개.
+- TMDB에 없는 작품(404)은 원어·국가 미상으로 저장한다(한국 작품으로 추정하지 않음).
+- 대량 요청 중 간헐적인 오류(ETIMEDOUT·ECONNRESET·EAI_AGAIN·요청 시간 초과·5xx·429)는 1초→2초→4초 기다렸다가 최대 3번 다시 요청한다(429는 Retry-After 우선). 그래도 실패한 작품은 미상으로 저장하고 계속 진행하며, 끝에 실패 개수와 코드별 개수를 출력한다. 실패가 전체의 5%를 넘으면 파일을 쓰지 않고 `code=TOO_MANY_FAILURES`로 끝난다(이전 파일 유지). 401·403·키 없음은 즉시 중단.
+- 동시 요청 2개, 요청당 제한 시간 15초(상세 요청 기준).
+- `.env`는 백엔드(`app.js`)와 같은 로더(`config/env.js`)로, 다른 모듈을 불러오기 전에 읽는다.
 
 서버 담당자가 배포 코드/DB/TMDB 키를 확인한 뒤 위 명령을 실행하고 서버를 재시작한다. 환경변수만 추가하면 파일이 자동 생성되는 것은 아니다. 명령은 DB를 읽고 앱 TMDB 클라이언트로 원어/제작국가만 추려 저장한다. DB 쓰기와 OpenAI 호출은 없다. 실패하면 이전 정상 파일을 유지한다. 새 작품 추가 또는 국가 정보 변경 시 재생성+재시작한다. 파일은 `recommendation/output` 아래에 두어 Git에서 제외한다.
 

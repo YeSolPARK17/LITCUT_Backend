@@ -40,7 +40,7 @@ test('offline origin preparation reuses app TMDB client format; no OpenAI, score
   let args;
   const result=await prepareOrigins([{contentType:'MOVIE',tmdbId:'10'}],async input=>{args=input;
     return {source:'TMDB_CACHE',content:{contentId:10,contentType:'MOVIE',originalLanguage:'ko',productionCountries:[{iso_3166_1:'KR'}]}};});
-  assert.deepEqual(args,{contentId:'10',contentType:'MOVIE'});assert.equal(result.contents[0].originalLanguage,'ko');
+  assert.deepEqual(args,{contentId:'10',contentType:'MOVIE',timeoutMs:15000});assert.equal(result.contents[0].originalLanguage,'ko');
   await assert.rejects(()=>prepareOrigins([{contentType:'DRAMA',tmdbId:'10'}],async()=>({source:'TMDB',content:{contentId:10,contentType:'MOVIE'}})),/MISMATCH/);
 });
 test('country lookup parameterizes IDs and preserves BIGINT strings',async()=>{
@@ -70,7 +70,35 @@ test('origin batch: 404 is unknown origin, 429 waits and retries, other TMDB fai
   const unauthorized=await stop(Object.assign(Error('TMDB request failed: 401 {"status_message":"Invalid API key: secret"}'),{status:401}));
   assert.deepEqual([unauthorized.originStage,unauthorized.originCode,unauthorized.work],['TMDB','TMDB_HTTP_401','MOVIE:1']);
   assert(!unauthorized.message.includes('secret'));
-  assert.equal((await stop(Object.assign(Error('429'),{status:429}))).originCode,'TMDB_HTTP_429');
-  assert.equal((await stop(Object.assign(TypeError('fetch failed'),{cause:{code:'ENOTFOUND'}}))).originCode,'NETWORK_ENOTFOUND');
+  // One work that keeps failing is 100% of the batch: no file.
+  const busy=await stop(Object.assign(Error('429'),{status:429}));
+  assert.deepEqual([busy.originCode,busy.failed,busy.total,busy.failureCodes],['TOO_MANY_FAILURES',1,1,{TMDB_HTTP_429:1}]);
+  assert.equal((await stop(Object.assign(TypeError('fetch failed'),{cause:{code:'ENOTFOUND'}}))).failureCodes.NETWORK_ENOTFOUND,1);
   assert.equal(tmdbCode(Error('TMDB_API_KEY is not configured.')),'TMDB_KEY_MISSING');
+});
+test('origin batch: transient network/5xx errors back off and retry 3 times, then the work is unknown; >5% failures stop',async()=>{
+  const {prepareOrigins}=require('../scripts/prepare-chat-origins');
+  const ok=(id,type)=>({source:'TMDB',content:{contentId:Number(id),contentType:type,originalLanguage:'ko',productionCountries:[{iso_3166_1:'KR'}]}});
+  const works=Array.from({length:40},(_,i)=>({contentType:'MOVIE',tmdbId:String(i+1)}));
+  const attempts=new Map();const waits=[];const failed=[];const timeouts=new Set();
+  const flaky=async({contentId,contentType,timeoutMs})=>{
+    timeouts.add(timeoutMs);const n=(attempts.get(contentId)||0)+1;attempts.set(contentId,n);
+    if(contentId==='5'&&n<3)throw Object.assign(TypeError('fetch failed'),{cause:{code:'ETIMEDOUT'}});
+    if(contentId==='6'&&n<2)throw Object.assign(Error('TMDB request failed: 502'),{status:502});
+    if(contentId==='7')throw Object.assign(TypeError('fetch failed'),{cause:{code:'ECONNRESET'}});
+    return ok(contentId,contentType);
+  };
+  const result=await prepareOrigins(works,flaky,{sleep:async ms=>{waits.push(ms);},onFailure:(c,code)=>failed.push([c.tmdbId,code])});
+  assert.deepEqual([...timeouts],[15000]);
+  assert.deepEqual([attempts.get('5'),attempts.get('6'),attempts.get('7')],[3,2,4]);
+  assert.deepEqual(failed,[['7','NETWORK_ECONNRESET']]);
+  assert.deepEqual(result.contents[6],{contentType:'MOVIE',tmdbId:'7',originalLanguage:null,countryCodes:[]});
+  assert.equal(result.contents[4].originalLanguage,'ko');
+  assert.deepEqual(waits.sort((a,b)=>a-b),[1000,1000,1000,2000,2000,4000]); // work 5: 1s,2s; work 6: 1s; work 7: 1s,2s,4s
+  // 3 of 40 failing (7.5%) is over 5%.
+  const many=async({contentId,contentType})=>{if(['1','2','3'].includes(contentId))throw Object.assign(Error('500'),{status:500});return ok(contentId,contentType);};
+  await assert.rejects(()=>prepareOrigins(works,many,{sleep:async()=>{}}),e=>e.originCode==='TOO_MANY_FAILURES'&&e.failed===3&&e.total===40);
+  // 2 of 40 (5%) is allowed.
+  const two=async({contentId,contentType})=>{if(['1','2'].includes(contentId))throw Object.assign(Error('500'),{status:500});return ok(contentId,contentType);};
+  assert.equal((await prepareOrigins(works,two,{sleep:async()=>{}})).contents.length,40);
 });

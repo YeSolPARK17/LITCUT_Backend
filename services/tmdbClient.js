@@ -259,7 +259,8 @@ const toDetailContent = ({ mediaPath, detail, overview }) => {
   };
 };
 
-const getContentDetailsFromTmdb = async ({ contentId, contentType }) => {
+// timeoutMs (optional, batch scripts): one deadline for the detail request. App callers pass none.
+const getContentDetailsFromTmdb = async ({ contentId, contentType, timeoutMs }) => {
   const mediaPath = mediaPathByContentType[contentType];
 
   if (!mediaPath) {
@@ -276,7 +277,7 @@ const getContentDetailsFromTmdb = async ({ contentId, contentType }) => {
     };
   }
 
-  const detail = await requestTmdb(`/${mediaPath}/${contentId}`);
+  const detail = await requestTmdb(`/${mediaPath}/${contentId}`, {}, { timeoutMs });
   const overview = await resolveOverview({ mediaPath, contentId, contentType, detail });
   const content = toDetailContent({ mediaPath, detail, overview });
 
