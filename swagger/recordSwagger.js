@@ -407,15 +407,15 @@ const recordSwaggerSpec = {
       },
       OverallReview: {
         required: true,
-        content: { 'application/json': { schema: { type: 'object', required: ['userId', 'reviewText'], properties: { userId: { type: 'integer', example: 1 }, reviewText: { type: 'string', example: '전체적으로 좋았다.' }, emotionIds: { type: 'array', items: { type: 'integer', minimum: 1 }, uniqueItems: true, example: [1, 3], description: '선택 필드. 감정을 선택하지 않으면 생략하거나 []를 보냅니다.' } } } } },
+        content: { 'application/json': { schema: { type: 'object', required: ['userId'], description: 'reviewText와 emotionIds 중 하나 이상 필요. reviewText를 생략하거나 ""로 보내면 빈 문자열로 저장합니다.', properties: { userId: { type: 'integer', example: 1 }, reviewText: { type: 'string', example: '전체적으로 좋았다.' }, emotionIds: { type: 'array', items: { type: 'integer', minimum: 1 }, uniqueItems: true, example: [1, 3], description: '선택 필드. 감정을 선택하지 않으면 생략하거나 []를 보냅니다.' } } } } },
       },
       OverallReviewPatch: {
         required: true,
-        content: { 'application/json': { schema: { type: 'object', required: ['reviewText'], description: 'emotionIds를 생략하면 기존 감정을 유지하고 []를 보내면 모두 해제합니다.', properties: { reviewText: { type: 'string', example: '수정된 총평' }, emotionIds: { type: 'array', items: { type: 'integer', minimum: 1 }, uniqueItems: true, example: [2] } } } } },
+        content: { 'application/json': { schema: { type: 'object', description: 'reviewText를 생략하면 기존 텍스트를 유지하고 ""를 보내면 비웁니다. 수정 후 텍스트와 감정이 모두 비면 400입니다. emotionIds를 생략하면 기존 감정을 유지하고 []를 보내면 모두 해제합니다.', properties: { reviewText: { type: 'string', example: '수정된 총평' }, emotionIds: { type: 'array', items: { type: 'integer', minimum: 1 }, uniqueItems: true, example: [2] } } } } },
       },
       EpisodeRecord: {
         required: true,
-        content: { 'application/json': { schema: { type: 'object', required: ['userId', 'episodeNumber', 'reviewText'], properties: { userId: { type: 'integer', example: 1 }, episodeNumber: { type: 'integer', example: 1 }, reviewText: { type: 'string', example: '1화 리뷰' }, emotionIds: { type: 'array', items: { type: 'integer' }, example: [1, 3] } } } } },
+        content: { 'application/json': { schema: { type: 'object', required: ['userId', 'episodeNumber'], description: 'reviewText와 emotionIds 중 하나 이상 필요. reviewText를 생략하거나 ""로 보내면 빈 문자열로 저장합니다.', properties: { userId: { type: 'integer', example: 1 }, episodeNumber: { type: 'integer', example: 1 }, reviewText: { type: 'string', example: '1화 리뷰' }, emotionIds: { type: 'array', items: { type: 'integer' }, example: [1, 3] } } } } },
       },
       EpisodeRecordPatch: {
         required: true,

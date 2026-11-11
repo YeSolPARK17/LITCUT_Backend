@@ -13095,9 +13095,7 @@
           "application/json": {
             "schema": {
               "type": "object",
-              "required": [
-                "reviewText"
-              ],
+              "required": [],
               "properties": {
                 "reviewText": {
                   "type": "string",
@@ -13128,10 +13126,7 @@
           "application/json": {
             "schema": {
               "type": "object",
-              "required": [
-                "reviewText"
-              ],
-              "description": "emotionIds를 생략하면 기존 감정을 유지하고, 빈 배열을 보내면 전체 해제합니다.",
+              "description": "reviewText를 생략하면 기존 텍스트를 유지하고 \"\"를 보내면 비웁니다(텍스트와 감정이 모두 비면 400). emotionIds를 생략하면 기존 감정을 유지하고, 빈 배열을 보내면 전체 해제합니다.",
               "properties": {
                 "reviewText": {
                   "type": "string",
@@ -13162,8 +13157,7 @@
             "schema": {
               "type": "object",
               "required": [
-                "episodeNumber",
-                "reviewText"
+                "episodeNumber"
               ],
               "properties": {
                 "episodeNumber": {

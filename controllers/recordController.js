@@ -27,6 +27,17 @@ const toNonNegativeInteger = (value, fallback) => {
 
 const isBlank = (value) => value === undefined || value === null || value === '';
 const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+// Overall/episode text is optional since the app made the emotion required (app PR #36, 2026-11-11).
+// A record still needs text or at least one emotion. Missing/null text is stored as '' (never NULL:
+// the app's response models declare reviewText as a non-null String).
+const RECORD_CONTENT_REQUIRED = 'reviewText or emotionIds is required.';
+const readOptionalText = (body, key) => {
+  const present = hasOwn(body, key);
+  if (!present || body[key] === null) return { present, value: '' };
+  if (typeof body[key] !== 'string') return { present, invalid: true };
+  return { present, value: body[key] };
+};
+const hasText = (value) => typeof value === 'string' && value.trim() !== '';
 const CONTENT_RECORD_PREVIEW_LIMIT = 5;
 const parseEmotionIds = (value) => {
   if (!Array.isArray(value) || value.some((id) => !Number.isSafeInteger(id) || id < 1) || new Set(value).size !== value.length) {
@@ -340,7 +351,7 @@ const getContentRecords = async (req, res) => {
         er.user_id AS userId,
         er.content_id AS contentId,
         er.episode_number AS episodeNumber,
-        er.review_text AS reviewText,
+        COALESCE(er.review_text, '') AS reviewText,
         er.created_at AS createdAt,
         er.updated_at AS updatedAt,
         GROUP_CONCAT(ere.emotion_id ORDER BY ere.emotion_id SEPARATOR ',') AS emotionIds
@@ -797,20 +808,26 @@ const createOverallReview = async (req, res) => {
   const userId = getCurrentUserId(req,res);
   if (userId === null) return;
   const contentId = toPositiveInteger(req.params.contentId);
-  const { reviewText } = req.body;
-  const emotionIds = req.body.emotionIds === undefined ? [] : parseEmotionIds(req.body.emotionIds);
+  const body = req.body || {};
+  const text = readOptionalText(body, 'reviewText');
+  const emotionIds = body.emotionIds === undefined || body.emotionIds === null ? [] : parseEmotionIds(body.emotionIds);
 
   if (!validateContentId(res, contentId)) {
     return;
   }
 
-  if (isBlank(reviewText)) {
-    return errorResponse(res, 400, 'INVALID_REQUEST', 'reviewText is required.');
+  if (text.invalid) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', 'reviewText must be a string.');
   }
 
   if (emotionIds === null) {
     return errorResponse(res, 400, 'INVALID_REQUEST', 'emotionIds must be an array of unique positive integer IDs.');
   }
+
+  if (!hasText(text.value) && emotionIds.length === 0) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', RECORD_CONTENT_REQUIRED);
+  }
+  const reviewText = text.value;
 
   let connection;
   try {
@@ -918,20 +935,26 @@ const updateOverallReview = async (req, res) => {
   const userId = getCurrentUserId(req,res);
   if (userId === null) return;
   const overallReviewId = toPositiveInteger(req.params.overallReviewId);
-  const { reviewText } = req.body;
-  const hasEmotionIds = hasOwn(req.body, 'emotionIds');
-  const emotionIds = hasEmotionIds ? parseEmotionIds(req.body.emotionIds) : null;
+  const body = req.body || {};
+  const text = readOptionalText(body, 'reviewText');
+  const hasEmotionIds = hasOwn(body, 'emotionIds');
+  const emotionIds = hasEmotionIds ? parseEmotionIds(body.emotionIds) : null;
 
   if (!validateRecordId(res, 'overallReviewId', overallReviewId)) {
     return;
   }
 
-  if (isBlank(reviewText)) {
-    return errorResponse(res, 400, 'INVALID_REQUEST', 'reviewText is required.');
+  if (text.invalid) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', 'reviewText must be a string.');
   }
 
   if (hasEmotionIds && emotionIds === null) {
     return errorResponse(res, 400, 'INVALID_REQUEST', 'emotionIds must be an array of unique positive integer IDs.');
+  }
+
+  // Omitted reviewText keeps the stored text.
+  if (!text.present && !hasEmotionIds) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', 'At least one field is required.');
   }
 
   let connection;
@@ -940,7 +963,10 @@ const updateOverallReview = async (req, res) => {
     await connection.beginTransaction();
 
     const [[ownedReview]] = await connection.execute(
-      `SELECT overall_review_id FROM overall_review
+      `SELECT overall_review_id, review_text,
+          (SELECT COUNT(*) FROM overall_review_emotion ore
+            WHERE ore.overall_review_id = overall_review.overall_review_id) AS emotion_count
+        FROM overall_review
         WHERE overall_review_id = ? AND user_id = ? AND deleted_at IS NULL
         FOR UPDATE`,
       [overallReviewId, userId],
@@ -950,15 +976,22 @@ const updateOverallReview = async (req, res) => {
       return errorResponse(res, 404, 'NOT_FOUND', 'Overall review was not found.');
     }
 
+    const finalText = text.present ? text.value : ownedReview.review_text;
+    const finalEmotionCount = hasEmotionIds ? emotionIds.length : Number(ownedReview.emotion_count || 0);
+    if (!hasText(finalText) && finalEmotionCount === 0) {
+      await connection.rollback();
+      return errorResponse(res, 400, 'INVALID_REQUEST', RECORD_CONTENT_REQUIRED);
+    }
+
     if (hasEmotionIds && !(await validateEmotionIds(connection, emotionIds))) {
       await connection.rollback();
       return errorResponse(res, 400, 'INVALID_EMOTION_IDS', 'One or more emotionIds are invalid.');
     }
 
     const [result] = await connection.execute(
-      `UPDATE overall_review SET review_text = ?, updated_at = CURRENT_TIMESTAMP
+      `UPDATE overall_review SET ${text.present ? 'review_text = ?, ' : ''}updated_at = CURRENT_TIMESTAMP
         WHERE overall_review_id = ? AND user_id = ? AND deleted_at IS NULL`,
-      [reviewText, overallReviewId, userId],
+      [...(text.present ? [text.value] : []), overallReviewId, userId],
     );
     if (result.affectedRows === 0) {
       await connection.rollback();
@@ -991,19 +1024,31 @@ const createEpisodeRecord = async (req, res) => {
   const userId = getCurrentUserId(req,res);
   if (userId === null) return;
   const contentId = toPositiveInteger(req.params.contentId);
-  const {
-    episodeNumber,
-    reviewText,
-    emotionIds,
-  } = req.body;
+  const body = req.body || {};
+  const { episodeNumber } = body;
+  const text = readOptionalText(body, 'reviewText');
+  const emotionIds = body.emotionIds === undefined || body.emotionIds === null ? [] : parseEmotionIds(body.emotionIds);
 
   if (!validateContentId(res, contentId)) {
     return;
   }
 
-  if (!toPositiveInteger(episodeNumber) || isBlank(reviewText)) {
-    return errorResponse(res, 400, 'INVALID_REQUEST', 'episodeNumber and reviewText are required.');
+  if (!toPositiveInteger(episodeNumber)) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', 'episodeNumber must be an integer greater than or equal to 1.');
   }
+
+  if (text.invalid) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', 'reviewText must be a string.');
+  }
+
+  if (emotionIds === null) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', 'emotionIds must be an array of unique positive integer IDs.');
+  }
+
+  if (!hasText(text.value) && emotionIds.length === 0) {
+    return errorResponse(res, 400, 'INVALID_REQUEST', RECORD_CONTENT_REQUIRED);
+  }
+  const reviewText = text.value;
 
   let connection;
   try {
@@ -1023,7 +1068,7 @@ const createEpisodeRecord = async (req, res) => {
       [userId, contentId, Number(episodeNumber), reviewText],
     );
 
-    if (Array.isArray(emotionIds) && emotionIds.length > 0) {
+    if (emotionIds.length > 0) {
       const values = emotionIds.map((emotionId) => [result.insertId, emotionId]);
       await connection.query(
         'INSERT INTO episode_record_emotion (episode_record_id, emotion_id) VALUES ?',
@@ -1082,7 +1127,7 @@ const getEpisodeRecords = async (req, res) => {
         er.user_id AS userId,
         er.content_id AS contentId,
         er.episode_number AS episodeNumber,
-        er.review_text AS reviewText,
+        COALESCE(er.review_text, '') AS reviewText,
         er.created_at AS createdAt,
         er.updated_at AS updatedAt,
         GROUP_CONCAT(ere.emotion_id ORDER BY ere.emotion_id SEPARATOR ',') AS emotionIds
@@ -1144,13 +1189,14 @@ const updateEpisodeRecord = async (req, res) => {
     params.push(parsedEpisodeNumber);
   }
 
-  if (hasOwn(req.body, 'reviewText')) {
-    if (isBlank(req.body.reviewText)) {
-      return errorResponse(res, 400, 'INVALID_REQUEST', 'reviewText must not be blank.');
+  const text = readOptionalText(req.body, 'reviewText');
+  if (text.present) {
+    if (text.invalid) {
+      return errorResponse(res, 400, 'INVALID_REQUEST', 'reviewText must be a string.');
     }
 
     updates.push('review_text = ?');
-    params.push(req.body.reviewText);
+    params.push(text.value);
   }
 
   if (hasOwn(req.body, 'emotionIds') && !Array.isArray(req.body.emotionIds)) {
@@ -1168,12 +1214,21 @@ const updateEpisodeRecord = async (req, res) => {
 
     // Lock the parent before any emotion mutation; missing/foreign/deleted all 404.
     const [[owned]] = await connection.execute(
-      'SELECT episode_record_id FROM episode_record WHERE episode_record_id = ? AND user_id = ? AND deleted_at IS NULL FOR UPDATE',
+      `SELECT episode_record_id, review_text,
+          (SELECT COUNT(*) FROM episode_record_emotion ere WHERE ere.episode_record_id = episode_record.episode_record_id) AS emotion_count
+        FROM episode_record WHERE episode_record_id = ? AND user_id = ? AND deleted_at IS NULL FOR UPDATE`,
       [episodeRecordId,userId],
     );
     if (!owned) {
       await connection.rollback();
       return errorResponse(res,404,'NOT_FOUND','Episode record was not found.');
+    }
+
+    const finalText = text.present ? text.value : owned.review_text;
+    const finalEmotionCount = hasOwn(req.body, 'emotionIds') ? req.body.emotionIds.length : Number(owned.emotion_count || 0);
+    if (!hasText(finalText) && finalEmotionCount === 0) {
+      await connection.rollback();
+      return errorResponse(res, 400, 'INVALID_REQUEST', RECORD_CONTENT_REQUIRED);
     }
 
     const [result] = await connection.execute(
@@ -1550,7 +1605,7 @@ const getSceneRecord = ownedRecord({table:'scene_record',id:'scene_record_id',pa
   fields:'r.episode_number AS episodeNumber, r.scene_title AS sceneTitle, r.scene_time AS sceneTime, r.scene_end_time AS sceneEndTime, r.image_url AS imageUrl, r.one_line_review AS oneLineReview, r.display_order AS displayOrder'});
 const getOverallReview = ownedRecord({table:'overall_review',id:'overall_review_id',param:'overallReviewId',overallEmotions:true,fields:'r.review_text AS reviewText'});
 const getEpisodeRecord = ownedRecord({table:'episode_record',id:'episode_record_id',param:'episodeRecordId',emotions:true,
-  fields:'r.episode_number AS episodeNumber, r.review_text AS reviewText, GROUP_CONCAT(DISTINCT ere.emotion_id ORDER BY ere.emotion_id) AS emotionIds'});
+  fields:"r.episode_number AS episodeNumber, COALESCE(r.review_text, '') AS reviewText, GROUP_CONCAT(DISTINCT ere.emotion_id ORDER BY ere.emotion_id) AS emotionIds"});
 
 module.exports = {
   getSceneRecord,

@@ -515,7 +515,9 @@ POST /api/contents/{contentId}/overall-reviews
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |
 | `userId` | number | Yes | User DB ID. |
-| `reviewText` | string | Yes | Overall review text. |
+| `reviewText` | string | No | Overall review text. Omit or send `""` when only an emotion is chosen. |
+
+> 2026-11-11 (앱 PR #36): 총평·회차 기록의 텍스트는 선택 입력이다. `reviewText`를 생략하거나 `null`/`""`로 보내면 빈 문자열(`""`)로 저장하고 응답도 `""`로 준다(`null`로 주지 않음). 텍스트와 `emotionIds`가 모두 비면 `400 INVALID_REQUEST` (`reviewText or emotionIds is required.`). 문자열이 아닌 `reviewText`는 400.
 | `emotionIds` | number[] | No | Overall review emotion IDs. Omit or send `[]` for no emotions. |
 
 ### Request Example
@@ -558,7 +560,7 @@ Response:
 PATCH /api/overall-reviews/{overallReviewId}
 ```
 
-`reviewText` remains required. Omitting `emotionIds` preserves current emotions; sending `emotionIds: []` removes all emotions.
+Omitting `reviewText` keeps the stored text; `""` clears it. The result must still have text or at least one emotion. Omitting `emotionIds` preserves current emotions; sending `emotionIds: []` removes all emotions.
 
 ```json
 {
@@ -620,7 +622,7 @@ PATCH /api/overall-reviews/{overallReviewId}
 
 | Name | Type | Required | Description |
 | --- | --- | --- | --- |
-| `reviewText` | string | Yes | Updated overall review text. |
+| `reviewText` | string | No | Updated overall review text. `""` clears it; omit to keep it. |
 
 ### Request Example
 
@@ -693,7 +695,9 @@ POST /api/contents/{contentId}/episode-records
 | --- | --- | --- | --- | --- |
 | `userId` | number | Yes | No | User DB ID. |
 | `episodeNumber` | number | Yes | No | Episode number. |
-| `reviewText` | string | Yes | No | Episode review text. |
+| `reviewText` | string | No | Yes | Episode review text. Omit, `null` or `""` is stored as `""`. Text or `emotionIds` is required. |
+
+> 2026-11-11 (앱 PR #36): 총평·회차 기록의 텍스트는 선택 입력이다. `reviewText`를 생략하거나 `null`/`""`로 보내면 빈 문자열(`""`)로 저장하고 응답도 `""`로 준다(`null`로 주지 않음). 텍스트와 `emotionIds`가 모두 비면 `400 INVALID_REQUEST` (`reviewText or emotionIds is required.`). 문자열이 아닌 `reviewText`는 400.
 | `emotionIds` | number[] | No | No | Emotion IDs to connect to the record. |
 
 ### Request Example
@@ -783,7 +787,7 @@ Send `emotionIds: []` to remove all emotion mappings without changing the review
 | Name | Type | Description |
 | --- | --- | --- |
 | `episodeNumber` | number | Updated episode number. |
-| `reviewText` | string | Updated episode review text. |
+| `reviewText` | string | Updated episode review text. `""` clears it (the record must keep text or an emotion). |
 | `emotionIds` | number[] | Replacement emotion ID list. Use `[]` to remove all emotions. |
 
 ### Request Example

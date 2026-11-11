@@ -23,16 +23,19 @@ function fixture() {
       state.emotions.set(id, []);
       return [{ insertId: id, affectedRows: 1 }];
     }
-    if (/SELECT overall_review_id FROM overall_review/.test(sql)) {
+    if (/SELECT overall_review_id, review_text,[\s\S]*FOR UPDATE/.test(sql)) {
       const [id, userId] = params;
       const row = state.reviews.get(id);
-      return [row && row.userId === userId ? [{ overall_review_id: id }] : []];
+      return [row && row.userId === userId
+        ? [{ overall_review_id: id, review_text: row.reviewText, emotion_count: state.emotions.get(id).length }] : []];
     }
-    if (/UPDATE overall_review SET review_text/.test(sql)) {
-      const [reviewText, id, userId] = params;
+    if (/UPDATE overall_review SET/.test(sql)) {
+      // reviewText is optional on update (omitted = keep).
+      const hasText = /review_text = \?/.test(sql);
+      const [reviewText, id, userId] = hasText ? params : [undefined, ...params];
       const row = state.reviews.get(id);
       if (!row || row.userId !== userId) return [{ affectedRows: 0 }];
-      row.reviewText = reviewText;
+      if (hasText) row.reviewText = reviewText;
       return [{ affectedRows: 1 }];
     }
     if (/DELETE FROM overall_review_emotion/.test(sql)) {

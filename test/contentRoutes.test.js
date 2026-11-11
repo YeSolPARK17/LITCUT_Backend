@@ -675,7 +675,7 @@ test('OpenAPI JSON 문서를 제공한다', async () => {
   assert.ok(response.body.paths['/api/overall-reviews/{overallReviewId}'].get);
   assert.deepEqual(
     response.body.components.requestBodies.OverallReviewPatch.content['application/json'].schema.required,
-    ['reviewText'],
+    undefined, // app PR #36: text is optional; omitted reviewText keeps the stored text
   );
 });
 

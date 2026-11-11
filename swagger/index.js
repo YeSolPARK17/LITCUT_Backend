@@ -1102,7 +1102,7 @@ const swaggerSpec = {
           'application/json': {
             schema: {
               type: 'object',
-              required: ['userId', 'reviewText'],
+              required: ['userId'],
               properties: {
                 userId: { type: 'integer', example: 1, description: '사용자 ID' },
                 reviewText: { type: 'string', example: '전체적으로 인상적인 작품이었습니다.', description: '총평 내용' },
@@ -1118,8 +1118,7 @@ const swaggerSpec = {
           'application/json': {
             schema: {
               type: 'object',
-              required: ['reviewText'],
-              description: 'emotionIds를 생략하면 기존 감정을 유지하고, 빈 배열을 보내면 전체 해제합니다.',
+              description: 'reviewText를 생략하면 기존 텍스트를 유지하고 ""를 보내면 비웁니다(텍스트와 감정이 모두 비면 400). emotionIds를 생략하면 기존 감정을 유지하고, 빈 배열을 보내면 전체 해제합니다.',
               properties: {
                 reviewText: { type: 'string', example: '수정된 총평 내용입니다.', description: '수정할 총평 내용' },
                 emotionIds: { type: 'array', items: { type: 'integer', minimum: 1 }, uniqueItems: true, example: [2], description: '교체할 감정 ID 목록' },
@@ -1134,7 +1133,7 @@ const swaggerSpec = {
           'application/json': {
             schema: {
               type: 'object',
-              required: ['userId', 'episodeNumber', 'reviewText'],
+              required: ['userId', 'episodeNumber'],
               properties: {
                 userId: { type: 'integer', example: 1, description: '사용자 ID' },
                 episodeNumber: { type: 'integer', example: 3, description: '회차 번호' },
