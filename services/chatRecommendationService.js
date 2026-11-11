@@ -33,6 +33,7 @@ const HANGUL = /[가-힣]/u;
 const isPresentable = item => item.overview.trim() !== '' && HANGUL.test(item.title);
 // TMDB vote count that marks a work as known (when content.vote_count exists).
 const MIN_VOTES = 20;
+const POPULAR_POOL = 200;
 const voteTier = currentSchema => currentSchema.hasColumn('content','vote_count') ? `(COALESCE(c.vote_count,0)>=${MIN_VOTES}) DESC,` : '';
 // Chat's own stored/popular queries: they read overview (needed by isPresentable) and rank the
 // popular fallback by TMDB votes/popularity instead of in-app watch counts (home keeps its own).
@@ -157,7 +158,8 @@ const createChatRecommendationService = ({repository,db=pool,clock=Date.now,birt
       try{stored=await repository.getRecommendedContents({userId,contentType,limit:30});}
       catch(error){if(!['ER_NO_SUCH_TABLE','ER_BAD_FIELD_ERROR'].includes(error.code))throw error;stored=[];}
       add(stored,'STORED_RECOMMENDATION');
-      if(countType()<limit) add(await repository.getPopularContents({contentType,limit:60}),'POPULAR_FALLBACK');
+      // A wide pool: TMDB-popular top rows are mostly foreign, so Korean-first (origin policy) needs room to pick from.
+      if(countType()<limit) add(await repository.getPopularContents({contentType,limit:POPULAR_POOL}),'POPULAR_FALLBACK');
     }
     // Order: theme mentions in title/overview -> Korean works (origin policy, inside each theme tier)
     // -> candidate source -> works linked to a known domestic OTT (OTT never filters unless asked for).

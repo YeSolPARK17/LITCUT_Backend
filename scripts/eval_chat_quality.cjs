@@ -25,6 +25,10 @@ const QUESTIONS = [
     fixture: { contentType: 'ANY', genres: ['로맨스'], keywords: [] } },
   { text: '오늘 날씨 어때?', kind: 'OFF_TOPIC',
     fixture: { contentType: 'ANY', genres: [], keywords: [] } },
+  { text: '비 오는 날 볼 영화', kind: 'SITUATION', expectType: 'MOVIE', avoid: ['horror'],
+    fixture: { contentType: 'MOVIE', genres: [], keywords: [], situations: ['RAINY'] } },
+  { text: '친구랑 여행 중에 볼 영화', kind: 'SITUATION', expectType: 'MOVIE', avoid: ['horror'],
+    fixture: { contentType: 'MOVIE', genres: [], keywords: [], situations: ['FRIENDS', 'TRAVEL'] } },
 ];
 // Wording that admits the work does not fit the request (problem 4).
 const MISFIT = /맞지\s?않|어울리지\s?않|부합하지\s?않|거리가\s?(?:있|멀)|다르지만|아니지만|관련이\s?없|맞진\s?않/u;
@@ -91,6 +95,19 @@ function replyFlags(question, reply, items) {
   }
   if (hasForeignScript(reply, items.map(i => i.title))) flags.push('reply외국문자');
   return flags;
+}
+
+// One genre (other than Drama and the genres the question asks for) on more than half of the cards.
+function genreSkew(question, items) {
+  const { canonicalGenre } = require('../services/chatGenres');
+  const counts = {};
+  for (const item of items) {
+    for (const g of new Set(String(item.genres || '').split(/[,|/]/).map(x => x.trim()).filter(Boolean).map(canonicalGenre))) {
+      if (g === 'drama' || g === question.expectGenre) continue;
+      counts[g] = (counts[g] || 0) + 1;
+    }
+  }
+  return Object.entries(counts).filter(([, n]) => n > items.length / 2).map(([g, n]) => `장르쏠림:${g}×${n}`);
 }
 
 // East Asian characters take two terminal columns.
@@ -177,15 +194,19 @@ async function main() {
       require('../repositories/homeRepository').getAnimationGenreIds()]);
     context = { animationAllowed: preferences.genreIds.some(id => animationIds.map(String).includes(String(id))) };
   } catch { context = {}; }
-  // Age ratings of the shown cards, from the same origins file the server reads (CHAT_TMDB_ORIGINS_PATH).
+  // Age ratings and Korean origin of the shown cards, from the same origins file the server reads.
   let ratingsOf = async () => new Map();
+  let koreanOf = async () => null;
   try {
     const { createChatOrigins, createChatOriginRepository } = require('../services/chatOrigins');
     const metadata = await createChatOrigins({ env }).get();
     if (metadata.size) {
       const refsRepository = createChatOriginRepository();
-      ratingsOf = async ids => new Map((await refsRepository.getContentRefsByIds(ids))
-        .map(r => [String(r.content_id), metadata.get(`${r.content_type}:${r.tmdb_id}`)?.ageRating ?? null]));
+      const originsOf = async ids => new Map((await refsRepository.getContentRefsByIds(ids))
+        .map(r => [String(r.content_id), metadata.get(`${r.content_type}:${r.tmdb_id}`) || {}]));
+      ratingsOf = async ids => new Map([...(await originsOf(ids))].map(([id, o]) => [id, o.ageRating ?? null]));
+      const { isKorean } = require('../services/chatRanking');
+      koreanOf = async ids => [...(await originsOf(ids)).values()].filter(o => isKorean(o)).length;
     }
   } catch { /* no origins file: no rating check */ }
 
@@ -200,15 +221,18 @@ async function main() {
         const ratings = out.recommendations.length ? await ratingsOf(out.recommendations.map(i => i.contentId)) : new Map();
         const items = out.recommendations.map(i => ({ ...i, flags: flagsFor(question, i, { ...context, ratings }) }));
         console.log(`intent(${intentSource}): ${JSON.stringify(out.intent)}`);
-        const rFlags = noAi ? [] : replyFlags(question, out.reply, out.recommendations);
+        const rFlags = [...(noAi ? [] : replyFlags(question, out.reply, out.recommendations)), ...genreSkew(question, out.recommendations)];
+        const korean = out.recommendations.length ? await koreanOf(out.recommendations.map(i => i.contentId)) : null;
         if (!noAi) console.log(`reply: ${fit(out.reply, 100).trim()}${rFlags.length ? `  [경고: ${rFlags.join(',')}]` : ''}`);
+        if (korean !== null) console.log(`한국 작품 ${korean}/${items.length}`);
+        if (rFlags.length && noAi) console.log(`경고: ${rFlags.join(',')}`);
         if (!items.length) console.log('추천 0건');
         else table(items.map((i, n) => [n + 1, i.title, i.contentType === 'MOVIE' ? '영화' : '드라마', i.genres, i.source,
           i.ottProviders.length ? `Y(${i.ottProviders.length})` : 'N', noAi ? '-' : i.reason, i.flags.join(',') || '-']),
         [['#', 2], ['제목', 24], ['유형', 6], ['장르', 22], ['source', 21], ['OTT', 5], ['reason 앞부분', 40], ['경고', 28]]);
         if (question.kind === 'OFF_TOPIC' && items.length) console.log('경고: 추천과 무관한 질문에 작품을 추천했어요.');
         results.push({ no: question.no, question: question.text, kind: question.kind, intentSource, intent: out.intent,
-          reply: noAi ? null : out.reply, replyFlags: rFlags, items: items.map(({ contentId, title, contentType, genres, source, ottProviders, overview, reason, flags }) => ({
+          reply: noAi ? null : out.reply, replyFlags: rFlags, koreanCount: korean, items: items.map(({ contentId, title, contentType, genres, source, ottProviders, overview, reason, flags }) => ({
             contentId, title, contentType, genres, source, ottCount: ottProviders.length,
             ottNames: ottProviders.map(p => p.name), hasOverview: Boolean(String(overview || '').trim()), reason: reason || null, flags })) });
       } catch (error) {
@@ -249,4 +273,4 @@ if (require.main === module) {
     process.exitCode = 1;
   });
 }
-module.exports = { QUESTIONS, estimateCalls, flagsFor, replyFlags, selectQuestions, sameItems };
+module.exports = { QUESTIONS, estimateCalls, flagsFor, replyFlags, genreSkew, selectQuestions, sameItems };

@@ -9,9 +9,9 @@ test('paid call estimate: intent + explanation, retry at most once, none without
 });
 
 test('fixed question list and --only selection', () => {
-  assert.equal(QUESTIONS.length, 7);
+  assert.equal(QUESTIONS.length, 9);
   assert.deepEqual(selectQuestions('3,4').map(q => q.text), ['우울해', '강아지별에 간 내 강아지가 보고싶어']);
-  assert.throws(() => selectQuestions('8'), /INVALID_ONLY/);
+  assert.throws(() => selectQuestions('10'), /INVALID_ONLY/);
 });
 
 test('flags catch the reported problems', () => {
@@ -56,4 +56,11 @@ test('19-rated cards are flagged from the origins ratings', () => {
   assert.ok(flagsFor(QUESTIONS[5], card, { ratings: new Map([['9', '19']]) }).includes('19등급'));
   assert.ok(!flagsFor(QUESTIONS[5], card, { ratings: new Map([['9', '15']]) }).includes('19등급'));
   assert.ok(!flagsFor(QUESTIONS[5], card).includes('19등급'));
+});
+
+test('genre skew is flagged when one genre (not drama, not the asked genre) is on more than half of the cards', () => {
+  const { genreSkew } = require('../scripts/eval_chat_quality.cjs');
+  const cards = ['애니메이션, 가족', '애니메이션, 코미디', '애니메이션', '로맨스', '휴먼·드라마'].map(genres => ({ genres }));
+  assert.deepEqual(genreSkew(QUESTIONS[7], cards), ['장르쏠림:animation×3']);
+  assert.deepEqual(genreSkew(QUESTIONS[7], cards.slice(1)), []);
 });

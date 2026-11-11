@@ -8,7 +8,7 @@ const { normalizeIntent } = require('../services/chatIntent');
 const user = '26';
 const intent = { contentType: 'MOVIE', genres: [], keywords: [], excludeGenres: [], ott: 'NONE' };
 const row = (id, title, overview = `${title} 줄거리`) => ({ content_id: String(id), title, content_type: 'MOVIE', genres: '코미디', overview });
-const base = { readRows: async () => [], env: {}, excludedIds: async () => [], genreCandidates: async () => [],
+const base = { birthDateFor: async () => '1990-01-01', readRows: async () => [], env: {}, excludedIds: async () => [], genreCandidates: async () => [],
   overviewsFor: async () => new Map(), onboarding: { getOnboardingPreferences: async () => ({ genreIds: [] }) },
   genreRepository: { getAnimationGenreIds: async () => [] }, originPolicy: { order: async (items, { limit }) => items.slice(0, limit) } };
 
@@ -41,7 +41,7 @@ test('chat stored/popular queries read overview; popular ranks by TMDB votes the
   const popular = queries.find(q => q.sql.includes("c.overview<>''"));
   assert.match(stored.sql, /c\.overview/);
   assert.match(popular.sql, /ORDER BY \(COALESCE\(c\.vote_count,0\)>=20\) DESC,c\.popularity DESC,c\.vote_average DESC/);
-  assert.deepEqual(popular.params, ['MOVIE', 60]);
+  assert.deepEqual(popular.params, ['MOVIE', 200]);
 });
 
 test('empty ott_icon_url falls back to the provider config logo; unknown names stay null', async () => {
@@ -140,4 +140,37 @@ test('explicit adult requests are detected by the server, not the model', () => 
   const raw = { contentType: 'ANY', genres: ['로맨스'], keywords: [] };
   for (const message of ['청불 로맨스', '청소년 관람불가 영화', '19금 드라마', '성인 로맨스']) assert.equal(normalizeIntent(raw, message).adultRequested, true, message);
   assert.equal(normalizeIntent(raw, '넷플릭스에서 볼 로맨스').adultRequested, false);
+});
+
+test('viewing situations map to genres, plot themes and exclusions from config; they are never off-topic', () => {
+  const raw = extra => ({ contentType: 'MOVIE', genres: [], keywords: [], mood: 'NONE', excludeGenres: [], ott: 'NONE', offTopic: false, themes: [], situations: [], ...extra });
+  const rainy = normalizeIntent(raw({ situations: ['RAINY'] }), '비 오는 날 볼 영화');
+  assert.deepEqual(rainy.genres, ['로맨스', '휴먼·드라마']);
+  assert.ok(rainy.themes.includes('잔잔'));
+  const trip = normalizeIntent(raw({ situations: ['FRIENDS', 'TRAVEL'], offTopic: true }), '친구랑 여행 중에 볼 영화');
+  assert.deepEqual(trip.genres, ['코미디', '모험']);
+  assert.ok(trip.themes.includes('여행') && trip.themes.includes('우정'));
+  assert.deepEqual(trip.excludeGenres, ['공포']);
+  assert.equal(trip.offTopic, false);
+  // An explicit genre wins over the situation genres.
+  assert.deepEqual(normalizeIntent(raw({ situations: ['RAINY'], genres: ['공포'] }), '비 오는 날 공포영화').genres, ['공포']);
+  // Mood and situation genres combine.
+  assert.deepEqual(normalizeIntent(raw({ mood: 'DOWN', situations: ['RAINY'] }), '비 오는데 우울해').genres, ['코미디', '가족', '음악', '로맨스', '휴먼·드라마']);
+  assert.equal(normalizeIntent(raw({ situations: ['BEACH'] }), 'x'), null);
+  const { relaxedIntents } = require('../services/chatIntent');
+  assert.deepEqual(relaxedIntents(rainy).map(i => i.genres), [[]]);
+});
+
+test('popular fallback cards go through Korean-first ordering', async () => {
+  const { createChatOriginPolicy } = require('../services/chatOrigins');
+  const origin = new Map([['MOVIE:1', { originalLanguage: 'en', countryCodes: ['US'] }], ['MOVIE:2', { originalLanguage: 'ja', countryCodes: ['JP'] }],
+    ['MOVIE:3', { originalLanguage: 'ko', countryCodes: ['KR'] }]]);
+  const originPolicy = createChatOriginPolicy({ origins: { get: async () => origin },
+    repository: { getContentRefsByIds: async ids => ids.map(id => ({ content_id: id, content_type: 'MOVIE', tmdb_id: id })) } });
+  let asked;
+  const repo = createChatRecommendationService({ ...base, originPolicy, ottFor: async () => new Map(),
+    repository: { getRecommendedContents: async () => [], getPopularContents: async input => { asked = input; return [row(1, '미국 영화'), row(2, '일본 영화'), row(3, '한국 영화')]; } } });
+  const out = await repo.recommend({ userId: user, intent, limit: 2 });
+  assert.deepEqual(out.map(i => [i.contentId, i.source]), [['3', 'POPULAR_FALLBACK'], ['1', 'POPULAR_FALLBACK']]);
+  assert.equal(asked.limit, 200);
 });

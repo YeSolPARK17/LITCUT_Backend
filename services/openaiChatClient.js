@@ -1,7 +1,7 @@
 const { OpenAI } = require('openai');
 const { fail } = require('../utils/authError');
 const { logWarning } = require('../utils/logger');
-const { MOODS } = require('./chatIntent');
+const { MOODS, SITUATIONS } = require('./chatIntent');
 const { OTT_KEYS } = require('./chatOtt');
 
 // Provider values only when they look like identifiers, so free text can never reach the logs.
@@ -16,9 +16,9 @@ const describeProviderError = error => ({
   param:identifier(error?.param),errorClass:identifier(error?.constructor?.name),causeCode:causeCode(error),
 });
 const intentSchema = {
-  type:'object',additionalProperties:false,required:['contentType','genres','keywords','mood','excludeGenres','ott','offTopic','themes'],
+  type:'object',additionalProperties:false,required:['contentType','genres','keywords','mood','excludeGenres','ott','offTopic','themes','situations'],
   properties:{contentType:{type:'string',enum:['ANY','MOVIE','DRAMA']},genres:{type:'array',items:{type:'string'}},keywords:{type:'array',items:{type:'string'}},
-    mood:{type:'string',enum:MOODS},excludeGenres:{type:'array',items:{type:'string'}},ott:{type:'string',enum:OTT_KEYS},offTopic:{type:'boolean'},themes:{type:'array',items:{type:'string'}}},
+    mood:{type:'string',enum:MOODS},excludeGenres:{type:'array',items:{type:'string'}},ott:{type:'string',enum:OTT_KEYS},offTopic:{type:'boolean'},themes:{type:'array',items:{type:'string'}},situations:{type:'array',items:{type:'string',enum:SITUATIONS}}},
 };
 const explanationSchema = {
   type:'object',additionalProperties:false,required:['reply','reasons'],
@@ -28,6 +28,7 @@ const INTENT_INSTRUCTIONS = 'Extract movie/drama preferences. contentType: MOVIE
   + 'The word 드라마 alone means a TV series (contentType DRAMA), never the Drama genre. '
   + 'genres: only genres the user explicitly asks for or direct synonyms (웃긴=코미디, 무서운=공포, 설레는=로맨스), as Korean labels (Comedy=코미디, Drama=휴먼·드라마); never infer genres from a feeling. '
   + 'mood: DOWN (우울, 지침, 힘듦), BORED (심심, 지루), MISSING (그리움, 이별, 상실, 떠난 반려동물), LONELY (외로움), EXCITED (설렘을 원함), ANGRY (화남, 스트레스 해소), otherwise NONE. '
+  + 'situations: viewing situations the user mentions: RAINY (비 오는 날), FRIENDS (친구와), TRAVEL (여행 중), ALONE (혼자), FAMILY (가족과), DATE (연인과); otherwise []. Never turn a situation into genres yourself. '
   + 'excludeGenres: genres the user says they do not want, as Korean labels. ott: the streaming service the user names, otherwise NONE. '
   + 'keywords: only explicitly requested title terms, never mood or theme terms. '
   + 'themes: for a feeling or situation, 2 to 4 short Korean words likely to appear in a plot summary: the subject and its synonyms (예: 강아지별에 간 강아지 -> 강아지, 개, 반려견, 반려동물); otherwise []. '

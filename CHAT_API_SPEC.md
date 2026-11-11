@@ -149,7 +149,7 @@ Content-Type: application/json
 | --- | --- | --- | --- |
 | 1 | `TFIDF_PROFILE` | `CHAT_RECOMMENDATIONS_CSV`(기본 `recommendation/output/user_personalized_recommendations.csv`)에서 `user_source=REAL_DB`이고 `user_id`가 토큰 사용자인 행. TMDB ID로 삭제되지 않은 `content`를 찾은 것만 | CSV `rank` 순, 유형별 최대 30개 |
 | 2 | `STORED_RECOMMENDATION` | `recommendation` 테이블의 그 사용자 행(삭제 제외) | 최근 수정·생성 순, 최대 30개 |
-| 3 | `POPULAR_FALLBACK` | 삭제되지 않고 줄거리가 있는 전체 작품 | TMDB 투표 수 20 이상 먼저(`content.vote_count`가 있을 때) → popularity → vote_average → content_id 큰 순, 최대 60개 (2026-11-11부터 챗봇 전용 쿼리. 홈의 인기순과 다름) |
+| 3 | `POPULAR_FALLBACK` | 삭제되지 않고 줄거리가 있는 전체 작품 | TMDB 투표 수 20 이상 먼저(`content.vote_count`가 있을 때) → popularity → vote_average → content_id 큰 순, 최대 200개(외국 작품이 대부분인 상위권만 보지 않고 한국 작품 우선이 고를 수 있게) (2026-11-11부터 챗봇 전용 쿼리. 홈의 인기순과 다름) |
 
 그다음:
 
@@ -167,12 +167,13 @@ Content-Type: application/json
 
 응답 `intent`는 위 3개 필드 그대로다. 아래 값은 서버 안에서만 쓴다(`services/chatIntent.js`).
 
-- **내부 intent 필드:** `themes`, `offTopic`, `mood`(`NONE`·`DOWN`·`BORED`·`MISSING`·`LONELY`·`EXCITED`·`ANGRY`), `excludeGenres`, `ott`(`NONE`·`NETFLIX`·`TVING`·`WAVVE`·`COUPANG_PLAY`·`DISNEY_PLUS`·`WATCHA`·`APPLE_TV`·`PRIME_VIDEO`·`LAFTEL`). 값이 목록 밖이면 502 `OPENAI_INVALID_RESPONSE`.
+- **내부 intent 필드:** `situations`(`RAINY`·`FRIENDS`·`TRAVEL`·`ALONE`·`FAMILY`·`DATE`), `themes`, `offTopic`, `mood`(`NONE`·`DOWN`·`BORED`·`MISSING`·`LONELY`·`EXCITED`·`ANGRY`), `excludeGenres`, `ott`(`NONE`·`NETFLIX`·`TVING`·`WAVVE`·`COUPANG_PLAY`·`DISNEY_PLUS`·`WATCHA`·`APPLE_TV`·`PRIME_VIDEO`·`LAFTEL`). 값이 목록 밖이면 502 `OPENAI_INVALID_RESPONSE`.
 - **"드라마"는 형식이다:** `contentType=DRAMA`로만 쓰고 휴먼·드라마 장르로 보지 않는다. 메시지에 휴먼·감동 같은 말이 없으면, 더 구체적인 장르가 있을 때 휴먼·드라마를 뺀다. 휴먼·드라마는 약한 장르라서 다른 장르가 있으면 그 장르가 맞아야 하고, 정렬에서는 동점일 때만 쓴다.
 - **감정 질문:** `mood`가 있고 장르를 직접 말하지 않았으면 `config/chatMoodMapping.json`의 장르로 찾는다(`MISSING`·`EXCITED`·`ANGRY`는 `config/emotionMapping.json`의 TMDB 장르를 재사용). 각 mood의 제외 장르(예: 공포·스릴러·범죄)와 '가볍게·웃' 같은 가벼운 요청의 제외 장르는 모든 출처(장르 후보·저장 추천·인기 대체)에 적용한다. 사용자가 직접 요청한 장르는 제외하지 않는다.
 - **장르 후보(`GENRE_MATCH`) 정렬:** 요청한 강한 장르와 겹치는 수 → 겹치는 장르 수 → 인기도.
 - **OTT 직접 요청:** 그 OTT에 연결된(`content_ott`) 작품만 남긴다. 0건이면 다른 OTT에 연결된 작품 → 나머지 순으로 대신 추천한다.
 - **reply의 사실 문장은 서버가 쓴다:** OTT 안내는 최종 카드 기준으로 서버가 reply 앞에 붙인다(예: `넷플릭스에 등록된 작품으로 골랐어요.`, `넷플릭스에서는 찾지 못했어요. 대신 다른 OTT에 등록된 작품을 추천해요.`). 모델에는 OTT 정보를 주지 않는다. 모델 문장에 OTT 이름이 나오면 재시도하고, 그래도 나오면 reply는 `요청에 맞춰 골라 봤어요.`로 바꾸고 해당 이유의 작품은 뺀다.
+- **상황 질문:** "비 오는 날", "친구랑 여행" 같은 상황은 `situations`로 받아 `config/chatSituationMapping.json`의 장르·themes·제외 장르로 바꾼다(감정 장르와 함께 있으면 합친다). 장르를 직접 말하면 그 장르가 우선이다. 상황이 있으면 무관한 질문이 아니며, 0건이면 감정 질문처럼 장르 없이 다시 찾는다.
 - **키워드·themes:** `mood`가 있는 질문의 keywords("강아지별" 등)는 제목 필터가 아니라 themes로 바꿔 순위만 올린다(제목·줄거리에 나오면 앞으로). 공개 `intent.keywords`는 `[]`. 해석 단계에서 모델이 감정·상황마다 줄거리에 나올 만한 비슷한 말 2~4개를 themes로 함께 낸다(예: 강아지, 개, 반려견, 반려동물. 추가 호출 없음). 한 글자 theme은 점수에 쓰지 않는다.
 - **MISSING(그리움·이별):** 기본 장르에서 로맨스를 뺀다(`withoutGenres`). 사용자가 로맨스를 직접 말하면 그대로 쓴다.
 - **0건 완화(DB만 다시 조회, OpenAI 호출 없음):** 제목 키워드로 0건이면 키워드를 themes로 돌려 다시 찾는다. mood 질문은 mood 장르 → 장르 없이(제외 장르는 유지) 순으로 다시 찾아 0건으로 끝나지 않게 한다. 응답 `intent`는 실제로 찾은 조건이다. 끝까지 0건이면 reply는 `조건에 맞는 작품을 찾지 못했어요. 조건을 조금 바꿔 주세요.`
