@@ -218,3 +218,24 @@ test('no single genre fills more than half of the cards unless the search asked 
   const out = await service.chat(user, { message: '심심해', limit: 5 });
   assert.deepEqual(out.recommendations.map(i => i.contentId), ['1', '2', '5', '6', '8']);
 });
+
+test('theme match is two tiers: any theme vs none; Korean-first inside each tier; 강아지별 keeps the Chihuahua film first', async () => {
+  const { createChatOriginPolicy } = require('../services/chatOrigins');
+  const policyFor = origin => createChatOriginPolicy({ origins: { get: async () => origin },
+    repository: { getContentRefsByIds: async ids => ids.map(id => ({ content_id: id, content_type: 'MOVIE', tmdb_id: id })) } });
+  const make = (rows, origin) => createChatRecommendationService({ ...base, originPolicy: policyFor(origin), ottFor: async () => new Map(),
+    repository: { getRecommendedContents: async () => [], getPopularContents: async () => rows } });
+  // 친구랑 여행: a foreign work mentioning two themes no longer beats a Korean work mentioning one.
+  const trip = [row(1, '외국 로드무비', '친구들과 떠나는 여행'), row(2, '한국 우정 영화', '오랜 친구의 이야기'), row(3, '한국 가족 영화', '집에서 생긴 일')];
+  const tripOrigin = new Map([['MOVIE:1', { originalLanguage: 'en', countryCodes: ['US'] }], ['MOVIE:2', { originalLanguage: 'ko', countryCodes: ['KR'] }],
+    ['MOVIE:3', { originalLanguage: 'ko', countryCodes: ['KR'] }]]);
+  const tripOut = await make(trip, tripOrigin).recommend({ userId: user, intent: { ...intent, themes: ['친구', '우정', '여행', '떠나'] }, limit: 3 });
+  assert.deepEqual(tripOut.map(i => i.contentId), ['2', '1', '3']);
+  // 강아지별: the foreign Chihuahua film (mentions 강아지) stays ahead of Korean family dramas that mention no theme.
+  const dog = [row(10, '한국 가족 드라마', '가족 사이의 상처와 그리움'), row(11, '치와와 대소동', '사라진 강아지를 찾아 떠나는 모험'),
+    row(12, '하이킥 가족', '가족이 함께 버티는 이야기')];
+  const dogOrigin = new Map([['MOVIE:10', { originalLanguage: 'ko', countryCodes: ['KR'] }], ['MOVIE:11', { originalLanguage: 'en', countryCodes: ['US'] }],
+    ['MOVIE:12', { originalLanguage: 'ko', countryCodes: ['KR'] }]]);
+  const dogOut = await make(dog, dogOrigin).recommend({ userId: user, intent: { ...intent, themes: ['강아지별', '강아지', '개', '반려견', '반려동물'] }, limit: 3 });
+  assert.deepEqual(dogOut.map(i => i.contentId), ['11', '10', '12']);
+});

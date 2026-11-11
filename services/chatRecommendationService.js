@@ -162,17 +162,18 @@ const createChatRecommendationService = ({repository,db=pool,clock=Date.now,birt
       // A wide pool: TMDB-popular top rows are mostly foreign, so Korean-first (origin policy) needs room to pick from.
       if(countType()<limit) add(await repository.getPopularContents({contentType,limit:POPULAR_POOL}),'POPULAR_FALLBACK');
     }
-    // Order: theme mentions in title/overview -> Korean works (origin policy, inside each theme tier)
-    // -> candidate source -> works linked to a known domestic OTT (OTT never filters unless asked for).
-    // One-letter themes ('개') would match 개봉/소개 in any overview, so they do not score.
+    // Order: works whose title/overview mentions any theme, then the rest (two tiers only: how many themes
+    // match does not matter, so common words like 친구/여행 cannot push Korean works out). Inside each tier:
+    // Korean works (origin policy) -> candidate source -> works linked to a known domestic OTT (OTT never
+    // filters unless asked for). One-letter themes ('개') would match 개봉/소개 in any overview, so they do not count.
     const themes=(intent.themes||[]).map(t=>t.trim().toLocaleLowerCase()).filter(t=>t.length>=2);
-    const hits=i=>themes.filter(t=>`${i.title} ${i.overview}`.toLocaleLowerCase().includes(t)).length;
+    const matchesTheme=i=>(themes.some(t=>`${i.title} ${i.overview}`.toLocaleLowerCase().includes(t))?1:0);
     const links=await ottFor(items.map(i=>i.contentId));
     const providers=i=>links.get(i.contentId)||[];
     const onKnownOtt=i=>providers(i).some(p=>ottKeyOf(p.name));
     const sourceOrder=new Map();for(const i of items)if(!sourceOrder.has(i.source))sourceOrder.set(i.source,sourceOrder.size);
-    items.sort((a,b)=>hits(b)-hits(a)||sourceOrder.get(a.source)-sourceOrder.get(b.source)||Number(onKnownOtt(b))-Number(onKnownOtt(a)));
-    const tierOf=themes.length?hits:undefined;
+    items.sort((a,b)=>matchesTheme(b)-matchesTheme(a)||sourceOrder.get(a.source)-sourceOrder.get(b.source)||Number(onKnownOtt(b))-Number(onKnownOtt(a)));
+    const tierOf=themes.length?matchesTheme:undefined;
     let candidates=items;
     if(ott){
       // Requested OTT: keep its works; none -> works on any OTT first, then the rest (the reply says so).
