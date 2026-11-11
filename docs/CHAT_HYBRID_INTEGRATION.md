@@ -109,12 +109,21 @@ legacy 추천은 사용자 기록 제외 → 개인화 CSV → DB 장르 일치 
 앱의 `tmdbClient.getContentDetailsFromTmdb`가 제공하는 `originalLanguage`, `productionCountries`를 그대로 재사용한다. DB 국적 컬럼 추가, 개인화 CSV, 임베딩, OpenAI 호출 없이 준비할 수 있다. 팀의 요청 중 TMDB 호출 금지 규칙을 유지하기 위해 다음 오프라인 명령으로 DB의 활성 작품 전체(MOVIE/DRAMA 구분)에 대한 파일을 만든다.
 
 ```dotenv
-CHAT_TMDB_ORIGINS_PATH=/srv/litcut/recommendation/output/chat_origins.json
+# 새 서버(저장소 ~/LITCUT_Backend) 기준. recommendation/output/은 Git에서 제외된다.
+CHAT_TMDB_ORIGINS_PATH=/home/ubuntu/LITCUT_Backend/recommendation/output/chat_origins.json
 ```
 
 ```sh
-node scripts/prepare-chat-origins.js --confirm-tmdb
+cd ~/LITCUT_Backend
+node scripts/prepare-chat-origins.js --check          # DB + TMDB 3건만 확인, 파일을 쓰지 않음
+node scripts/prepare-chat-origins.js --confirm-tmdb   # 파일 생성(--out=<절대경로>.json으로 경로 지정 가능)
+pm2 restart litcut-backend
 ```
+
+- 읽는 `.env` 변수: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `TMDB_API_KEY`(백엔드와 같은 이름), `CHAT_TMDB_ORIGINS_PATH`. 실제 환경변수가 `.env`보다 우선한다.
+- 출력 경로는 `--out`, 없으면 `CHAT_TMDB_ORIGINS_PATH`이며 `.json`으로 끝나야 한다. 임시 파일에 쓴 뒤 바꿔치기하므로 실패해도 이전 파일이 남는다.
+- 실패 시 `stage=CONFIG|DB|TMDB|VALIDATE|WRITE code=...`와 한 줄 안내만 출력한다(키·DB 값·TMDB 응답 본문은 출력하지 않음). 예: `OUTPUT_PATH_MISSING`, `DB_CONFIG_MISSING missing=...`, `ER_ACCESS_DENIED_ERROR`, `ECONNREFUSED`, `TMDB_HTTP_401`, `TMDB_HTTP_429`, `NETWORK_ENOTFOUND`, `EACCES`.
+- TMDB에 없는 작품(404)은 원어·국가 미상으로 저장한다(한국 작품으로 추정하지 않음). 429는 최대 3번 기다렸다 다시 요청한다. 동시 요청 4개.
 
 서버 담당자가 배포 코드/DB/TMDB 키를 확인한 뒤 위 명령을 실행하고 서버를 재시작한다. 환경변수만 추가하면 파일이 자동 생성되는 것은 아니다. 명령은 DB를 읽고 앱 TMDB 클라이언트로 원어/제작국가만 추려 저장한다. DB 쓰기와 OpenAI 호출은 없다. 실패하면 이전 정상 파일을 유지한다. 새 작품 추가 또는 국가 정보 변경 시 재생성+재시작한다. 파일은 `recommendation/output` 아래에 두어 Git에서 제외한다.
 

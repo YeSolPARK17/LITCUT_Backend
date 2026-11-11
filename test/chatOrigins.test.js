@@ -54,3 +54,23 @@ test('country lookup parameterizes IDs and preserves BIGINT strings',async()=>{
   assert.match(query.options.sql,/CAST\(content_id AS CHAR\)/);assert.match(query.options.sql,/deleted_at IS NULL/);
   assert.equal(query.options.bigNumberStrings,true);assert.deepEqual(query.args,['9007199254740993']);
 });
+test('origin batch: 404 is unknown origin, 429 waits and retries, other TMDB failures stop with a code only',async()=>{
+  const {prepareOrigins,tmdbCode}=require('../scripts/prepare-chat-origins');
+  const ok=(id,type,language,countries)=>({source:'TMDB',content:{contentId:Number(id),contentType:type,originalLanguage:language,productionCountries:countries.map(iso_3166_1=>({iso_3166_1}))}});
+  let calls=0;const missing=[];const waits=[];
+  const result=await prepareOrigins([{contentType:'MOVIE',tmdbId:'1'},{contentType:'DRAMA',tmdbId:'2'},{contentType:'MOVIE',tmdbId:'3'}],async({contentId,contentType})=>{
+    calls++;
+    if(contentId==='2')throw Object.assign(Error('TMDB request failed: 404 secret body'),{status:404});
+    if(contentId==='3'&&calls<5)throw Object.assign(Error('TMDB request failed: 429'),{status:429,retryAfterMs:1});
+    return ok(contentId,contentType,contentId==='1'?'ko':'en',contentId==='1'?['KR']:['US']);
+  },{concurrency:1,sleep:async ms=>{waits.push(ms);},onMissing:c=>missing.push(c.tmdbId)});
+  assert.deepEqual(result.contents.map(c=>[c.tmdbId,c.originalLanguage,c.countryCodes]),[['1','ko',['KR']],['2',null,[]],['3','en',['US']]]);
+  assert.deepEqual(missing,['2']);assert.deepEqual(waits,[1,1]);
+  const stop=async error=>{let caught;await prepareOrigins([{contentType:'MOVIE',tmdbId:'1'}],async()=>{throw error;},{sleep:async()=>{}}).catch(e=>{caught=e;});return caught;};
+  const unauthorized=await stop(Object.assign(Error('TMDB request failed: 401 {"status_message":"Invalid API key: secret"}'),{status:401}));
+  assert.deepEqual([unauthorized.originStage,unauthorized.originCode,unauthorized.work],['TMDB','TMDB_HTTP_401','MOVIE:1']);
+  assert(!unauthorized.message.includes('secret'));
+  assert.equal((await stop(Object.assign(Error('429'),{status:429}))).originCode,'TMDB_HTTP_429');
+  assert.equal((await stop(Object.assign(TypeError('fetch failed'),{cause:{code:'ENOTFOUND'}}))).originCode,'NETWORK_ENOTFOUND');
+  assert.equal(tmdbCode(Error('TMDB_API_KEY is not configured.')),'TMDB_KEY_MISSING');
+});
