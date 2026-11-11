@@ -5,7 +5,7 @@ const homeRepository = require('../repositories/homeRepository');
 const pool = require('../config/db');
 const { fail } = require('../utils/authError');
 const { matchesGenres, displayGenre, isWeakGenre } = require('./chatGenres');
-const { ottAliases, ottKeyOf } = require('./chatOtt');
+const { ottAliases, ottKeyOf, ottLogoUrl } = require('./chatOtt');
 const { createContentSchema } = require('../repositories/contentSchema');
 const { genreListSql, genreNameColumn } = require('../repositories/genreListSql');
 const onboardingAdapter = require('./homeOnboardingAdapter');
@@ -28,10 +28,37 @@ const toItem = (row,source,reason=null) => ({
   detailPath:`/api/contents/${row.content_type}/${row.content_id}/detail`,source,algorithmReason:reason,
 });
 const queryOptions = sql => ({sql,supportBigNumbers:true,bigNumberStrings:true,timeout:10000});
-const createChatRecommendationService = ({repository=homeRepository,db=pool,readRows=readAlgorithmRows,
+// Cards the team flagged as unfamiliar: no overview, or no Korean in the title.
+const HANGUL = /[가-힣]/u;
+const isPresentable = item => item.overview.trim() !== '' && HANGUL.test(item.title);
+// TMDB vote count that marks a work as known (when content.vote_count exists).
+const MIN_VOTES = 20;
+const voteTier = currentSchema => currentSchema.hasColumn('content','vote_count') ? `(COALESCE(c.vote_count,0)>=${MIN_VOTES}) DESC,` : '';
+// Chat's own stored/popular queries: they read overview (needed by isPresentable) and rank the
+// popular fallback by TMDB votes/popularity instead of in-app watch counts (home keeps its own).
+const createChatCandidateRepository = ({db,schema}) => ({
+  async getRecommendedContents({userId,contentType,limit}) {
+    const currentSchema=await schema.get();
+    const [rows]=await db.query(queryOptions(`SELECT c.content_id,c.title,c.content_type,c.poster_url,c.overview,
+      ${genreListSql(currentSchema)} AS genres FROM recommendation r JOIN content c ON c.content_id=r.content_id
+      WHERE r.user_id=? AND c.content_type=? AND r.deleted_at IS NULL AND c.deleted_at IS NULL
+      ORDER BY COALESCE(r.updated_at,r.created_at) DESC,r.recommendation_id DESC LIMIT ?`),[userId,contentType,limit]);
+    return rows;
+  },
+  async getPopularContents({contentType,limit}) {
+    const currentSchema=await schema.get();
+    const [rows]=await db.query(queryOptions(`SELECT c.content_id,c.title,c.content_type,c.poster_url,c.overview,
+      ${genreListSql(currentSchema)} AS genres FROM content c
+      WHERE c.deleted_at IS NULL AND c.content_type=? AND c.overview IS NOT NULL AND c.overview<>''
+      ORDER BY ${voteTier(currentSchema)}c.popularity DESC,c.vote_average DESC,c.content_id DESC LIMIT ?`),[contentType,limit]);
+    return rows;
+  },
+});
+const createChatRecommendationService = ({repository,db=pool,readRows=readAlgorithmRows,
   env=process.env,schema=createContentSchema({db}),excludedIds,genreCandidates,ottFor,overviewsFor,
   onboarding=onboardingAdapter,genreRepository=homeRepository,
   originPolicy=createChatOriginPolicy({origins:createChatOrigins({env})})}={}) => {
+  repository ||= createChatCandidateRepository({db,schema});
   excludedIds ||= async userId => {
     const [rows]=await db.query(queryOptions(`SELECT CAST(content_id AS CHAR) AS content_id FROM user_content_status WHERE user_id=? AND deleted_at IS NULL
       UNION SELECT CAST(content_id AS CHAR) FROM overall_review WHERE user_id=? AND deleted_at IS NULL
@@ -56,7 +83,7 @@ const createChatRecommendationService = ({repository=homeRepository,db=pool,read
     const [rows]=await db.query(queryOptions(`SELECT c.content_id,c.title,c.content_type,c.poster_url,c.overview,
       ${genreListSql(currentSchema)} AS genres FROM content c ${genreJoin}
       WHERE c.deleted_at IS NULL AND c.content_type=? ${genreWhere} ${ottWhere}
-      GROUP BY c.content_id ORDER BY ${order}c.popularity DESC,c.content_id DESC LIMIT ?`),
+      GROUP BY c.content_id ORDER BY ${order}${voteTier(currentSchema)}c.popularity DESC,c.content_id DESC LIMIT ?`),
     [contentType,...names,...ottNames,...(names.length?strong:[]),limit]);
     return rows;
   };
@@ -67,7 +94,7 @@ const createChatRecommendationService = ({repository=homeRepository,db=pool,read
       FROM content_ott co JOIN ott_provider op ON op.ott_id=co.ott_id
       WHERE co.content_id IN (${ids.map(()=>'?').join(',')}) ORDER BY op.ott_name`),ids);
     const result=new Map();for(const r of rows){const key=String(r.content_id);if(!result.has(key))result.set(key,[]);
-      result.get(key).push({name:r.name,logoUrl:r.logoUrl || null,watchUrl:r.watchUrl || null});}
+      result.get(key).push({name:r.name,logoUrl:r.logoUrl || ottLogoUrl(r.name),watchUrl:r.watchUrl || null});}
     return result;
   };
   overviewsFor ||= async ids => {
@@ -91,7 +118,7 @@ const createChatRecommendationService = ({repository=homeRepository,db=pool,read
     const items=[];const seen=new Set();
     const add=(candidates,source,reason=null)=>{
       for(const row of candidates){const item=toItem(row,source,reason||row.algorithmReason||null);
-        if(seen.has(item.contentId)||excludedSet.has(item.contentId))continue;
+        if(seen.has(item.contentId)||excludedSet.has(item.contentId)||!isPresentable(item))continue;
         const titleMatch=!intent.keywords.length||intent.keywords.some(k=>item.title.toLocaleLowerCase().includes(k.toLocaleLowerCase()));
         if(!titleMatch||!matchesGenres(item.genres,matchGenres,item.contentType)||
           (avoid.length&&matchesGenres(item.genres,avoid,item.contentType))||
@@ -116,27 +143,29 @@ const createChatRecommendationService = ({repository=homeRepository,db=pool,read
       try{stored=await repository.getRecommendedContents({userId,contentType,limit:30});}
       catch(error){if(!['ER_NO_SUCH_TABLE','ER_BAD_FIELD_ERROR'].includes(error.code))throw error;stored=[];}
       add(stored,'STORED_RECOMMENDATION');
-      if(countType()<limit) add(await repository.getPopularContents({contentType,limit:30}),'POPULAR_FALLBACK');
+      if(countType()<limit) add(await repository.getPopularContents({contentType,limit:60}),'POPULAR_FALLBACK');
     }
-    // Themes only reorder (stable): works whose title or overview mentions more of them come first.
-    const themes=(intent.themes||[]).map(t=>t.toLocaleLowerCase()).filter(Boolean);
-    if(themes.length){
-      const hits=i=>themes.filter(t=>`${i.title} ${i.overview}`.toLocaleLowerCase().includes(t)).length;
-      items.sort((a,b)=>hits(b)-hits(a));
-    }
+    // One stable ordering: theme mentions in title/overview, then candidate source, then works linked
+    // to a known domestic OTT (OTT only raises rank, it never filters unless asked for).
+    // One-letter themes ('개') would match 개봉/소개 in any overview, so they do not score.
+    const themes=(intent.themes||[]).map(t=>t.trim().toLocaleLowerCase()).filter(t=>t.length>=2);
+    const hits=i=>themes.filter(t=>`${i.title} ${i.overview}`.toLocaleLowerCase().includes(t)).length;
+    const links=await ottFor(items.map(i=>i.contentId));
+    const providers=i=>links.get(i.contentId)||[];
+    const onKnownOtt=i=>providers(i).some(p=>ottKeyOf(p.name));
+    const sourceOrder=new Map();for(const i of items)if(!sourceOrder.has(i.source))sourceOrder.set(i.source,sourceOrder.size);
+    items.sort((a,b)=>hits(b)-hits(a)||sourceOrder.get(a.source)-sourceOrder.get(b.source)||Number(onKnownOtt(b))-Number(onKnownOtt(a)));
     let candidates=items;
     if(ott){
       // Requested OTT: keep its works; none -> works on any OTT first, then the rest (the reply says so).
-      const links=await ottFor(items.map(i=>i.contentId));
-      const providers=i=>links.get(i.contentId)||[];
       const wanted=items.filter(i=>providers(i).some(p=>ottKeyOf(p.name)===ott));
       candidates=wanted.length?wanted:[...items.filter(i=>providers(i).length),...items.filter(i=>!providers(i).length)];
     }
     const selected=await originPolicy.order(candidates,{interestedContentIds:preferences.interestedContentIds||[],contentType:intent.contentType,limit});
     const ids=selected.map(i=>i.contentId);
-    const [links,overviews]=await Promise.all([ottFor(ids),overviewsFor(ids)]);
+    const overviews=await overviewsFor(ids);
     return selected.map(item=>({...item,overview:overviews.get(item.contentId)||item.overview,
       ottProviders:links.get(item.contentId)||[]}));
   }};
 };
-module.exports={createChatRecommendationService,readAlgorithmRows};
+module.exports={createChatRecommendationService,createChatCandidateRepository,readAlgorithmRows,isPresentable};

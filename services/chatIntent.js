@@ -15,7 +15,9 @@ function moodGenres(mood) {
   const fromEmotion = m.fromEmotion
     ? Object.values(emotionMapping.emotions[m.fromEmotion]?.genres || {}).flat().map(genreFromTmdbId).filter(Boolean)
     : [];
-  return { genres: uniqueDisplay([...(m.genres || []), ...fromEmotion]), exclude: uniqueDisplay(m.exclude || []) };
+  const without = new Set((m.withoutGenres || []).map(canonicalGenre));
+  return { genres: uniqueDisplay([...(m.genres || []), ...fromEmotion]).filter(g => !without.has(canonicalGenre(g))),
+    exclude: uniqueDisplay(m.exclude || []) };
 }
 const isLightRequest = message => moodConfig.lightRequest.words.some(word => message.includes(word));
 // "드라마" alone is the format (TV series), not the TMDB Drama genre.
@@ -26,7 +28,9 @@ function normalizeIntent(raw, message) {
   const mood = raw.mood === undefined ? 'NONE' : raw.mood;
   const ott = raw.ott === undefined ? 'NONE' : raw.ott;
   const excludeGenres = raw.excludeGenres === undefined ? [] : raw.excludeGenres;
-  if (!MOODS.includes(mood) || !OTT_KEYS.includes(ott) || !validTerms(excludeGenres)) return null;
+  const modelThemes = raw.themes === undefined ? [] : raw.themes;
+  if (!MOODS.includes(mood) || !OTT_KEYS.includes(ott) || !validTerms(excludeGenres) || !validTerms(modelThemes)
+    || !(raw.offTopic === undefined || typeof raw.offTopic === 'boolean')) return null;
 
   let genres = uniqueDisplay(raw.genres);
   if (!asksHumanDrama(message)) {
@@ -45,9 +49,12 @@ function normalizeIntent(raw, message) {
   const exclude = uniqueDisplay([...excludeGenres, ...fromMood.exclude, ...(light ? lightExclude : [])])
     .filter(g => !requested.has(canonicalGenre(g)));
   // Feeling/situation words ("강아지별") are themes that only raise a work's rank, never a title filter.
-  const themes = mood === 'NONE' ? [] : [...raw.keywords];
+  // The model adds 2-4 plot words per feeling/situation (강아지별 -> 강아지, 개, 반려견, 반려동물); rank only.
+  const themes = [...new Set([...(mood === 'NONE' ? [] : raw.keywords), ...modelThemes].map(t => t.trim()))];
   const keywords = mood === 'NONE' ? raw.keywords : [];
-  return { contentType: raw.contentType, genres, keywords, themes, mood, ott, excludeGenres: exclude };
+  // Off-topic only when nothing in the message points at a recommendation (the model flag alone is not enough).
+  const offTopic = raw.offTopic === true && mood === 'NONE' && ott === 'NONE' && !raw.genres.length && !raw.keywords.length;
+  return { contentType: raw.contentType, genres, keywords, themes, mood, ott, excludeGenres: exclude, offTopic };
 }
 // Looser searches tried in order when a search finds nothing (DB only, no OpenAI call).
 // A mood request must not end empty: last step searches without genres, keeping the exclusions.

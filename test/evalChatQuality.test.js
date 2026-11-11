@@ -43,3 +43,10 @@ test('A: reply OTT claims are checked against the cards; B: foreign script outsi
   assert.ok(flagsFor(QUESTIONS[4], { title: '버디', contentType: 'MOVIE', genres: '공포', overview: 'x', ottProviders: [],
     reason: '공포가 मुख्य 장르예요.' }).includes('외국문자'));
 });
+
+test('animation is flagged only for an account that did not pick animation in onboarding', () => {
+  const card = { title: '토이 스토리 5', contentType: 'MOVIE', genres: '가족, 애니메이션, 코미디', overview: 'x', ottProviders: [] };
+  assert.ok(flagsFor(QUESTIONS[2], card, { animationAllowed: false }).includes('애니메이션'));
+  assert.ok(!flagsFor(QUESTIONS[2], card, { animationAllowed: true }).includes('애니메이션'));
+  assert.ok(!flagsFor(QUESTIONS[2], card).includes('애니메이션'));
+});

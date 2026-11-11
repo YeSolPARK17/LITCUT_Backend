@@ -149,7 +149,7 @@ Content-Type: application/json
 | --- | --- | --- | --- |
 | 1 | `TFIDF_PROFILE` | `CHAT_RECOMMENDATIONS_CSV`(기본 `recommendation/output/user_personalized_recommendations.csv`)에서 `user_source=REAL_DB`이고 `user_id`가 토큰 사용자인 행. TMDB ID로 삭제되지 않은 `content`를 찾은 것만 | CSV `rank` 순, 유형별 최대 30개 |
 | 2 | `STORED_RECOMMENDATION` | `recommendation` 테이블의 그 사용자 행(삭제 제외) | 최근 수정·생성 순, 최대 30개 |
-| 3 | `POPULAR_FALLBACK` | 삭제되지 않은 전체 작품 | 시청 상태(`user_content_status`, 삭제 제외) 행이 많은 순 → 개봉 연도 최신 → content_id 큰 순, 최대 30개 |
+| 3 | `POPULAR_FALLBACK` | 삭제되지 않고 줄거리가 있는 전체 작품 | TMDB 투표 수 20 이상 먼저(`content.vote_count`가 있을 때) → popularity → vote_average → content_id 큰 순, 최대 60개 (2026-11-11부터 챗봇 전용 쿼리. 홈의 인기순과 다름) |
 
 그다음:
 
@@ -167,18 +167,23 @@ Content-Type: application/json
 
 응답 `intent`는 위 3개 필드 그대로다. 아래 값은 서버 안에서만 쓴다(`services/chatIntent.js`).
 
-- **내부 intent 필드:** `mood`(`NONE`·`DOWN`·`BORED`·`MISSING`·`LONELY`·`EXCITED`·`ANGRY`), `excludeGenres`, `ott`(`NONE`·`NETFLIX`·`TVING`·`WAVVE`·`COUPANG_PLAY`·`DISNEY_PLUS`·`WATCHA`·`APPLE_TV`·`PRIME_VIDEO`·`LAFTEL`). 값이 목록 밖이면 502 `OPENAI_INVALID_RESPONSE`.
+- **내부 intent 필드:** `themes`, `offTopic`, `mood`(`NONE`·`DOWN`·`BORED`·`MISSING`·`LONELY`·`EXCITED`·`ANGRY`), `excludeGenres`, `ott`(`NONE`·`NETFLIX`·`TVING`·`WAVVE`·`COUPANG_PLAY`·`DISNEY_PLUS`·`WATCHA`·`APPLE_TV`·`PRIME_VIDEO`·`LAFTEL`). 값이 목록 밖이면 502 `OPENAI_INVALID_RESPONSE`.
 - **"드라마"는 형식이다:** `contentType=DRAMA`로만 쓰고 휴먼·드라마 장르로 보지 않는다. 메시지에 휴먼·감동 같은 말이 없으면, 더 구체적인 장르가 있을 때 휴먼·드라마를 뺀다. 휴먼·드라마는 약한 장르라서 다른 장르가 있으면 그 장르가 맞아야 하고, 정렬에서는 동점일 때만 쓴다.
 - **감정 질문:** `mood`가 있고 장르를 직접 말하지 않았으면 `config/chatMoodMapping.json`의 장르로 찾는다(`MISSING`·`EXCITED`·`ANGRY`는 `config/emotionMapping.json`의 TMDB 장르를 재사용). 각 mood의 제외 장르(예: 공포·스릴러·범죄)와 '가볍게·웃' 같은 가벼운 요청의 제외 장르는 모든 출처(장르 후보·저장 추천·인기 대체)에 적용한다. 사용자가 직접 요청한 장르는 제외하지 않는다.
 - **장르 후보(`GENRE_MATCH`) 정렬:** 요청한 강한 장르와 겹치는 수 → 겹치는 장르 수 → 인기도.
 - **OTT 직접 요청:** 그 OTT에 연결된(`content_ott`) 작품만 남긴다. 0건이면 다른 OTT에 연결된 작품 → 나머지 순으로 대신 추천한다.
 - **reply의 사실 문장은 서버가 쓴다:** OTT 안내는 최종 카드 기준으로 서버가 reply 앞에 붙인다(예: `넷플릭스에 등록된 작품으로 골랐어요.`, `넷플릭스에서는 찾지 못했어요. 대신 다른 OTT에 등록된 작품을 추천해요.`). 모델에는 OTT 정보를 주지 않는다. 모델 문장에 OTT 이름이 나오면 재시도하고, 그래도 나오면 reply는 `요청에 맞춰 골라 봤어요.`로 바꾸고 해당 이유의 작품은 뺀다.
-- **키워드:** `mood`가 있는 질문의 keywords("강아지별" 등)는 제목 필터가 아니라 themes로 바꿔 순위만 올린다(제목·줄거리에 나오면 앞으로). 공개 `intent.keywords`는 `[]`.
+- **키워드·themes:** `mood`가 있는 질문의 keywords("강아지별" 등)는 제목 필터가 아니라 themes로 바꿔 순위만 올린다(제목·줄거리에 나오면 앞으로). 공개 `intent.keywords`는 `[]`. 해석 단계에서 모델이 감정·상황마다 줄거리에 나올 만한 비슷한 말 2~4개를 themes로 함께 낸다(예: 강아지, 개, 반려견, 반려동물. 추가 호출 없음). 한 글자 theme은 점수에 쓰지 않는다.
+- **MISSING(그리움·이별):** 기본 장르에서 로맨스를 뺀다(`withoutGenres`). 사용자가 로맨스를 직접 말하면 그대로 쓴다.
 - **0건 완화(DB만 다시 조회, OpenAI 호출 없음):** 제목 키워드로 0건이면 키워드를 themes로 돌려 다시 찾는다. mood 질문은 mood 장르 → 장르 없이(제외 장르는 유지) 순으로 다시 찾아 0건으로 끝나지 않게 한다. 응답 `intent`는 실제로 찾은 조건이다. 끝까지 0건이면 reply는 `조건에 맞는 작품을 찾지 못했어요. 조건을 조금 바꿔 주세요.`
 - **reply 잇기:** 서버 OTT 문장을 붙일 때, 모델 reply 앞쪽에서 선택만 알리는 문장("…골라봤어요.")은 뺀다.
+- **낯선 작품 제외:** 줄거리가 비었거나 제목에 한글이 없는 작품은 어느 출처에서도 쓰지 않는다.
+- **국내 OTT 순위 가산:** 정렬은 themes 일치 수 → 후보 출처 순서 → 국내 OTT(`services/chatOtt.js`가 아는 OTT)에 연결된 작품 순이다. OTT를 직접 말하지 않았으면 거르지 않는다. 장르 후보도 장르 일치 다음에 TMDB 투표 수 20 이상을 먼저 둔다.
+- **OTT 로고:** `ott_provider.ott_icon_url`이 비어 있으면 `config/ottProviderLinks.json`의 TMDB 로고를 쓴다(Apple TV+·라프텔은 없음 → `null`).
+- **추천과 무관한 질문:** intent의 `offTopic`이 true이고 mood·장르·키워드·OTT가 모두 없으면 검색과 설명 호출 없이 `저는 영화·드라마 추천을 도와드려요. 보고 싶은 분위기나 장르, 지금 기분을 말해 주세요.`를 돌려준다(OpenAI 1회, `recommendations: []`). 심심해·우울해 같은 감정은 무관한 질문이 아니다.
 - **`fits`:** 후보를 `limit+3`개(최대 10)까지 받아 설명을 요청하고, 설명이 `fits=false`로 표시한 작품을 뺀 뒤 앞에서 `limit`개를 쓴다.
 - **문체·문자 검사:** reply와 reason에 합니다체가 있거나, 한글·영문·숫자·기본 문장부호 외 문자(작품 제목 인용은 예외)가 있으면 사유를 담아 **한 번만** 재생성한다. 재생성 뒤에도 남으면 502 `OPENAI_INVALID_RESPONSE`.
-- **OpenAI 호출 수:** 그대로 보통 2회, 재시도가 있으면 3회, 후보가 없으면 1회.
+- **OpenAI 호출 수:** 보통 2회, 재시도가 있으면 3회, 후보가 없거나 무관한 질문이면 1회.
 
 ## 6. `OPENAI_CHAT_ENABLED` Switch
 
@@ -186,7 +191,7 @@ Content-Type: application/json
 | --- | --- |
 | `OPENAI_CHAT_ENABLED`가 정확히 `true`가 아님(기본 `false`) | 모든 요청이 503 `CHAT_DISABLED`. OpenAI 클라이언트를 만들지도, 호출하지도 않는다. 횟수 제한에도 세지 않는다 |
 | `true`인데 `OPENAI_API_KEY` 또는 `OPENAI_TEXT_MODEL`이 비어 있음 | 503 `OPENAI_NOT_CONFIGURED` |
-| `true` + 키·모델 있음 | 정상 처리. 요청당 OpenAI 호출 보통 2회(후보 없으면 1회) |
+| `true` + 키·모델 있음 | 정상 처리. 요청당 OpenAI 호출 보통 2회(후보가 없거나 무관한 질문이면 1회, 문체 재시도 시 3회) |
 
 - 검사 순서: 본문 검사(400) → 스위치·설정(503) → 횟수 제한 → 처리. 그래서 꺼져 있어도 잘못된 본문은 400이다.
 - OpenAI 호출: Responses API(JSON 스키마 출력), `store: false`, 호출당 제한 시간 20초, 재시도 0회, 출력 최대 1200 토큰. 모델은 환경변수로만 정한다(기본값 없음).

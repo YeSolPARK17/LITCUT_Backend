@@ -82,7 +82,7 @@ test('TF-IDF output scopes REAL_DB user, excludes synthetic users and binds cont
   const calls=[],rows=[{user_id:'1',user_source:'REAL_DB',rank:'1',recommended_tmdb_id:'100',recommended_type:'MOVIE'},
     {user_id:'2',user_source:'REAL_DB',rank:'1',recommended_tmdb_id:'200',recommended_type:'MOVIE'},
     {user_id:'1',user_source:'SYNTHETIC_TEST',rank:'1',recommended_tmdb_id:'300',recommended_type:'MOVIE'}];
-  const service=createChatRecommendationService({...recFixtures,readRows:async()=>rows,db:{async query(options,args){if(String(options?.sql??options).includes('information_schema'))return [[]];calls.push({options,args});return [[{content_id:'25',title:'Movie',content_type:'MOVIE',genres:'Drama'}]];}},repository:{async getRecommendedContents(){return [];},async getPopularContents(){return [];}}});
+  const service=createChatRecommendationService({...recFixtures,readRows:async()=>rows,db:{async query(options,args){if(String(options?.sql??options).includes('information_schema'))return [[]];calls.push({options,args});return [[{content_id:'25',title:'영화',content_type:'MOVIE',genres:'Drama',overview:'줄거리'}]];}},repository:{async getRecommendedContents(){return [];},async getPopularContents(){return [];}}});
   const result=await service.recommend({userId:'1',intent,limit:5});assert.equal(result.length,1);assert.equal(result[0].source,'TFIDF_PROFILE');assert.equal(calls.length,1);assert.deepEqual(calls[0].args,['100','MOVIE']);assert.match(calls[0].options.sql,/deleted_at IS NULL/);
 });
 test('CSV parses BOM/quoted fields and handles absent output without writes',async()=>{
@@ -92,7 +92,7 @@ test('CSV parses BOM/quoted fields and handles absent output without writes',asy
 });
 test('stored/cold-start recommendations reuse repository, deduplicate and apply preferences',async()=>{
   for(const missing of [false,true]){
-    const calls=[],row={content_id:25,title:'Keyword movie',content_type:'MOVIE',genres:'Drama'};
+    const calls=[],row={content_id:25,title:'키워드 영화',content_type:'MOVIE',genres:'Drama',overview:'줄거리'};
     const service=createChatRecommendationService({...recFixtures,readRows:async()=>[],repository:{async getRecommendedContents(input){calls.push(input);if(missing)throw {code:'ER_NO_SUCH_TABLE'};return [row,row];},async getPopularContents(){return [row];}}});
     const result=await service.recommend({userId:'9007199254740993',intent,limit:5});assert.equal(result.length,1);assert.equal(result[0].source,missing?'POPULAR_FALLBACK':'STORED_RECOMMENDATION');assert.equal(calls[0].userId,'9007199254740993');
     assert.equal((await service.recommend({userId:'1',intent:{...intent,genres:['Comedy']},limit:5})).length,0);

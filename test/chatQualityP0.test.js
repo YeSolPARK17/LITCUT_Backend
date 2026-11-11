@@ -21,7 +21,7 @@ test('"드라마" is the format, not the Drama genre; Drama is dropped next to a
 
 test('mood requests search mood genres (emotionMapping reused) and avoid dark genres; explicit genres win', () => {
   const missing = normalizeIntent(raw({ genres: ['휴먼·드라마'], mood: 'MISSING' }), '강아지별에 간 내 강아지가 보고싶어');
-  assert.deepEqual(missing.genres, ['가족', '휴먼·드라마', '로맨스']);
+  assert.deepEqual(missing.genres, ['가족', '휴먼·드라마']);
   assert.ok(missing.excludeGenres.includes('공포') && missing.excludeGenres.includes('범죄'));
   const down = normalizeIntent(raw({ mood: 'DOWN' }), '우울해');
   assert.deepEqual(down.genres, ['코미디', '가족', '음악']);
@@ -149,7 +149,7 @@ test('mood keywords become rank-only themes; a mood request never ends empty', a
     explain: async (_m, _i, items) => ({ reply: '보고 싶은 마음이 크겠어요.', reasons: reasonsFor(items) }) },
   recommendations: { recommend: async ({ intent: used }) => { searched.push(used.genres); return used.genres.length ? [] : [card(9, '가족 이야기')]; } } });
   const out = await service.chat(user, { message: '강아지별에 간 내 강아지가 보고싶어', limit: 5 });
-  assert.deepEqual(searched, [['가족', '휴먼·드라마', '로맨스'], []]);
+  assert.deepEqual(searched, [['가족', '휴먼·드라마'], []]);
   assert.deepEqual(out.recommendations.map(i => i.contentId), ['9']);
   assert.deepEqual(out.intent, { contentType: 'ANY', genres: [], keywords: [] });
 });

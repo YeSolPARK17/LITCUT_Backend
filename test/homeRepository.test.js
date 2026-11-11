@@ -58,7 +58,9 @@ test('recommendation SQL excludes deleted recommendation, content and status row
   assert.deepEqual(calls[1].params, ['DRAMA', 10]);
 });
 
-test('chat recommendation service can keep using the shared home repository contract', async () => {
+// Chat now has its own stored/popular queries that read overview (services/chatRecommendationService.js).
+// Home-contract rows carry no overview, so chat drops them instead of showing cards without a plot.
+test('chat recommendation service drops home-contract rows without an overview', async () => {
   const calls = [];
   const repository = createHomeRepository({
     async query(sql, params) {
@@ -89,7 +91,6 @@ test('chat recommendation service can keep using the shared home repository cont
     intent: { contentType: 'MOVIE', genres: [], keywords: [] },
     limit: 5,
   });
-  assert.equal(result[0].source, 'POPULAR_FALLBACK');
-  assert.equal(result[0].contentId, '25');
+  assert.deepEqual(result, []);
   assert.equal(calls.length, 2);
 });

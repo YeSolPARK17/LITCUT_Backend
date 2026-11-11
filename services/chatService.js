@@ -9,6 +9,7 @@ const { mentionedOtts, ottKeyOf, ottLabel } = require('./chatOtt');
 const SPARE_CANDIDATES = 3;
 const EMPTY_REPLY = '조건에 맞는 작품을 찾지 못했어요. 조건을 조금 바꿔 주세요.';
 const NEUTRAL_REPLY = '요청에 맞춰 골라 봤어요.';
+const OFF_TOPIC_REPLY = '저는 영화·드라마 추천을 도와드려요. 보고 싶은 분위기나 장르, 지금 기분을 말해 주세요.';
 const isFormal = value => /(?:습니다|ㅂ니다|습니까)(?:[.!?\s]|$)/u.test(value);
 // Korean, Latin letters, digits and basic punctuation only; quoted titles are exempt (they may be in any language).
 const ALLOWED = /^[\p{Script=Hangul}A-Za-z0-9\s.,!?~'"()\[\]{}\-–—:;·…%/&+*#@=_^<>‘’“”「」『』《》〈〉]*$/u;
@@ -78,6 +79,8 @@ const createChatService = ({ai=createOpenAIChatClient(),recommendations=createCh
         [...raw.genres,...raw.keywords].some(s=>typeof s!=='string'||!s.trim()||s.length>80)||raw.genres.length>5||raw.keywords.length>5)fail(502,'OPENAI_INVALID_RESPONSE');
       const parsed=normalizeIntent(raw,message);
       if(!parsed)fail(502,'OPENAI_INVALID_RESPONSE');
+      // Not a recommendation request: answer without searching or a second OpenAI call.
+      if(parsed.offTopic)return {success:true,reply:OFF_TOPIC_REPLY,intent:publicIntent(parsed),recommendations:[]};
       let intent=parsed;
       // Spare candidates replace works the explanation marks fits=false.
       const fetchLimit=Math.min(limit+SPARE_CANDIDATES,10);

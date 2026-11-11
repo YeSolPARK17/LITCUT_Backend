@@ -47,7 +47,8 @@ function selectQuestions(only) {
   return QUESTIONS.map((q, i) => ({ ...q, no: i + 1 })).filter(q => wanted.has(q.no));
 }
 
-function flagsFor(question, item) {
+// context.animationAllowed: true/false from the test account's onboarding genres; undefined skips the check.
+function flagsFor(question, item, context = {}) {
   const { canonicalGenre } = require('../services/chatGenres');
   const genres = new Set(String(item.genres || '').split(/[,|/]/).map(s => s.trim()).filter(Boolean).map(canonicalGenre));
   const flags = [];
@@ -61,6 +62,7 @@ function flagsFor(question, item) {
   if (!providers.length) flags.push('OTT없음');
   else if (providers.every(p => !p.logoUrl)) flags.push('로고없음');
   if (question.expectOtt && !providers.some(p => String(p.name).toLowerCase().includes(question.expectOtt))) flags.push(`${question.expectOtt}아님`);
+  if (context.animationAllowed === false && genres.has('animation')) flags.push('애니메이션');
   if (MISFIT.test(item.reason || '')) flags.push('부적합설명');
   const { hasForeignScript } = require('../services/chatService');
   if (item.reason && hasForeignScript(item.reason, [item.title])) flags.push('외국문자');
@@ -165,6 +167,14 @@ async function main() {
     },
   };
   const service = createChatService({ ai, recommendations: createChatRecommendationService({ env }), env });
+  // Same rule as the recommender: animation is allowed only when it is an onboarding genre. Never printed.
+  let context = {};
+  try {
+    const [preferences, animationIds] = await Promise.all([
+      require('../services/homeOnboardingAdapter').getOnboardingPreferences(userId),
+      require('../repositories/homeRepository').getAnimationGenreIds()]);
+    context = { animationAllowed: preferences.genreIds.some(id => animationIds.map(String).includes(String(id))) };
+  } catch { context = {}; }
 
   const results = [];
   try {
@@ -174,7 +184,7 @@ async function main() {
       console.log(`\n[${question.no}] ${question.text}  (${question.kind})`);
       try {
         const out = await service.chat(userId, { message: question.text, limit });
-        const items = out.recommendations.map(i => ({ ...i, flags: flagsFor(question, i) }));
+        const items = out.recommendations.map(i => ({ ...i, flags: flagsFor(question, i, context) }));
         console.log(`intent(${intentSource}): ${JSON.stringify(out.intent)}`);
         const rFlags = noAi ? [] : replyFlags(question, out.reply, out.recommendations);
         if (!noAi) console.log(`reply: ${fit(out.reply, 100).trim()}${rFlags.length ? `  [경고: ${rFlags.join(',')}]` : ''}`);
