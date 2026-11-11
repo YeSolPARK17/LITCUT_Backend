@@ -3,11 +3,11 @@ const { createOpenAIChatClient } = require('./openaiChatClient');
 const { createChatRecommendationService } = require('./chatRecommendationService');
 const { redactText } = require('../utils/redact');
 const { createChatHybridService } = require('./chatHybridService');
-const { normalizeIntent, publicIntent } = require('./chatIntent');
+const { normalizeIntent, publicIntent, relaxedIntents } = require('./chatIntent');
 const { mentionedOtts, ottKeyOf, ottLabel } = require('./chatOtt');
 
 const SPARE_CANDIDATES = 3;
-const EMPTY_REPLY = '조건에 맞는 추천 콘텐츠가 없습니다. 조건을 조금 바꿔 주세요.';
+const EMPTY_REPLY = '조건에 맞는 작품을 찾지 못했어요. 조건을 조금 바꿔 주세요.';
 const NEUTRAL_REPLY = '요청에 맞춰 골라 봤어요.';
 const isFormal = value => /(?:습니다|ㅂ니다|습니까)(?:[.!?\s]|$)/u.test(value);
 // Korean, Latin letters, digits and basic punctuation only; quoted titles are exempt (they may be in any language).
@@ -16,6 +16,15 @@ function hasForeignScript(text, titles) {
   let rest = String(text);
   for (const title of [...titles].sort((a, b) => b.length - a.length)) if (title) rest = rest.split(title).join(' ');
   return !ALLOWED.test(rest);
+}
+// The server notice already says what was picked, so leading model sentences that only announce the
+// selection ("로맨스 작품들로 골라봤어요.") are dropped to avoid saying it twice.
+const SELECTION_SENTENCE = /(골라|골랐|모아\s?봤|준비했|추천해\s?드|추천할게|추천해요|가져왔)/u;
+function joinReply(notice, modelReply) {
+  if (!notice) return modelReply;
+  const sentences = modelReply.split(/(?<=[.!?~])\s+/u).filter(Boolean);
+  while (sentences.length && SELECTION_SENTENCE.test(sentences[0])) sentences.shift();
+  return [notice, ...sentences].join(' ');
 }
 // Fact sentence built from the final cards, never from the model.
 function ottNotice(intent, kept) {
@@ -67,13 +76,20 @@ const createChatService = ({ai=createOpenAIChatClient(),recommendations=createCh
       const raw=await ai.understand(message);
       if(!raw||!['ANY','MOVIE','DRAMA'].includes(raw.contentType)||!Array.isArray(raw.genres)||!Array.isArray(raw.keywords)||
         [...raw.genres,...raw.keywords].some(s=>typeof s!=='string'||!s.trim()||s.length>80)||raw.genres.length>5||raw.keywords.length>5)fail(502,'OPENAI_INVALID_RESPONSE');
-      const intent=normalizeIntent(raw,message);
-      if(!intent)fail(502,'OPENAI_INVALID_RESPONSE');
-      const shownIntent=publicIntent(intent);
+      const parsed=normalizeIntent(raw,message);
+      if(!parsed)fail(502,'OPENAI_INVALID_RESPONSE');
+      let intent=parsed;
       // Spare candidates replace works the explanation marks fits=false.
       const fetchLimit=Math.min(limit+SPARE_CANDIDATES,10);
       let items;
-      try{items=await recommendations.recommend({userId:String(userId),intent,limit:fetchLimit});}catch{fail(503,'RECOMMENDATIONS_UNAVAILABLE');}
+      try{
+        items=await recommendations.recommend({userId:String(userId),intent,limit:fetchLimit});
+        for(const looser of relaxedIntents(parsed)){
+          if(items.length)break;
+          intent=looser;items=await recommendations.recommend({userId:String(userId),intent,limit:fetchLimit});
+        }
+      }catch{fail(503,'RECOMMENDATIONS_UNAVAILABLE');}
+      const shownIntent=publicIntent(intent);
       if(!items.length)return {success:true,reply:EMPTY_REPLY,intent:shownIntent,recommendations:[]};
       // Shape first, then wording: a malformed response must be 502, never a TypeError (500).
       const checkShape=e=>{if(!e||typeof e.reply!=='string'||!e.reply.trim()||e.reply.length>2000||!Array.isArray(e.reasons)||e.reasons.length!==items.length||
@@ -99,9 +115,9 @@ const createChatService = ({ai=createOpenAIChatClient(),recommendations=createCh
       const kept=items.filter(i=>reasons.get(i.contentId).fits!==false&&!mentionedOtts(reasons.get(i.contentId).reason).length).slice(0,limit);
       if(!kept.length)return {success:true,reply:EMPTY_REPLY,intent:shownIntent,recommendations:[]};
       const modelReply=mentionedOtts(explanation.reply).length?NEUTRAL_REPLY:explanation.reply;
-      const reply=[ottNotice(intent,kept),modelReply].filter(Boolean).join(' ');
+      const reply=joinReply(ottNotice(intent,kept),modelReply);
       return {success:true,reply:redactText(reply),intent:shownIntent,recommendations:kept.map(({algorithmReason,...item})=>({...item,reason:redactText(reasons.get(item.contentId).reason)}))};
     },
   };
 };
-module.exports = {createChatService, hasForeignScript, ottNotice};
+module.exports = {createChatService, hasForeignScript, ottNotice, joinReply};

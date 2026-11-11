@@ -118,6 +118,12 @@ const createChatRecommendationService = ({repository=homeRepository,db=pool,read
       add(stored,'STORED_RECOMMENDATION');
       if(countType()<limit) add(await repository.getPopularContents({contentType,limit:30}),'POPULAR_FALLBACK');
     }
+    // Themes only reorder (stable): works whose title or overview mentions more of them come first.
+    const themes=(intent.themes||[]).map(t=>t.toLocaleLowerCase()).filter(Boolean);
+    if(themes.length){
+      const hits=i=>themes.filter(t=>`${i.title} ${i.overview}`.toLocaleLowerCase().includes(t)).length;
+      items.sort((a,b)=>hits(b)-hits(a));
+    }
     let candidates=items;
     if(ott){
       // Requested OTT: keep its works; none -> works on any OTT first, then the rest (the reply says so).

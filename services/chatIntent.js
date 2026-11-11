@@ -44,7 +44,26 @@ function normalizeIntent(raw, message) {
   const light = isLightRequest(message) && !lightExclude.some(g => requested.has(canonicalGenre(g)));
   const exclude = uniqueDisplay([...excludeGenres, ...fromMood.exclude, ...(light ? lightExclude : [])])
     .filter(g => !requested.has(canonicalGenre(g)));
-  return { contentType: raw.contentType, genres, keywords: raw.keywords, mood, ott, excludeGenres: exclude };
+  // Feeling/situation words ("강아지별") are themes that only raise a work's rank, never a title filter.
+  const themes = mood === 'NONE' ? [] : [...raw.keywords];
+  const keywords = mood === 'NONE' ? raw.keywords : [];
+  return { contentType: raw.contentType, genres, keywords, themes, mood, ott, excludeGenres: exclude };
+}
+// Looser searches tried in order when a search finds nothing (DB only, no OpenAI call).
+// A mood request must not end empty: last step searches without genres, keeping the exclusions.
+function relaxedIntents(intent) {
+  const steps = [];
+  if (intent.keywords.length) {
+    steps.push({ ...intent, keywords: [], themes: [...(intent.themes || []), ...intent.keywords],
+      genres: intent.genres.length || intent.mood === 'NONE' ? intent.genres : moodGenres(intent.mood).genres });
+  }
+  if (intent.mood !== 'NONE') {
+    const base = steps.at(-1) || intent;
+    const moodOnly = moodGenres(intent.mood).genres;
+    if (base.genres.join() !== moodOnly.join()) steps.push({ ...base, keywords: [], genres: moodOnly });
+    steps.push({ ...base, keywords: [], genres: [] });
+  }
+  return steps;
 }
 const publicIntent = ({ contentType, genres, keywords }) => ({ contentType, genres, keywords });
-module.exports = { MOODS, normalizeIntent, publicIntent, moodGenres };
+module.exports = { MOODS, normalizeIntent, publicIntent, moodGenres, relaxedIntents };

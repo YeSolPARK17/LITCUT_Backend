@@ -128,7 +128,7 @@ test('OTT facts are written by the server from the final cards, never by the mod
   const missing = chat({ understand, cards: [card(2, '로맨스 B', wavve), card(3, '로맨스 C')],
     explain: async (_m, _i, items) => ({ reply: '넷플릭스 작품이에요.', reasons: reasonsFor(items) }) });
   const fallback = await missing.service.chat(user, { message: '넷플릭스에서 볼 로맨스', limit: 2 });
-  assert.equal(fallback.reply, '넷플릭스에서는 찾지 못했어요. 대신 다른 OTT에 등록된 작품을 추천해요. 요청에 맞춰 골라 봤어요.');
+  assert.equal(fallback.reply, '넷플릭스에서는 찾지 못했어요. 대신 다른 OTT에 등록된 작품을 추천해요.');
   assert.equal(fallback.recommendations.length, 2);
 });
 
@@ -138,4 +138,44 @@ test('OTT names are recognized in DB and Korean spellings', () => {
   assert.equal(ottKeyOf('Netflix Standard with Ads'), 'NETFLIX');
   assert.deepEqual(mentionedOtts('티빙이나 왓챠에서 봐요'), ['TVING', 'WATCHA']);
   assert.deepEqual(mentionedOtts('가족 이야기예요'), []);
+});
+
+// P0 follow-up (after_p0 run): 강아지별 was used as a title filter and ended empty; the OTT notice repeated the model.
+test('mood keywords become rank-only themes; a mood request never ends empty', async () => {
+  const intent = normalizeIntent(raw({ keywords: ['강아지별'], mood: 'MISSING' }), '강아지별에 간 내 강아지가 보고싶어');
+  assert.deepEqual([intent.keywords, intent.themes], [[], ['강아지별']]);
+  const searched = [];
+  const service = createChatService({ env: {}, ai: { configured() {}, understand: async () => raw({ keywords: ['강아지별'], mood: 'MISSING' }),
+    explain: async (_m, _i, items) => ({ reply: '보고 싶은 마음이 크겠어요.', reasons: reasonsFor(items) }) },
+  recommendations: { recommend: async ({ intent: used }) => { searched.push(used.genres); return used.genres.length ? [] : [card(9, '가족 이야기')]; } } });
+  const out = await service.chat(user, { message: '강아지별에 간 내 강아지가 보고싶어', limit: 5 });
+  assert.deepEqual(searched, [['가족', '휴먼·드라마', '로맨스'], []]);
+  assert.deepEqual(out.recommendations.map(i => i.contentId), ['9']);
+  assert.deepEqual(out.intent, { contentType: 'ANY', genres: [], keywords: [] });
+});
+
+test('a title keyword that finds nothing is retried as a theme; the empty reply is 해요체', async () => {
+  const searched = [];
+  const make = rows => createChatService({ env: {}, ai: { configured() {}, understand: async () => raw({ genres: ['코미디'], keywords: ['없는제목'] }),
+    explain: async (_m, _i, items) => ({ reply: '골라 봤어요.', reasons: reasonsFor(items) }) },
+  recommendations: { recommend: async ({ intent: used }) => { searched.push([used.keywords, used.themes]); return used.keywords.length ? [] : rows; } } });
+  assert.equal((await make([card(1, '코미디')]).chat(user, { message: '없는제목 코미디' })).recommendations.length, 1);
+  assert.deepEqual(searched, [[['없는제목'], []], [[], ['없는제목']]]);
+  const empty = await make([]).chat(user, { message: '없는제목 코미디' });
+  assert.equal(empty.reply, '조건에 맞는 작품을 찾지 못했어요. 조건을 조금 바꿔 주세요.');
+});
+
+test('themes reorder candidates by title/overview mentions without filtering', async () => {
+  const intent = { ...normalizeIntent(raw({ mood: 'MISSING' }), '보고싶어'), themes: ['반려견'] };
+  const repo = recommender({ genreRows: [row(1, '가족 A', '가족'), { ...row(2, '가족 B', '가족'), overview: '떠난 반려견을 그리워하는 이야기' }] });
+  assert.deepEqual((await repo.recommend({ userId: user, intent, limit: 5 })).map(i => i.contentId), ['2', '1']);
+});
+
+test('the server OTT notice replaces a model sentence that only announces the selection', () => {
+  const { joinReply } = require('../services/chatService');
+  assert.equal(joinReply('넷플릭스에 등록된 작품으로 골랐어요.', '로맨스 작품들로 골라봤어요.'), '넷플릭스에 등록된 작품으로 골랐어요.');
+  assert.equal(joinReply('넷플릭스에 등록된 작품으로 골랐어요.', '로맨스 작품들로 골라봤어요. 설레는 이야기가 많아요.'),
+    '넷플릭스에 등록된 작품으로 골랐어요. 설레는 이야기가 많아요.');
+  assert.equal(joinReply('넷플릭스에 등록된 작품으로 골랐어요.', '설레는 이야기가 많아요.'), '넷플릭스에 등록된 작품으로 골랐어요. 설레는 이야기가 많아요.');
+  assert.equal(joinReply('', '로맨스 작품들로 골라봤어요.'), '로맨스 작품들로 골라봤어요.');
 });
