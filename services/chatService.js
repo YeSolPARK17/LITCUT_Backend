@@ -5,6 +5,7 @@ const { redactText } = require('../utils/redact');
 const { createChatHybridService } = require('./chatHybridService');
 const { normalizeIntent, publicIntent, relaxedIntents } = require('./chatIntent');
 const { mentionedOtts, ottKeyOf, ottLabel } = require('./chatOtt');
+const { canonicalGenre, genreLabels } = require('./chatGenres');
 
 const SPARE_CANDIDATES = 3;
 const EMPTY_REPLY = '조건에 맞는 작품을 찾지 못했어요. 조건을 조금 바꿔 주세요.';
@@ -17,6 +18,25 @@ function hasForeignScript(text, titles) {
   let rest = String(text);
   for (const title of [...titles].sort((a, b) => b.length - a.length)) if (title) rest = rest.split(title).join(' ');
   return !ALLOWED.test(rest);
+}
+// At most floor(limit/2) cards share a genre. Drama and the genres the search used (asked for, or from the
+// mood/situation) are not counted. Works over the cap are skipped and come back, in their original order,
+// only when there are too few cards otherwise.
+function diversify(items, limit, searchGenres = []) {
+  const cap = Math.floor(limit / 2);
+  if (cap < 1) return items.slice(0, limit);
+  const exempt = new Set(['drama', ...searchGenres.map(canonicalGenre)]);
+  const counts = new Map();
+  const picked = new Set();
+  for (const item of items) {
+    if (picked.size >= limit) break;
+    const keys = [...new Set(genreLabels(item.genres).map(canonicalGenre))].filter(key => !exempt.has(key));
+    if (keys.some(key => (counts.get(key) || 0) >= cap)) continue;
+    for (const key of keys) counts.set(key, (counts.get(key) || 0) + 1);
+    picked.add(item);
+  }
+  for (const item of items) { if (picked.size >= limit) break; picked.add(item); }
+  return items.filter(item => picked.has(item));
 }
 // The server notice already says what was picked, so leading model sentences that only announce the
 // selection ("로맨스 작품들로 골라봤어요.") are dropped to avoid saying it twice.
@@ -115,7 +135,7 @@ const createChatService = ({ai=createOpenAIChatClient(),recommendations=createCh
       const reasons=new Map();
       for(const r of explanation.reasons){if(!r||!items.some(i=>i.contentId===r.contentId)||reasons.has(r.contentId)||typeof r.reason!=='string'||!r.reason.trim()||r.reason.length>500)fail(502,'OPENAI_INVALID_RESPONSE');reasons.set(r.contentId,r);}
       // OTT facts come from the server, so a model sentence naming an OTT is dropped (reply) or its work is (reason).
-      const kept=items.filter(i=>reasons.get(i.contentId).fits!==false&&!mentionedOtts(reasons.get(i.contentId).reason).length).slice(0,limit);
+      const kept=diversify(items.filter(i=>reasons.get(i.contentId).fits!==false&&!mentionedOtts(reasons.get(i.contentId).reason).length),limit,intent.genres);
       if(!kept.length)return {success:true,reply:EMPTY_REPLY,intent:shownIntent,recommendations:[]};
       const modelReply=mentionedOtts(explanation.reply).length?NEUTRAL_REPLY:explanation.reply;
       const reply=joinReply(ottNotice(intent,kept),modelReply);
@@ -123,4 +143,4 @@ const createChatService = ({ai=createOpenAIChatClient(),recommendations=createCh
     },
   };
 };
-module.exports = {createChatService, hasForeignScript, ottNotice, joinReply};
+module.exports = {createChatService, hasForeignScript, ottNotice, joinReply, diversify};

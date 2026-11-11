@@ -197,3 +197,24 @@ test('RAINY/ALONE situation genres let drama-only works match; themes then Korea
   const strict = await repo.recommend({ userId: user, intent: { ...rainy, dramaMatches: false }, limit: 5 });
   assert.deepEqual(strict.map(i => i.contentId), ['1']);
 });
+
+test('no single genre fills more than half of the cards unless the search asked for it; short lists refill', async () => {
+  const { diversify } = require('../services/chatService');
+  const card = (id, genres) => ({ contentId: String(id), title: `작품${id}`, contentType: 'MOVIE', genres, overview: 'x', ottProviders: [] });
+  const cards = [card(1, '애니메이션, 가족'), card(2, '애니메이션'), card(3, '애니메이션, 코미디'), card(4, '애니메이션'),
+    card(5, '로맨스'), card(6, '액션'), card(7, '애니메이션'), card(8, '휴먼·드라마')];
+  assert.deepEqual(diversify(cards, 5).map(i => i.contentId), ['1', '2', '5', '6', '8']);
+  assert.deepEqual(diversify(cards, 5, ['애니메이션']).map(i => i.contentId), ['1', '2', '3', '4', '5']);
+  // Drama is never counted.
+  assert.equal(diversify([1, 2, 3, 4, 5].map(n => card(n, '휴먼·드라마')), 5).length, 5);
+  // Not enough other works: skipped ones come back in their original order.
+  assert.deepEqual(diversify(cards.slice(0, 5), 5).map(i => i.contentId), ['1', '2', '3', '4', '5']);
+  assert.deepEqual(diversify(cards, 1).map(i => i.contentId), ['1']);
+  // Through the service: the 8 explained candidates are cut to 5 with the cap.
+  const service = createChatService({ env: {}, ai: { configured() {},
+    understand: async () => ({ contentType: 'MOVIE', genres: [], keywords: [], mood: 'BORED', excludeGenres: [], ott: 'NONE', offTopic: false, themes: [], situations: [] }),
+    explain: async (_m, _i, items) => ({ reply: '심심할 땐 이런 작품이 좋아요.', reasons: items.map(i => ({ contentId: i.contentId, reason: '재미있어요.', fits: true })) }) },
+  recommendations: { recommend: async ({ limit }) => cards.slice(0, limit) } });
+  const out = await service.chat(user, { message: '심심해', limit: 5 });
+  assert.deepEqual(out.recommendations.map(i => i.contentId), ['1', '2', '5', '6', '8']);
+});
