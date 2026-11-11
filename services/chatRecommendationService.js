@@ -145,8 +145,8 @@ const createChatRecommendationService = ({repository,db=pool,readRows=readAlgori
       add(stored,'STORED_RECOMMENDATION');
       if(countType()<limit) add(await repository.getPopularContents({contentType,limit:60}),'POPULAR_FALLBACK');
     }
-    // One stable ordering: theme mentions in title/overview, then candidate source, then works linked
-    // to a known domestic OTT (OTT only raises rank, it never filters unless asked for).
+    // Order: theme mentions in title/overview -> Korean works (origin policy, inside each theme tier)
+    // -> candidate source -> works linked to a known domestic OTT (OTT never filters unless asked for).
     // One-letter themes ('개') would match 개봉/소개 in any overview, so they do not score.
     const themes=(intent.themes||[]).map(t=>t.trim().toLocaleLowerCase()).filter(t=>t.length>=2);
     const hits=i=>themes.filter(t=>`${i.title} ${i.overview}`.toLocaleLowerCase().includes(t)).length;
@@ -155,13 +155,14 @@ const createChatRecommendationService = ({repository,db=pool,readRows=readAlgori
     const onKnownOtt=i=>providers(i).some(p=>ottKeyOf(p.name));
     const sourceOrder=new Map();for(const i of items)if(!sourceOrder.has(i.source))sourceOrder.set(i.source,sourceOrder.size);
     items.sort((a,b)=>hits(b)-hits(a)||sourceOrder.get(a.source)-sourceOrder.get(b.source)||Number(onKnownOtt(b))-Number(onKnownOtt(a)));
+    const tierOf=themes.length?hits:undefined;
     let candidates=items;
     if(ott){
       // Requested OTT: keep its works; none -> works on any OTT first, then the rest (the reply says so).
       const wanted=items.filter(i=>providers(i).some(p=>ottKeyOf(p.name)===ott));
       candidates=wanted.length?wanted:[...items.filter(i=>providers(i).length),...items.filter(i=>!providers(i).length)];
     }
-    const selected=await originPolicy.order(candidates,{interestedContentIds:preferences.interestedContentIds||[],contentType:intent.contentType,limit});
+    const selected=await originPolicy.order(candidates,{interestedContentIds:preferences.interestedContentIds||[],contentType:intent.contentType,limit,tierOf});
     const ids=selected.map(i=>i.contentId);
     const overviews=await overviewsFor(ids);
     return selected.map(item=>({...item,overview:overviews.get(item.contentId)||item.overview,

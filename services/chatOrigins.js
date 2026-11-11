@@ -40,7 +40,20 @@ function createChatOrigins({env=process.env,readFile=async filename=>{
   }};
 }
 function createChatOriginPolicy({repository=createChatOriginRepository(),origins=createChatOrigins()}={}) {
-  return {async order(items,{interestedContentIds=[],contentType,limit=10}={}){
+  // tierOf (optional): higher tiers come first as a whole (e.g. plot-theme matches); Korean-first applies inside each tier.
+  const orderTiers=async function(items,options={}){
+    const {tierOf,limit=10}=options;
+    if(!tierOf||!items.length)return orderOne(items,options);
+    const tiers=new Map();
+    for(const item of items){const tier=tierOf(item);if(!tiers.has(tier))tiers.set(tier,[]);tiers.get(tier).push(item);}
+    const output=[];
+    for(const tier of [...tiers.keys()].sort((a,b)=>b-a)){
+      if(output.length>=limit)break;
+      output.push(...await orderOne(tiers.get(tier),{...options,limit:limit-output.length}));
+    }
+    return output;
+  };
+  const orderOne=async function(items,{interestedContentIds=[],contentType,limit=10}={}){
     if(!items.length)return items;
     const mix=list=>contentType==='ANY'?interleaveByType(list,limit):list.slice(0,limit);
     const metadata=await origins.get();
@@ -56,6 +69,7 @@ function createChatOriginPolicy({repository=createChatOriginRepository(),origins
     if(selectedForeign)return mix(items);
     return [...mix(items.filter(c=>isKorean(byId.get(c.contentId)||{}))),
       ...mix(items.filter(c=>!isKorean(byId.get(c.contentId)||{})))].slice(0,limit);
-  }};
+  };
+  return {order:orderTiers};
 }
 module.exports={createChatOrigins,createChatOriginPolicy,createChatOriginRepository,validateOrigins};

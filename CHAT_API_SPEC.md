@@ -178,7 +178,7 @@ Content-Type: application/json
 - **0건 완화(DB만 다시 조회, OpenAI 호출 없음):** 제목 키워드로 0건이면 키워드를 themes로 돌려 다시 찾는다. mood 질문은 mood 장르 → 장르 없이(제외 장르는 유지) 순으로 다시 찾아 0건으로 끝나지 않게 한다. 응답 `intent`는 실제로 찾은 조건이다. 끝까지 0건이면 reply는 `조건에 맞는 작품을 찾지 못했어요. 조건을 조금 바꿔 주세요.`
 - **reply 잇기:** 서버 OTT 문장을 붙일 때, 모델 reply 앞쪽에서 선택만 알리는 문장("…골라봤어요.")은 뺀다.
 - **낯선 작품 제외:** 줄거리가 비었거나 제목에 한글이 없는 작품은 어느 출처에서도 쓰지 않는다.
-- **국내 OTT 순위 가산:** 정렬은 themes 일치 수 → 후보 출처 순서 → 국내 OTT(`services/chatOtt.js`가 아는 OTT)에 연결된 작품 순이다. OTT를 직접 말하지 않았으면 거르지 않는다. 장르 후보도 장르 일치 다음에 TMDB 투표 수 20 이상을 먼저 둔다.
+- **정렬·국내 OTT 순위 가산:** 정렬은 themes 일치 수 → 한국 작품(`CHAT_TMDB_ORIGINS_PATH`가 있을 때, themes 일치 수가 같은 묶음 안에서) → 후보 출처 순서 → 국내 OTT(`services/chatOtt.js`가 아는 OTT)에 연결된 작품 순이다. 줄거리 키워드 일치가 한국 작품 우선보다 앞선다. OTT를 직접 말하지 않았으면 거르지 않는다. 장르 후보도 장르 일치 다음에 TMDB 투표 수 20 이상을 먼저 둔다.
 - **OTT 로고:** `ott_provider.ott_icon_url`이 비어 있으면 `config/ottProviderLinks.json`의 TMDB 로고를 쓴다(Apple TV+·라프텔은 없음 → `null`).
 - **추천과 무관한 질문:** intent의 `offTopic`이 true이고 mood·장르·키워드·OTT가 모두 없으면 검색과 설명 호출 없이 `저는 영화·드라마 추천을 도와드려요. 보고 싶은 분위기나 장르, 지금 기분을 말해 주세요.`를 돌려준다(OpenAI 1회, `recommendations: []`). 심심해·우울해 같은 감정은 무관한 질문이 아니다.
 - **`fits`:** 후보를 `limit+3`개(최대 10)까지 받아 설명을 요청하고, 설명이 `fits=false`로 표시한 작품을 뺀 뒤 앞에서 `limit`개를 쓴다.

@@ -84,3 +84,20 @@ test('feeling themes from the intent model widen ranking; MISSING never adds rom
   const out = await repo.recommend({ userId: user, intent: { ...intent, themes: missing.themes }, limit: 5 });
   assert.deepEqual(out.map(i => i.contentId), ['3', '1', '2']);
 });
+
+test('plot-theme matches outrank Korean-first; Korean-first still applies inside each theme tier', async () => {
+  const { createChatOriginPolicy } = require('../services/chatOrigins');
+  const origin = new Map([['MOVIE:1', { originalLanguage: 'ko', countryCodes: ['KR'] }], ['MOVIE:2', { originalLanguage: 'es', countryCodes: ['MX'] }],
+    ['MOVIE:3', { originalLanguage: 'ko', countryCodes: ['KR'] }], ['MOVIE:4', { originalLanguage: 'en', countryCodes: ['US'] }]]);
+  const originPolicy = createChatOriginPolicy({ origins: { get: async () => origin },
+    repository: { getContentRefsByIds: async ids => ids.map(id => ({ content_id: id, content_type: 'MOVIE', tmdb_id: id })) } });
+  const rows = [row(1, '한국 가족 드라마', '가족이 다시 모이는 이야기'), row(2, '치와와 대소동', '사라진 강아지를 찾아 떠나는 모험'),
+    row(3, '한국 반려견 영화', '떠난 반려견을 그리워하는 소년'), row(4, '미국 가족 영화', '가족 이야기')];
+  const repo = createChatRecommendationService({ ...base, originPolicy, ottFor: async () => new Map(),
+    repository: { getRecommendedContents: async () => [], getPopularContents: async () => rows } });
+  const out = await repo.recommend({ userId: user, intent: { ...intent, themes: ['강아지', '반려견'] }, limit: 4 });
+  // Theme tier first (Korean 3 before Mexican 2), then the rest Korean-first (1 before 4).
+  assert.deepEqual(out.map(i => i.contentId), ['3', '2', '1', '4']);
+  const plain = await repo.recommend({ userId: user, intent, limit: 4 });
+  assert.deepEqual(plain.map(i => i.contentId), ['1', '3', '2', '4']);
+});
