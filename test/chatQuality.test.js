@@ -67,3 +67,18 @@ test('legacy recommendation path applies TMDB country priority before truncating
   const out=await repo.recommend({userId:user,intent,limit:1});
   assert.equal(out[0].contentId,'2');assert.equal(out[0].source,'GENRE_MATCH');
 });
+
+test('default exclusion query also drops works that only have episode records',async()=>{
+  let captured;
+  const db={query:async(options,params)=>{captured={sql:options.sql,params};return [[{content_id:'7'}]];}};
+  const repo=createChatRecommendationService({db,readRows:async()=>[],env:{},
+    genreCandidates:async()=>[row(7,'에피소드만 기록한 작품'),row(8,'새 코미디')],
+    overviewsFor:async()=>new Map(),ottFor:async()=>new Map(),
+    onboarding:{getOnboardingPreferences:async()=>({genreIds:[]})},genreRepository:{getAnimationGenreIds:async()=>[]},
+    originPolicy:{order:async items=>items},
+    repository:{getRecommendedContents:async()=>[],getPopularContents:async()=>[]}});
+  const out=await repo.recommend({userId:user,intent,limit:5});
+  assert.match(captured.sql,/FROM episode_record WHERE user_id=\? AND deleted_at IS NULL/);
+  assert.deepEqual(captured.params,[user,user,user,user]);
+  assert.deepEqual(out.map(x=>x.contentId),['8']);
+});

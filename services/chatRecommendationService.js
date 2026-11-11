@@ -34,7 +34,8 @@ const createChatRecommendationService = ({repository=homeRepository,db=pool,read
   excludedIds ||= async userId => {
     const [rows]=await db.query(queryOptions(`SELECT CAST(content_id AS CHAR) AS content_id FROM user_content_status WHERE user_id=? AND deleted_at IS NULL
       UNION SELECT CAST(content_id AS CHAR) FROM overall_review WHERE user_id=? AND deleted_at IS NULL
-      UNION SELECT CAST(content_id AS CHAR) FROM scene_record WHERE user_id=? AND deleted_at IS NULL`),[userId,userId,userId]);
+      UNION SELECT CAST(content_id AS CHAR) FROM scene_record WHERE user_id=? AND deleted_at IS NULL
+      UNION SELECT CAST(content_id AS CHAR) FROM episode_record WHERE user_id=? AND deleted_at IS NULL`),[userId,userId,userId,userId]);
     return rows.map(r=>String(r.content_id));
   };
   genreCandidates ||= async (contentType, genres, limit) => {
