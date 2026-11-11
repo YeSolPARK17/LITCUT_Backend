@@ -26,7 +26,8 @@ function contextOf(mood, situations = []) {
   const m = moodGenres(mood);
   const s = situations.map(key => situationConfig.situations[key]);
   return { genres: uniqueDisplay([...m.genres, ...s.flatMap(x => x.genres || [])]),
-    exclude: uniqueDisplay([...m.exclude, ...s.flatMap(x => x.exclude || [])]), themes: s.flatMap(x => x.themes || []) };
+    exclude: uniqueDisplay([...m.exclude, ...s.flatMap(x => x.exclude || [])]), themes: s.flatMap(x => x.themes || []),
+    dramaMatches: s.some(x => x.dramaMatches === true) };
 }
 const validSituations = list => Array.isArray(list) && list.length <= 3 && new Set(list).size === list.length && list.every(k => SITUATIONS.includes(k));
 // Explicit request for adult-rated works (server rule, not the model).
@@ -55,7 +56,10 @@ function normalizeIntent(raw, message) {
   const context = contextOf(mood, situations);
   // A feeling or situation with no genre of its own (or only Drama, which the model infers from feelings)
   // searches the mood/situation genres.
-  if (contextual && context.genres.length && (genres.length === 0 || (genres.every(isWeakGenre) && !asksHumanDrama(message)))) genres = context.genres;
+  const fromContext = contextual && context.genres.length > 0 && (genres.length === 0 || (genres.every(isWeakGenre) && !asksHumanDrama(message)));
+  if (fromContext) genres = context.genres;
+  // RAINY/ALONE: a work with only 휴먼·드라마 counts as a genre match (the recommender reads this flag).
+  const dramaMatches = fromContext && context.dramaMatches;
 
   const requested = new Set(genres.map(canonicalGenre));
   const lightExclude = moodConfig.lightRequest.exclude;
@@ -69,7 +73,7 @@ function normalizeIntent(raw, message) {
   const keywords = contextual ? [] : raw.keywords;
   // Off-topic only when nothing in the message points at a recommendation (the model flag alone is not enough).
   const offTopic = raw.offTopic === true && !contextual && ott === 'NONE' && !raw.genres.length && !raw.keywords.length;
-  return { contentType: raw.contentType, genres, keywords, themes, mood, situations, ott, excludeGenres: exclude, offTopic,
+  return { contentType: raw.contentType, genres, keywords, themes, mood, situations, ott, excludeGenres: exclude, offTopic, dramaMatches,
     adultRequested: ADULT_REQUEST.test(message) };
 }
 // Looser searches tried in order when a search finds nothing (DB only, no OpenAI call).

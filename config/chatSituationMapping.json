@@ -1,10 +1,10 @@
 {
-  "_comment": "POST /api/chat legacy mode. intent.situations (set by the intent model, internal only) -> genres to search, plot themes that raise rank, and genres to exclude. Used when the user names no genre; combined with mood genres when both are present. themes are words likely to appear in a Korean overview (one-letter themes do not score). Genre names go through services/chatGenres.js; 휴먼·드라마 is a weak genre (tie-breaker only).",
+  "_comment": "POST /api/chat legacy mode. intent.situations (set by the intent model, internal only) -> genres to search, plot themes that raise rank, and genres to exclude. Used when the user names no genre; combined with mood genres when both are present. themes are words likely to appear in a Korean overview (one-letter themes do not score). Genre names go through services/chatGenres.js; 휴먼·드라마 is a weak genre (tie-breaker only); dramaMatches lets a work with only 휴먼·드라마 match when the genres come from that situation (quiet, emotional picks).",
   "situations": {
-    "RAINY": { "label": "비 오는 날", "genres": ["로맨스", "휴먼·드라마"], "themes": ["잔잔", "감성", "빗속", "비 오는"], "exclude": [] },
+    "RAINY": { "label": "비 오는 날", "dramaMatches": true, "genres": ["로맨스", "휴먼·드라마"], "themes": ["잔잔", "감성", "빗속", "비 오는"], "exclude": [] },
     "FRIENDS": { "label": "친구와", "genres": ["코미디", "모험"], "themes": ["친구", "우정", "동창"], "exclude": ["공포"] },
     "TRAVEL": { "label": "여행 중", "genres": ["모험", "코미디"], "themes": ["여행", "로드무비", "떠나", "휴가"], "exclude": ["공포"] },
-    "ALONE": { "label": "혼자", "genres": ["휴먼·드라마"], "themes": ["잔잔", "일상", "혼자"], "exclude": [] },
+    "ALONE": { "label": "혼자", "dramaMatches": true, "genres": ["휴먼·드라마"], "themes": ["잔잔", "일상", "혼자"], "exclude": [] },
     "FAMILY": { "label": "가족과", "genres": ["가족", "코미디"], "themes": ["가족"], "exclude": ["공포", "스릴러", "범죄", "전쟁"] },
     "DATE": { "label": "연인과", "genres": ["로맨스", "코미디"], "themes": ["연인", "사랑"], "exclude": ["공포"] }
   }

@@ -126,7 +126,8 @@ const createChatRecommendationService = ({repository,db=pool,clock=Date.now,birt
     const types=intent.contentType==='ANY'?['MOVIE','DRAMA']:[intent.contentType];
     // A work must match a requested strong genre when there is one; Drama alone matches only a Drama-only request.
     const strongGenres=intent.genres.filter(g=>!isWeakGenre(g));
-    const matchGenres=strongGenres.length?strongGenres:intent.genres;
+    // dramaMatches (RAINY/ALONE situation genres): Drama alone also counts, so quiet human dramas qualify.
+    const matchGenres=strongGenres.length&&!intent.dramaMatches?strongGenres:intent.genres;
     const avoid=intent.excludeGenres||[];
     const ott=intent.ott&&intent.ott!=='NONE'?intent.ott:null;
     const ottNames=ott?ottAliases(ott):[];

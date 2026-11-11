@@ -174,3 +174,26 @@ test('popular fallback cards go through Korean-first ordering', async () => {
   assert.deepEqual(out.map(i => [i.contentId, i.source]), [['3', 'POPULAR_FALLBACK'], ['1', 'POPULAR_FALLBACK']]);
   assert.equal(asked.limit, 200);
 });
+
+test('RAINY/ALONE situation genres let drama-only works match; themes then Korean-first ordering stays', async () => {
+  const raw = extra => ({ contentType: 'MOVIE', genres: [], keywords: [], mood: 'NONE', excludeGenres: [], ott: 'NONE', offTopic: false, themes: [], situations: [], ...extra });
+  const rainy = normalizeIntent(raw({ situations: ['RAINY'] }), '비 오는 날 볼 영화');
+  assert.equal(rainy.dramaMatches, true);
+  assert.equal(normalizeIntent(raw({ situations: ['FRIENDS'] }), '친구랑 볼 영화').dramaMatches, false);
+  // An explicit genre keeps the strong-genre rule.
+  assert.equal(normalizeIntent(raw({ situations: ['RAINY'], genres: ['코미디'] }), '비 오는 날 코미디').dramaMatches, false);
+  const { createChatOriginPolicy } = require('../services/chatOrigins');
+  const origin = new Map([['MOVIE:1', { originalLanguage: 'en', countryCodes: ['US'] }], ['MOVIE:2', { originalLanguage: 'ko', countryCodes: ['KR'] }],
+    ['MOVIE:3', { originalLanguage: 'en', countryCodes: ['US'] }], ['MOVIE:4', { originalLanguage: 'ko', countryCodes: ['KR'] }]]);
+  const originPolicy = createChatOriginPolicy({ origins: { get: async () => origin },
+    repository: { getContentRefsByIds: async ids => ids.map(id => ({ content_id: id, content_type: 'MOVIE', tmdb_id: id })) } });
+  const rows = [{ ...row(1, '외국 로맨스', '사랑 이야기'), genres: '로맨스' }, { ...row(2, '한국 드라마 영화', '가족 이야기'), genres: '휴먼·드라마' },
+    { ...row(3, '외국 잔잔한 영화', '잔잔한 하루'), genres: '휴먼·드라마' }, { ...row(4, '한국 스릴러', '추적'), genres: '스릴러' }];
+  const repo = createChatRecommendationService({ ...base, originPolicy, ottFor: async () => new Map(),
+    repository: { getRecommendedContents: async () => [], getPopularContents: async () => rows } });
+  const out = await repo.recommend({ userId: user, intent: rainy, limit: 5 });
+  // 3 matches the theme 잔잔 first; then Korean 2; then foreign 1. The thriller never matches.
+  assert.deepEqual(out.map(i => i.contentId), ['3', '2', '1']);
+  const strict = await repo.recommend({ userId: user, intent: { ...rainy, dramaMatches: false }, limit: 5 });
+  assert.deepEqual(strict.map(i => i.contentId), ['1']);
+});
