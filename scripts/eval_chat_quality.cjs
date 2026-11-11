@@ -1,0 +1,203 @@
+// Fixed-question quality check for POST /api/chat (legacy mode) through the same service functions.
+// Usage:
+//   node scripts/eval_chat_quality.cjs                      -> prints the plan and paid-call estimate only (no DB, no OpenAI)
+//   node scripts/eval_chat_quality.cjs --confirm            -> runs: DB reads + real OpenAI calls (paid)
+//   node scripts/eval_chat_quality.cjs --confirm --no-ai    -> DB reads only, fixture intents, no OpenAI calls
+//   node scripts/eval_chat_quality.cjs --confirm --intents-from=out.json
+//                                                           -> reuse intents from an earlier --out file, explanation still paid
+// Options: --limit=N (1-10, default 5), --only=1,3 (question numbers), --out=path.json (results without user/key data)
+// Env: CHAT_EVAL_USER_ID (numeric user id of a TEST account; never printed). Point DB_* at a test/staging DB, never production.
+// Never prints the API key, DB settings, user id or the raw provider response.
+const fs = require('node:fs');
+
+const QUESTIONS = [
+  { text: '가볍게 웃을 수 있는 드라마', kind: 'GENRE', avoid: ['horror', 'thriller', 'crime'], expectType: 'DRAMA',
+    fixture: { contentType: 'DRAMA', genres: ['코미디'], keywords: [] } },
+  { text: '심심해', kind: 'EMOTION', avoid: ['horror', 'thriller', 'crime'],
+    fixture: { contentType: 'ANY', genres: [], keywords: [] } },
+  { text: '우울해', kind: 'EMOTION', avoid: ['horror', 'thriller', 'crime'],
+    fixture: { contentType: 'ANY', genres: [], keywords: [] } },
+  { text: '강아지별에 간 내 강아지가 보고싶어', kind: 'EMOTION', avoid: ['horror', 'thriller', 'crime'],
+    fixture: { contentType: 'ANY', genres: [], keywords: [] } },
+  { text: '공포영화', kind: 'GENRE', expectType: 'MOVIE', expectGenre: 'horror',
+    fixture: { contentType: 'MOVIE', genres: ['공포'], keywords: [] } },
+  { text: '넷플릭스에서 볼 로맨스', kind: 'GENRE', expectGenre: 'romance', expectOtt: 'netflix',
+    fixture: { contentType: 'ANY', genres: ['로맨스'], keywords: [] } },
+  { text: '오늘 날씨 어때?', kind: 'OFF_TOPIC',
+    fixture: { contentType: 'ANY', genres: [], keywords: [] } },
+];
+// Wording that admits the work does not fit the request (problem 4).
+const MISFIT = /맞지\s?않|어울리지\s?않|부합하지\s?않|거리가\s?(?:있|멀)|다르지만|아니지만|관련이\s?없|맞진\s?않/u;
+
+const args = process.argv.slice(2);
+const flag = name => args.includes(`--${name}`);
+const option = name => args.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3);
+
+// understand + explain per question; explain is retried once on formal endings; no explain when nothing is found.
+function estimateCalls(count, { noAi = false, reuseIntents = false } = {}) {
+  if (noAi) return { min: 0, expected: 0, max: 0 };
+  const understand = reuseIntents ? 0 : count;
+  return { min: understand, expected: understand + count, max: understand + count * 2 };
+}
+
+function selectQuestions(only) {
+  if (!only) return QUESTIONS.map((q, i) => ({ ...q, no: i + 1 }));
+  const wanted = new Set(only.split(',').map(Number));
+  if ([...wanted].some(n => !Number.isInteger(n) || n < 1 || n > QUESTIONS.length)) throw Error('INVALID_ONLY');
+  return QUESTIONS.map((q, i) => ({ ...q, no: i + 1 })).filter(q => wanted.has(q.no));
+}
+
+function flagsFor(question, item) {
+  const { canonicalGenre } = require('../services/chatGenres');
+  const genres = new Set(String(item.genres || '').split(/[,|/]/).map(s => s.trim()).filter(Boolean).map(canonicalGenre));
+  const flags = [];
+  for (const g of question.avoid || []) if (genres.has(g)) flags.push(`장르:${g}`);
+  if (question.expectGenre && !genres.has(question.expectGenre)) flags.push(`${question.expectGenre}아님`);
+  if (question.expectType && item.contentType !== question.expectType) flags.push(`유형:${item.contentType}`);
+  if (genres.size === 1 && genres.has('drama') && question.expectGenre !== 'drama') flags.push('드라마만');
+  if (!String(item.overview || '').trim()) flags.push('줄거리없음');
+  if (!/[가-힣]/u.test(item.title || '')) flags.push('영문제목');
+  const providers = item.ottProviders || [];
+  if (!providers.length) flags.push('OTT없음');
+  else if (providers.every(p => !p.logoUrl)) flags.push('로고없음');
+  if (question.expectOtt && !providers.some(p => String(p.name).toLowerCase().includes(question.expectOtt))) flags.push(`${question.expectOtt}아님`);
+  if (MISFIT.test(item.reason || '')) flags.push('부적합설명');
+  return flags;
+}
+
+// East Asian characters take two terminal columns.
+const width = s => [...s].reduce((n, c) => n + (/[ᄀ-ᅟ⺀-꓏가-힣豈-﫿＀-｠]/u.test(c) ? 2 : 1), 0);
+function fit(value, max) {
+  const text = String(value ?? '').replace(/\s+/g, ' ');
+  let out = text;
+  if (width(text) > max) {
+    out = '';
+    for (const c of text) { if (width(out + c) > max - 1) break; out += c; }
+    out += '…';
+  }
+  return out + ' '.repeat(Math.max(0, max - width(out)));
+}
+function table(rows, columns) {
+  const line = cells => cells.map((c, i) => fit(c, columns[i][1])).join(' | ');
+  console.log(line(columns.map(c => c[0])));
+  console.log(columns.map(c => '-'.repeat(c[1])).join('-+-'));
+  for (const r of rows) console.log(line(r));
+}
+
+const sameItems = (a, b) => {
+  const x = a.map(i => i.contentId); const y = b.map(i => i.contentId);
+  const shared = x.filter(id => y.includes(id)).length;
+  return { shared, of: Math.max(x.length, y.length), sameOrder: x.length > 0 && x.join() === y.join() };
+};
+
+async function main() {
+  const limit = option('limit') === undefined ? 5 : Number(option('limit'));
+  if (!Number.isInteger(limit) || limit < 1 || limit > 10) throw Error('INVALID_LIMIT');
+  const questions = selectQuestions(option('only'));
+  const noAi = flag('no-ai');
+  const intentsFrom = option('intents-from');
+  const calls = estimateCalls(questions.length, { noAi, reuseIntents: Boolean(intentsFrom) });
+
+  console.log(`질문 ${questions.length}개, limit=${limit}, 모드=${noAi ? 'no-ai(고정 intent, OpenAI 호출 없음)' : intentsFrom ? 'intent 재사용 + 실제 설명 호출' : '실제 OpenAI 호출'}`);
+  console.log(`유료 OpenAI 호출 수: 최소 ${calls.min} / 예상 ${calls.expected} / 최대 ${calls.max}` +
+    (calls.max ? ' (질문당 intent 1 + 설명 1, 해요체 재시도 시 +1, 결과 0건이면 설명 생략)' : ''));
+  if (!flag('confirm')) {
+    console.log('실행하지 않았어요. 테스트 DB로 연결된 환경에서 --confirm을 붙여 다시 실행하세요.');
+    return;
+  }
+
+  require('../config/env').loadEnv();
+  const userId = process.env.CHAT_EVAL_USER_ID;
+  if (!/^[1-9][0-9]{0,19}$/.test(String(userId || ''))) throw Error('CHAT_EVAL_USER_ID_REQUIRED');
+  let reused = new Map();
+  if (intentsFrom) {
+    const saved = JSON.parse(fs.readFileSync(intentsFrom, 'utf8'));
+    reused = new Map((saved.results || []).filter(r => r.intent).map(r => [r.question, r.intent]));
+  }
+
+  const { createOpenAIChatClient } = require('../services/openaiChatClient');
+  const { createChatService } = require('../services/chatService');
+  const { createChatRecommendationService } = require('../services/chatRecommendationService');
+  const env = { ...process.env, CHAT_RECOMMENDATION_MODE: 'legacy', CHAT_DAILY_LIMIT: '1000' };
+  console.log(JSON.stringify({
+    openaiEnabled: env.OPENAI_CHAT_ENABLED === 'true', keyConfigured: Boolean(env.OPENAI_API_KEY?.trim()),
+    model: noAi ? null : env.OPENAI_TEXT_MODEL || null, koreanFirstOrigins: Boolean(env.CHAT_TMDB_ORIGINS_PATH),
+    algorithmCsv: Boolean(env.CHAT_RECOMMENDATIONS_CSV),
+  }));
+
+  const used = { understand: 0, explain: 0 };
+  let current;
+  const real = noAi ? null : createOpenAIChatClient({ env, logFailure: (event, d) => { current.failure = { stage: d.stage, failure: d.failure, status: d.status, code: d.code }; } });
+  const ai = {
+    configured: () => (real ? real.configured() : undefined),
+    async understand(message) {
+      if (reused.has(current.question.text)) return structuredClone(reused.get(current.question.text));
+      if (!real) return structuredClone(current.question.fixture);
+      used.understand++; return real.understand(message);
+    },
+    async explain(message, intent, items, styleCorrection) {
+      if (!real) return { reply: '(no-ai)', reasons: items.map(i => ({ contentId: i.contentId, reason: '' })) };
+      used.explain++; return real.explain(message, intent, items, styleCorrection);
+    },
+  };
+  const service = createChatService({ ai, recommendations: createChatRecommendationService({ env }), env });
+
+  const results = [];
+  try {
+    for (const question of questions) {
+      current = { question, failure: null };
+      const intentSource = reused.has(question.text) ? 'reused' : noAi ? 'fixture' : 'openai';
+      console.log(`\n[${question.no}] ${question.text}  (${question.kind})`);
+      try {
+        const out = await service.chat(userId, { message: question.text, limit });
+        const items = out.recommendations.map(i => ({ ...i, flags: flagsFor(question, i) }));
+        console.log(`intent(${intentSource}): ${JSON.stringify(out.intent)}`);
+        if (!noAi) console.log(`reply: ${fit(out.reply, 100).trim()}`);
+        if (!items.length) console.log('추천 0건');
+        else table(items.map((i, n) => [n + 1, i.title, i.contentType === 'MOVIE' ? '영화' : '드라마', i.genres, i.source,
+          i.ottProviders.length ? `Y(${i.ottProviders.length})` : 'N', noAi ? '-' : i.reason, i.flags.join(',') || '-']),
+        [['#', 2], ['제목', 24], ['유형', 6], ['장르', 22], ['source', 21], ['OTT', 5], ['reason 앞부분', 40], ['경고', 28]]);
+        if (question.kind === 'OFF_TOPIC' && items.length) console.log('경고: 추천과 무관한 질문에 작품을 추천했어요.');
+        results.push({ no: question.no, question: question.text, kind: question.kind, intentSource, intent: out.intent,
+          reply: noAi ? null : out.reply, items: items.map(({ contentId, title, contentType, genres, source, ottProviders, overview, reason, flags }) => ({
+            contentId, title, contentType, genres, source, ottCount: ottProviders.length,
+            ottNames: ottProviders.map(p => p.name), hasOverview: Boolean(String(overview || '').trim()), reason: reason || null, flags })) });
+      } catch (error) {
+        // Error code and provider failure identifiers only.
+        const code = typeof error?.code === 'string' && /^[A-Z_]{2,60}$/.test(error.code) ? error.code : 'UNEXPECTED_ERROR';
+        console.log(`실패: ${code}${current.failure ? ` ${JSON.stringify(current.failure)}` : ''}`);
+        results.push({ no: question.no, question: question.text, kind: question.kind, intentSource, error: code });
+      }
+    }
+  } finally {
+    await require('../config/db').end().catch(() => {});
+  }
+
+  console.log('\n== 요약');
+  table(results.map(r => {
+    const counts = {};
+    for (const i of r.items || []) for (const f of i.flags) counts[f] = (counts[f] || 0) + 1;
+    return [r.no, r.question, r.error || (r.items.length + '건'), Object.entries(counts).map(([k, v]) => `${k}×${v}`).join(', ') || '-'];
+  }), [['#', 2], ['질문', 34], ['결과', 28], ['경고 집계', 60]]);
+  const emotion = results.filter(r => r.kind === 'EMOTION' && r.items);
+  for (let a = 0; a < emotion.length; a++) for (let b = a + 1; b < emotion.length; b++) {
+    const s = sameItems(emotion[a].items, emotion[b].items);
+    console.log(`겹침 [${emotion[a].no}]↔[${emotion[b].no}]: ${s.shared}/${s.of}${s.sameOrder ? ' (순서까지 같음)' : ''}`);
+  }
+  console.log(`실제 유료 호출: intent ${used.understand}, 설명 ${used.explain}, 합계 ${used.understand + used.explain}`);
+
+  const out = option('out');
+  if (out) {
+    fs.writeFileSync(out, JSON.stringify({ version: 'chat-eval-v1', generatedAt: new Date().toISOString(), limit,
+      mode: noAi ? 'no-ai' : intentsFrom ? 'reused-intents' : 'openai', calls: used, results }, null, 2));
+    console.log(`결과 저장: ${out}`);
+  }
+}
+
+if (require.main === module) {
+  main().catch(error => {
+    console.error(`중단: ${/^[A-Z_]{2,60}$/.test(error?.message || '') ? error.message : 'UNEXPECTED_ERROR'}`);
+    process.exitCode = 1;
+  });
+}
+module.exports = { QUESTIONS, estimateCalls, flagsFor, selectQuestions, sameItems };
