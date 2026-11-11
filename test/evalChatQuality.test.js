@@ -64,3 +64,12 @@ test('genre skew is flagged when one genre (not drama, not the asked genre) is o
   assert.deepEqual(genreSkew(QUESTIONS[7], cards), ['장르쏠림:animation×3']);
   assert.deepEqual(genreSkew(QUESTIONS[7], cards.slice(1)), []);
 });
+
+test('genre skew uses the server exemptions: the genres the search used are not counted', () => {
+  const { genreSkew } = require('../scripts/eval_chat_quality.cjs');
+  const cards = ['코미디, 모험', '코미디', '코미디, 가족', '모험', '애니메이션'].map(genres => ({ genres }));
+  assert.deepEqual(genreSkew(QUESTIONS[8], cards), ['장르쏠림:comedy×3']);
+  assert.deepEqual(genreSkew(QUESTIONS[8], cards, ['코미디', '모험']), []);
+  assert.deepEqual(genreSkew(QUESTIONS[8], ['애니메이션, 코미디', '애니메이션', '애니메이션', '코미디', '모험'].map(genres => ({ genres })), ['코미디', '모험']),
+    ['장르쏠림:animation×3']);
+});

@@ -97,13 +97,15 @@ function replyFlags(question, reply, items) {
   return flags;
 }
 
-// One genre (other than Drama and the genres the question asks for) on more than half of the cards.
-function genreSkew(question, items) {
+// One genre on more than half of the cards. Same exemptions as the server cap (services/chatService.js
+// diversify): Drama and the genres the search used (response intent.genres: asked, mood or situation genres).
+function genreSkew(question, items, searchGenres = []) {
   const { canonicalGenre } = require('../services/chatGenres');
+  const exempt = new Set(['drama', ...searchGenres.map(canonicalGenre), ...(question.expectGenre ? [question.expectGenre] : [])]);
   const counts = {};
   for (const item of items) {
     for (const g of new Set(String(item.genres || '').split(/[,|/]/).map(x => x.trim()).filter(Boolean).map(canonicalGenre))) {
-      if (g === 'drama' || g === question.expectGenre) continue;
+      if (exempt.has(g)) continue;
       counts[g] = (counts[g] || 0) + 1;
     }
   }
@@ -221,7 +223,7 @@ async function main() {
         const ratings = out.recommendations.length ? await ratingsOf(out.recommendations.map(i => i.contentId)) : new Map();
         const items = out.recommendations.map(i => ({ ...i, flags: flagsFor(question, i, { ...context, ratings }) }));
         console.log(`intent(${intentSource}): ${JSON.stringify(out.intent)}`);
-        const rFlags = [...(noAi ? [] : replyFlags(question, out.reply, out.recommendations)), ...genreSkew(question, out.recommendations)];
+        const rFlags = [...(noAi ? [] : replyFlags(question, out.reply, out.recommendations)), ...genreSkew(question, out.recommendations, out.intent?.genres || [])];
         const korean = out.recommendations.length ? await koreanOf(out.recommendations.map(i => i.contentId)) : null;
         if (!noAi) console.log(`reply: ${fit(out.reply, 100).trim()}${rFlags.length ? `  [경고: ${rFlags.join(',')}]` : ''}`);
         if (korean !== null) console.log(`한국 작품 ${korean}/${items.length}`);
