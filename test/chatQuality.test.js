@@ -82,3 +82,15 @@ test('default exclusion query also drops works that only have episode records',a
   assert.deepEqual(captured.params,[user,user,user,user]);
   assert.deepEqual(out.map(x=>x.contentId),['8']);
 });
+
+test('malformed explanation is 502 before the 해요체 check, formal wording is retried once',async()=>{
+  const make=explain=>createChatService({ai:{configured(){},understand:async()=>structuredClone(intent),explain},recommendations:service().repo,env:{}});
+  for(const bad of [null,{reply:'추천해요.'},{reply:'추천해요.',reasons:[null]},{reply:'추천해요.',reasons:[{contentId:'2'}]}])
+    await assert.rejects(()=>make(async()=>bad).chat(user,{message:'심심해'}),e=>e.code==='OPENAI_INVALID_RESPONSE');
+  const calls=[];
+  const result=await make(async(_m,_i,items,retry=false)=>{calls.push(retry);
+    return {reply:retry?'추천해요.':'볼 만합니다. 재미있습니다.',reasons:items.map(i=>({contentId:i.contentId,reason:'밝아요.'}))};}).chat(user,{message:'심심해'});
+  assert.deepEqual(calls,[false,true]);assert.equal(result.reply,'추천해요.');
+  await assert.rejects(()=>make(async(_m,_i,items)=>({reply:'재미있습니다.',reasons:items.map(i=>({contentId:i.contentId,reason:'밝아요.'}))})).chat(user,{message:'심심해'}),
+    e=>e.code==='OPENAI_INVALID_RESPONSE');
+});

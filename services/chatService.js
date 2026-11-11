@@ -47,12 +47,16 @@ const createChatService = ({ai=createOpenAIChatClient(),recommendations=createCh
       let items;
       try{items=await recommendations.recommend({userId:String(userId),intent,limit});}catch{fail(503,'RECOMMENDATIONS_UNAVAILABLE');}
       if(!items.length)return {success:true,reply:'조건에 맞는 추천 콘텐츠가 없습니다. 조건을 조금 바꿔 주세요.',intent,recommendations:[]};
-      let explanation=await ai.explain(message,intent,items);
-      const formal=value=>/(?:습니다|ㅂ니다|습니까)(?:[.!?\s]|$)/u.test(String(value||''));
-      if(formal(explanation?.reply)||explanation?.reasons?.some(r=>formal(r.reason)))
-        explanation=await ai.explain(message,intent,items,true);
-      if(!explanation||typeof explanation.reply!=='string'||!explanation.reply.trim()||explanation.reply.length>2000||!Array.isArray(explanation.reasons)||explanation.reasons.length!==items.length)fail(502,'OPENAI_INVALID_RESPONSE');
-      if(formal(explanation.reply)||explanation.reasons.some(r=>formal(r.reason)))fail(502,'OPENAI_INVALID_RESPONSE');
+      // Shape first, then 해요체: a malformed response must be 502, never a TypeError (500).
+      const checkShape=e=>{if(!e||typeof e.reply!=='string'||!e.reply.trim()||e.reply.length>2000||!Array.isArray(e.reasons)||e.reasons.length!==items.length||
+        e.reasons.some(r=>!r||typeof r.reason!=='string'))fail(502,'OPENAI_INVALID_RESPONSE');return e;};
+      const formal=value=>/(?:습니다|ㅂ니다|습니까)(?:[.!?\s]|$)/u.test(value);
+      const isFormal=e=>formal(e.reply)||e.reasons.some(r=>formal(r.reason));
+      let explanation=checkShape(await ai.explain(message,intent,items));
+      if(isFormal(explanation)){
+        explanation=checkShape(await ai.explain(message,intent,items,true));
+        if(isFormal(explanation))fail(502,'OPENAI_INVALID_RESPONSE');
+      }
       const reasons=new Map();
       for(const r of explanation.reasons){if(!r||!items.some(i=>i.contentId===r.contentId)||reasons.has(r.contentId)||typeof r.reason!=='string'||!r.reason.trim()||r.reason.length>500)fail(502,'OPENAI_INVALID_RESPONSE');reasons.set(r.contentId,redactText(r.reason));}
       return {success:true,reply:redactText(explanation.reply),intent,recommendations:items.map(({algorithmReason,...item})=>({...item,reason:reasons.get(item.contentId)}))};
