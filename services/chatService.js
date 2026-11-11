@@ -3,7 +3,31 @@ const { createOpenAIChatClient } = require('./openaiChatClient');
 const { createChatRecommendationService } = require('./chatRecommendationService');
 const { redactText } = require('../utils/redact');
 const { createChatHybridService } = require('./chatHybridService');
-const { displayGenre } = require('./chatGenres');
+const { normalizeIntent, publicIntent } = require('./chatIntent');
+const { mentionedOtts, ottKeyOf, ottLabel } = require('./chatOtt');
+
+const SPARE_CANDIDATES = 3;
+const EMPTY_REPLY = '조건에 맞는 추천 콘텐츠가 없습니다. 조건을 조금 바꿔 주세요.';
+const NEUTRAL_REPLY = '요청에 맞춰 골라 봤어요.';
+const isFormal = value => /(?:습니다|ㅂ니다|습니까)(?:[.!?\s]|$)/u.test(value);
+// Korean, Latin letters, digits and basic punctuation only; quoted titles are exempt (they may be in any language).
+const ALLOWED = /^[\p{Script=Hangul}A-Za-z0-9\s.,!?~'"()\[\]{}\-–—:;·…%/&+*#@=_^<>‘’“”「」『』《》〈〉]*$/u;
+function hasForeignScript(text, titles) {
+  let rest = String(text);
+  for (const title of [...titles].sort((a, b) => b.length - a.length)) if (title) rest = rest.split(title).join(' ');
+  return !ALLOWED.test(rest);
+}
+// Fact sentence built from the final cards, never from the model.
+function ottNotice(intent, kept) {
+  if (!intent.ott || intent.ott === 'NONE') return '';
+  const label = ottLabel(intent.ott);
+  const onRequested = kept.filter(i => (i.ottProviders || []).some(p => ottKeyOf(p.name) === intent.ott)).length;
+  if (onRequested === kept.length) return `${label}에 등록된 작품으로 골랐어요.`;
+  if (onRequested) return `${label}에 등록된 작품은 ${onRequested}편이에요.`;
+  return kept.some(i => (i.ottProviders || []).length)
+    ? `${label}에서는 찾지 못했어요. 대신 다른 OTT에 등록된 작품을 추천해요.`
+    : `${label}에서는 찾지 못했어요. 대신 비슷한 작품을 추천해요.`;
+}
 
 const createChatService = ({ai=createOpenAIChatClient(),recommendations=createChatRecommendationService(),clock=Date.now,env=process.env,hybrid}={}) => {
   const requests=new Map();
@@ -40,27 +64,44 @@ const createChatService = ({ai=createOpenAIChatClient(),recommendations=createCh
         } finally { inFlight.delete(String(userId)); }
       }
       if (env.CHAT_RECOMMENDATION_MODE && env.CHAT_RECOMMENDATION_MODE !== 'legacy') fail(503,'CHAT_CONFIG_INVALID');
-      const intent=await ai.understand(message);
-      if(!intent||!['ANY','MOVIE','DRAMA'].includes(intent.contentType)||!Array.isArray(intent.genres)||!Array.isArray(intent.keywords)||
-        [...intent.genres,...intent.keywords].some(s=>typeof s!=='string'||!s.trim()||s.length>80)||intent.genres.length>5||intent.keywords.length>5)fail(502,'OPENAI_INVALID_RESPONSE');
-      intent.genres=intent.genres.map(displayGenre);
+      const raw=await ai.understand(message);
+      if(!raw||!['ANY','MOVIE','DRAMA'].includes(raw.contentType)||!Array.isArray(raw.genres)||!Array.isArray(raw.keywords)||
+        [...raw.genres,...raw.keywords].some(s=>typeof s!=='string'||!s.trim()||s.length>80)||raw.genres.length>5||raw.keywords.length>5)fail(502,'OPENAI_INVALID_RESPONSE');
+      const intent=normalizeIntent(raw,message);
+      if(!intent)fail(502,'OPENAI_INVALID_RESPONSE');
+      const shownIntent=publicIntent(intent);
+      // Spare candidates replace works the explanation marks fits=false.
+      const fetchLimit=Math.min(limit+SPARE_CANDIDATES,10);
       let items;
-      try{items=await recommendations.recommend({userId:String(userId),intent,limit});}catch{fail(503,'RECOMMENDATIONS_UNAVAILABLE');}
-      if(!items.length)return {success:true,reply:'조건에 맞는 추천 콘텐츠가 없습니다. 조건을 조금 바꿔 주세요.',intent,recommendations:[]};
-      // Shape first, then 해요체: a malformed response must be 502, never a TypeError (500).
+      try{items=await recommendations.recommend({userId:String(userId),intent,limit:fetchLimit});}catch{fail(503,'RECOMMENDATIONS_UNAVAILABLE');}
+      if(!items.length)return {success:true,reply:EMPTY_REPLY,intent:shownIntent,recommendations:[]};
+      // Shape first, then wording: a malformed response must be 502, never a TypeError (500).
       const checkShape=e=>{if(!e||typeof e.reply!=='string'||!e.reply.trim()||e.reply.length>2000||!Array.isArray(e.reasons)||e.reasons.length!==items.length||
-        e.reasons.some(r=>!r||typeof r.reason!=='string'))fail(502,'OPENAI_INVALID_RESPONSE');return e;};
-      const formal=value=>/(?:습니다|ㅂ니다|습니까)(?:[.!?\s]|$)/u.test(value);
-      const isFormal=e=>formal(e.reply)||e.reasons.some(r=>formal(r.reason));
-      let explanation=checkShape(await ai.explain(message,intent,items));
-      if(isFormal(explanation)){
-        explanation=checkShape(await ai.explain(message,intent,items,true));
-        if(isFormal(explanation))fail(502,'OPENAI_INVALID_RESPONSE');
+        e.reasons.some(r=>!r||typeof r.reason!=='string'||(r.fits!==undefined&&typeof r.fits!=='boolean')))fail(502,'OPENAI_INVALID_RESPONSE');return e;};
+      const titles=items.map(i=>i.title);
+      const issuesOf=e=>{
+        const texts=[e.reply,...e.reasons.map(r=>r.reason)];
+        return [texts.some(isFormal)&&'FORMAL',texts.some(t=>hasForeignScript(t,titles))&&'SCRIPT',
+          texts.some(t=>mentionedOtts(t).length)&&'OTT'].filter(Boolean);
+      };
+      const explainIntent={...shownIntent,mood:intent.mood};
+      let explanation=checkShape(await ai.explain(message,explainIntent,items));
+      let issues=issuesOf(explanation);
+      if(issues.length){
+        // The single retry covers every wording problem at once.
+        explanation=checkShape(await ai.explain(message,explainIntent,items,true,issues));
+        issues=issuesOf(explanation);
+        if(issues.includes('FORMAL')||issues.includes('SCRIPT'))fail(502,'OPENAI_INVALID_RESPONSE');
       }
       const reasons=new Map();
-      for(const r of explanation.reasons){if(!r||!items.some(i=>i.contentId===r.contentId)||reasons.has(r.contentId)||typeof r.reason!=='string'||!r.reason.trim()||r.reason.length>500)fail(502,'OPENAI_INVALID_RESPONSE');reasons.set(r.contentId,redactText(r.reason));}
-      return {success:true,reply:redactText(explanation.reply),intent,recommendations:items.map(({algorithmReason,...item})=>({...item,reason:reasons.get(item.contentId)}))};
+      for(const r of explanation.reasons){if(!r||!items.some(i=>i.contentId===r.contentId)||reasons.has(r.contentId)||typeof r.reason!=='string'||!r.reason.trim()||r.reason.length>500)fail(502,'OPENAI_INVALID_RESPONSE');reasons.set(r.contentId,r);}
+      // OTT facts come from the server, so a model sentence naming an OTT is dropped (reply) or its work is (reason).
+      const kept=items.filter(i=>reasons.get(i.contentId).fits!==false&&!mentionedOtts(reasons.get(i.contentId).reason).length).slice(0,limit);
+      if(!kept.length)return {success:true,reply:EMPTY_REPLY,intent:shownIntent,recommendations:[]};
+      const modelReply=mentionedOtts(explanation.reply).length?NEUTRAL_REPLY:explanation.reply;
+      const reply=[ottNotice(intent,kept),modelReply].filter(Boolean).join(' ');
+      return {success:true,reply:redactText(reply),intent:shownIntent,recommendations:kept.map(({algorithmReason,...item})=>({...item,reason:redactText(reasons.get(item.contentId).reason)}))};
     },
   };
 };
-module.exports = {createChatService};
+module.exports = {createChatService, hasForeignScript, ottNotice};

@@ -30,3 +30,16 @@ test('overlap reports identical order', () => {
   assert.deepEqual(sameItems(a, [...a]), { shared: 2, of: 2, sameOrder: true });
   assert.deepEqual(sameItems(a, [{ contentId: '2' }]), { shared: 1, of: 2, sameOrder: false });
 });
+
+test('A: reply OTT claims are checked against the cards; B: foreign script outside titles is flagged', () => {
+  const { replyFlags } = require('../scripts/eval_chat_quality.cjs');
+  const netflixQuestion = QUESTIONS[5];
+  assert.deepEqual(replyFlags(netflixQuestion, '넷플릭스에서 볼 수 있는 로맨스 작품들로 골라봤어요.', [{ title: 'A', ottProviders: [] }]),
+    ['OTT주장:NETFLIX', 'OTT없음안내누락']);
+  assert.deepEqual(replyFlags(netflixQuestion, '넷플릭스에서는 찾지 못했어요. 대신 다른 OTT에 등록된 작품을 추천해요.',
+    [{ title: 'A', ottProviders: [{ name: 'Wavve' }] }]), []);
+  assert.deepEqual(replyFlags(QUESTIONS[4], '골라 봤어요 😊', [{ title: 'アニメ', ottProviders: [] }]), ['reply외국문자']);
+  assert.deepEqual(replyFlags(QUESTIONS[4], "'アニメ'를 골랐어요.", [{ title: 'アニメ', ottProviders: [] }]), []);
+  assert.ok(flagsFor(QUESTIONS[4], { title: '버디', contentType: 'MOVIE', genres: '공포', overview: 'x', ottProviders: [],
+    reason: '공포가 मुख्य 장르예요.' }).includes('외국문자'));
+});

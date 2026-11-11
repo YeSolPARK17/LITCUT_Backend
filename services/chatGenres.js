@@ -29,4 +29,21 @@ function matchesGenres(value, requested, contentType) {
     return [key, ...(contentType === 'DRAMA' ? tvLabels[key] || [] : [])].some(name => present.has(name));
   });
 }
-module.exports = { canonicalGenre, displayGenre, matchesGenres };
+// TMDB genre IDs (movie + TV lists) used by config/emotionMapping.json.
+const tmdbGenreKeys = {28:'action',12:'adventure',16:'animation',35:'comedy',80:'crime',99:'documentary',18:'drama',
+  10751:'family',14:'fantasy',36:'history',27:'horror',10402:'music',9648:'mystery',10749:'romance',878:'science fiction',
+  53:'thriller',10752:'war',37:'western',10759:'action & adventure',10765:'sci-fi & fantasy',10768:'war & politics'};
+const genreFromTmdbId = id => tmdbGenreKeys[id] || null;
+// Drama (휴먼·드라마) is on almost every TMDB title, so it only counts when nothing stronger is asked.
+const isWeakGenre = value => canonicalGenre(value) === 'drama';
+const genreLabels = value => (Array.isArray(value) ? value : String(value || '').split(/[,|/]/)).map(s => String(s).trim()).filter(Boolean);
+// Number of requested strong genres present; drama adds a tie-breaker only.
+function genreScore(value, requested, contentType) {
+  let score = 0;
+  for (const label of requested) {
+    if (!matchesGenres(value, [label], contentType)) continue;
+    score += isWeakGenre(label) ? 0.5 : 2;
+  }
+  return score;
+}
+module.exports = { canonicalGenre, displayGenre, matchesGenres, genreFromTmdbId, isWeakGenre, genreLabels, genreScore };

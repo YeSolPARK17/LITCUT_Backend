@@ -1,0 +1,15 @@
+{
+  "_comment": "POST /api/chat legacy mode. intent.mood (set by the intent model, internal only) -> genres to search and genres to exclude. Genre names go through services/chatGenres.js (Korean/English aliases). fromEmotion reuses the TMDB genre IDs of config/emotionMapping.json (MOVIE and DRAMA lists merged); genres adds names on top. Explicitly requested genres always win over exclude. lightRequest: words that mean a light/comforting request even without a mood. Drama (휴먼·드라마) is a weak genre: it only breaks ties, so it never makes a work match by itself when other genres are requested.",
+  "moods": {
+    "DOWN": { "label": "우울·지침", "genres": ["코미디", "가족", "음악"], "exclude": ["공포", "스릴러", "범죄", "전쟁"] },
+    "BORED": { "label": "심심함", "genres": ["코미디", "모험", "판타지"], "exclude": ["공포", "스릴러", "범죄", "전쟁"] },
+    "MISSING": { "label": "그리움·상실", "fromEmotion": "5", "genres": ["가족"], "exclude": ["공포", "스릴러", "범죄", "전쟁", "액션"] },
+    "LONELY": { "label": "외로움", "genres": ["가족", "로맨스", "코미디"], "exclude": ["공포", "스릴러", "범죄", "전쟁"] },
+    "EXCITED": { "label": "설렘", "fromEmotion": "1", "exclude": ["공포", "스릴러", "범죄", "전쟁"] },
+    "ANGRY": { "label": "화남·통쾌함", "fromEmotion": "4", "exclude": ["공포"] }
+  },
+  "lightRequest": {
+    "words": ["가볍", "웃", "힐링", "편하게", "잔잔", "유쾌", "밝은", "기분 전환"],
+    "exclude": ["공포", "스릴러", "범죄", "전쟁"]
+  }
+}

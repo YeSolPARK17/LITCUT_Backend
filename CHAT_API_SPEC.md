@@ -135,7 +135,7 @@ Content-Type: application/json
 | `genres` | string | 장르 이름을 쉼표로 이은 문자열. 없으면 `""` |
 | `posterUrl` | string \| null | |
 | `detailPath` | string | `/api/contents/{contentType}/{contentId}/detail`. 상세 화면은 이 경로(내부 contentId)로 이동한다 |
-| `source` | string | 후보 출처(아래 5절). `TFIDF_PROFILE` \| `STORED_RECOMMENDATION` \| `POPULAR_FALLBACK` |
+| `source` | string | 후보 출처(아래 5절). `TFIDF_PROFILE` \| `GENRE_MATCH` \| `STORED_RECOMMENDATION` \| `POPULAR_FALLBACK` |
 | `reason` | string | OpenAI가 쓴 작품별 이유(500자 이하) |
 
 - 같은 `contentId`는 한 번만 나온다. 순서는 5절의 후보 순서 그대로다.
@@ -162,6 +162,20 @@ Content-Type: application/json
 - 현재 저장소의 CSV는 시험용 합성 사용자 행이라 실제 사용자에게는 1단계 결과가 없다. 실제로는 2·3단계가 쓰인다.
 - 요청 해석 프롬프트는 장르를 **영어**(`Comedy` 등)로 받고 DB 장르 이름은 **한국어**(`코미디` 등)다. 필터가 두 표기를 같은 장르로 비교하므로(2026-10-25 수정) 표기 차이로 후보가 빠지지 않는다. 다만 응답의 `intent.genres`는 영어로 올 수 있어 작품 `genres`와 언어가 다를 수 있다.
 - **[hybrid]** 위 1~3단계 대신 기록 기반 취향 점수 × 0.5 + 메시지·줄거리 임베딩 유사도 × 0.3 + 조건 충족 × 0.2로 순위를 매기고, 기록이 없으면 추천 대신 확인 질문(`CLARIFICATION`)을 돌려준다.
+
+### 5.1 Intent and Quality Rules (2026-11-11, team test feedback)
+
+응답 `intent`는 위 3개 필드 그대로다. 아래 값은 서버 안에서만 쓴다(`services/chatIntent.js`).
+
+- **내부 intent 필드:** `mood`(`NONE`·`DOWN`·`BORED`·`MISSING`·`LONELY`·`EXCITED`·`ANGRY`), `excludeGenres`, `ott`(`NONE`·`NETFLIX`·`TVING`·`WAVVE`·`COUPANG_PLAY`·`DISNEY_PLUS`·`WATCHA`·`APPLE_TV`·`PRIME_VIDEO`·`LAFTEL`). 값이 목록 밖이면 502 `OPENAI_INVALID_RESPONSE`.
+- **"드라마"는 형식이다:** `contentType=DRAMA`로만 쓰고 휴먼·드라마 장르로 보지 않는다. 메시지에 휴먼·감동 같은 말이 없으면, 더 구체적인 장르가 있을 때 휴먼·드라마를 뺀다. 휴먼·드라마는 약한 장르라서 다른 장르가 있으면 그 장르가 맞아야 하고, 정렬에서는 동점일 때만 쓴다.
+- **감정 질문:** `mood`가 있고 장르를 직접 말하지 않았으면 `config/chatMoodMapping.json`의 장르로 찾는다(`MISSING`·`EXCITED`·`ANGRY`는 `config/emotionMapping.json`의 TMDB 장르를 재사용). 각 mood의 제외 장르(예: 공포·스릴러·범죄)와 '가볍게·웃' 같은 가벼운 요청의 제외 장르는 모든 출처(장르 후보·저장 추천·인기 대체)에 적용한다. 사용자가 직접 요청한 장르는 제외하지 않는다.
+- **장르 후보(`GENRE_MATCH`) 정렬:** 요청한 강한 장르와 겹치는 수 → 겹치는 장르 수 → 인기도.
+- **OTT 직접 요청:** 그 OTT에 연결된(`content_ott`) 작품만 남긴다. 0건이면 다른 OTT에 연결된 작품 → 나머지 순으로 대신 추천한다.
+- **reply의 사실 문장은 서버가 쓴다:** OTT 안내는 최종 카드 기준으로 서버가 reply 앞에 붙인다(예: `넷플릭스에 등록된 작품으로 골랐어요.`, `넷플릭스에서는 찾지 못했어요. 대신 다른 OTT에 등록된 작품을 추천해요.`). 모델에는 OTT 정보를 주지 않는다. 모델 문장에 OTT 이름이 나오면 재시도하고, 그래도 나오면 reply는 `요청에 맞춰 골라 봤어요.`로 바꾸고 해당 이유의 작품은 뺀다.
+- **`fits`:** 후보를 `limit+3`개(최대 10)까지 받아 설명을 요청하고, 설명이 `fits=false`로 표시한 작품을 뺀 뒤 앞에서 `limit`개를 쓴다.
+- **문체·문자 검사:** reply와 reason에 합니다체가 있거나, 한글·영문·숫자·기본 문장부호 외 문자(작품 제목 인용은 예외)가 있으면 사유를 담아 **한 번만** 재생성한다. 재생성 뒤에도 남으면 502 `OPENAI_INVALID_RESPONSE`.
+- **OpenAI 호출 수:** 그대로 보통 2회, 재시도가 있으면 3회, 후보가 없으면 1회.
 
 ## 6. `OPENAI_CHAT_ENABLED` Switch
 

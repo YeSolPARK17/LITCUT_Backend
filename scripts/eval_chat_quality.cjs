@@ -62,6 +62,30 @@ function flagsFor(question, item) {
   else if (providers.every(p => !p.logoUrl)) flags.push('로고없음');
   if (question.expectOtt && !providers.some(p => String(p.name).toLowerCase().includes(question.expectOtt))) flags.push(`${question.expectOtt}아님`);
   if (MISFIT.test(item.reason || '')) flags.push('부적합설명');
+  const { hasForeignScript } = require('../services/chatService');
+  if (item.reason && hasForeignScript(item.reason, [item.title])) flags.push('외국문자');
+  return flags;
+}
+
+// Reply-level checks. A: OTT claims must match the cards (and a missing requested OTT must be said).
+// B: no characters outside Korean/Latin/digits/basic punctuation, titles exempt.
+function replyFlags(question, reply, items) {
+  const { mentionedOtts, ottKeyOf } = require('../services/chatOtt');
+  const { hasForeignScript } = require('../services/chatService');
+  const flags = [];
+  if (!reply) return flags;
+  const onCards = new Set(items.flatMap(i => (i.ottProviders || []).map(p => ottKeyOf(p.name)).filter(Boolean)));
+  const allOn = key => items.length > 0 && items.every(i => (i.ottProviders || []).some(p => ottKeyOf(p.name) === key));
+  for (const key of mentionedOtts(reply)) {
+    const denied = /찾지\s?못했/u.test(reply);
+    if (!denied && !allOn(key)) flags.push(`OTT주장:${key}`);
+    if (denied && onCards.has(key)) flags.push(`OTT부정오류:${key}`);
+  }
+  if (question.expectOtt) {
+    const key = ottKeyOf(question.expectOtt);
+    if (items.length && !onCards.has(key) && !/찾지\s?못했/u.test(reply)) flags.push('OTT없음안내누락');
+  }
+  if (hasForeignScript(reply, items.map(i => i.title))) flags.push('reply외국문자');
   return flags;
 }
 
@@ -152,14 +176,15 @@ async function main() {
         const out = await service.chat(userId, { message: question.text, limit });
         const items = out.recommendations.map(i => ({ ...i, flags: flagsFor(question, i) }));
         console.log(`intent(${intentSource}): ${JSON.stringify(out.intent)}`);
-        if (!noAi) console.log(`reply: ${fit(out.reply, 100).trim()}`);
+        const rFlags = noAi ? [] : replyFlags(question, out.reply, out.recommendations);
+        if (!noAi) console.log(`reply: ${fit(out.reply, 100).trim()}${rFlags.length ? `  [경고: ${rFlags.join(',')}]` : ''}`);
         if (!items.length) console.log('추천 0건');
         else table(items.map((i, n) => [n + 1, i.title, i.contentType === 'MOVIE' ? '영화' : '드라마', i.genres, i.source,
           i.ottProviders.length ? `Y(${i.ottProviders.length})` : 'N', noAi ? '-' : i.reason, i.flags.join(',') || '-']),
         [['#', 2], ['제목', 24], ['유형', 6], ['장르', 22], ['source', 21], ['OTT', 5], ['reason 앞부분', 40], ['경고', 28]]);
         if (question.kind === 'OFF_TOPIC' && items.length) console.log('경고: 추천과 무관한 질문에 작품을 추천했어요.');
         results.push({ no: question.no, question: question.text, kind: question.kind, intentSource, intent: out.intent,
-          reply: noAi ? null : out.reply, items: items.map(({ contentId, title, contentType, genres, source, ottProviders, overview, reason, flags }) => ({
+          reply: noAi ? null : out.reply, replyFlags: rFlags, items: items.map(({ contentId, title, contentType, genres, source, ottProviders, overview, reason, flags }) => ({
             contentId, title, contentType, genres, source, ottCount: ottProviders.length,
             ottNames: ottProviders.map(p => p.name), hasOverview: Boolean(String(overview || '').trim()), reason: reason || null, flags })) });
       } catch (error) {
@@ -176,7 +201,7 @@ async function main() {
   console.log('\n== 요약');
   table(results.map(r => {
     const counts = {};
-    for (const i of r.items || []) for (const f of i.flags) counts[f] = (counts[f] || 0) + 1;
+    for (const f of [...(r.replyFlags || []), ...(r.items || []).flatMap(i => i.flags)]) counts[f] = (counts[f] || 0) + 1;
     return [r.no, r.question, r.error || (r.items.length + '건'), Object.entries(counts).map(([k, v]) => `${k}×${v}`).join(', ') || '-'];
   }), [['#', 2], ['질문', 34], ['결과', 28], ['경고 집계', 60]]);
   const emotion = results.filter(r => r.kind === 'EMOTION' && r.items);
@@ -200,4 +225,4 @@ if (require.main === module) {
     process.exitCode = 1;
   });
 }
-module.exports = { QUESTIONS, estimateCalls, flagsFor, selectQuestions, sameItems };
+module.exports = { QUESTIONS, estimateCalls, flagsFor, replyFlags, selectQuestions, sameItems };
