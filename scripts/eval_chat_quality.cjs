@@ -63,6 +63,8 @@ function flagsFor(question, item, context = {}) {
   else if (providers.every(p => !p.logoUrl)) flags.push('로고없음');
   if (question.expectOtt && !providers.some(p => String(p.name).toLowerCase().includes(question.expectOtt))) flags.push(`${question.expectOtt}아님`);
   if (context.animationAllowed === false && genres.has('animation')) flags.push('애니메이션');
+  // Rating from the chat origins file (v2); works without a rating are not flagged.
+  if (context.ratings?.get(item.contentId) === '19') flags.push('19등급');
   if (MISFIT.test(item.reason || '')) flags.push('부적합설명');
   const { hasForeignScript } = require('../services/chatService');
   if (item.reason && hasForeignScript(item.reason, [item.title])) flags.push('외국문자');
@@ -175,6 +177,17 @@ async function main() {
       require('../repositories/homeRepository').getAnimationGenreIds()]);
     context = { animationAllowed: preferences.genreIds.some(id => animationIds.map(String).includes(String(id))) };
   } catch { context = {}; }
+  // Age ratings of the shown cards, from the same origins file the server reads (CHAT_TMDB_ORIGINS_PATH).
+  let ratingsOf = async () => new Map();
+  try {
+    const { createChatOrigins, createChatOriginRepository } = require('../services/chatOrigins');
+    const metadata = await createChatOrigins({ env }).get();
+    if (metadata.size) {
+      const refsRepository = createChatOriginRepository();
+      ratingsOf = async ids => new Map((await refsRepository.getContentRefsByIds(ids))
+        .map(r => [String(r.content_id), metadata.get(`${r.content_type}:${r.tmdb_id}`)?.ageRating ?? null]));
+    }
+  } catch { /* no origins file: no rating check */ }
 
   const results = [];
   try {
@@ -184,7 +197,8 @@ async function main() {
       console.log(`\n[${question.no}] ${question.text}  (${question.kind})`);
       try {
         const out = await service.chat(userId, { message: question.text, limit });
-        const items = out.recommendations.map(i => ({ ...i, flags: flagsFor(question, i, context) }));
+        const ratings = out.recommendations.length ? await ratingsOf(out.recommendations.map(i => i.contentId)) : new Map();
+        const items = out.recommendations.map(i => ({ ...i, flags: flagsFor(question, i, { ...context, ratings }) }));
         console.log(`intent(${intentSource}): ${JSON.stringify(out.intent)}`);
         const rFlags = noAi ? [] : replyFlags(question, out.reply, out.recommendations);
         if (!noAi) console.log(`reply: ${fit(out.reply, 100).trim()}${rFlags.length ? `  [경고: ${rFlags.join(',')}]` : ''}`);

@@ -1,6 +1,7 @@
 // Prepares the file legacy chat reads for Korean-first ranking (CHAT_TMDB_ORIGINS_PATH).
 // Offline batch: reads active content from the DB and asks the app's TMDB client for each work's
-// original language and production countries. No OpenAI calls and no DB writes.
+// original language, production countries and age rating (chat-origins-v2; one request per work).
+// No OpenAI calls and no DB writes.
 //
 // Usage (run from the repository root, e.g. ~/LITCUT_Backend):
 //   node scripts/prepare-chat-origins.js --check                  DB + first 3 TMDB lookups, writes nothing
@@ -62,7 +63,7 @@ async function prepareOrigins(contents, getDetails, { concurrency = CONCURRENCY,
       }
     }
   };
-  const unknown = c => ({ ...c, originalLanguage: null, countryCodes: [] });
+  const unknown = c => ({ ...c, originalLanguage: null, countryCodes: [], ageRating: null });
   const worker = async () => {
     while (!stopped && next < contents.length) {
       const index = next++;
@@ -85,7 +86,8 @@ async function prepareOrigins(contents, getDetails, { concurrency = CONCURRENCY,
         }
         const language = typeof detail.originalLanguage === 'string' && /^[a-z]{2}$/.test(detail.originalLanguage) ? detail.originalLanguage : null;
         const countryCodes = [...new Set((detail.productionCountries || []).map(p => p?.iso_3166_1).filter(code => /^[A-Z]{2}$/.test(code || '')))];
-        output[index] = { ...c, originalLanguage: language, countryCodes };
+        const ageRating = ['ALL', '12', '15', '19'].includes(detail.ageRating) ? detail.ageRating : null;
+        output[index] = { ...c, originalLanguage: language, countryCodes, ageRating };
       }
       onProgress(++done, contents.length);
     }
@@ -95,7 +97,7 @@ async function prepareOrigins(contents, getDetails, { concurrency = CONCURRENCY,
   if (failed > contents.length * maxFailureRatio) {
     fail('TMDB', 'TOO_MANY_FAILURES', { failed, total: contents.length, failureCodes: Object.fromEntries(failures) });
   }
-  const artifact = { version: 'chat-origins-v1', generatedAt: new Date().toISOString(), contents: output };
+  const artifact = { version: 'chat-origins-v2', generatedAt: new Date().toISOString(), contents: output };
   try { validateOrigins(artifact); } catch { fail('VALIDATE', 'ORIGIN_FILE_INVALID'); }
   return artifact;
 }
@@ -145,15 +147,16 @@ async function main(args = process.argv.slice(2)) {
     const targets = check ? rows.slice(0, 3) : rows;
     console.log(`DB 활성 작품 ${rows.length}개${check ? ' 중 3개만' : ''} TMDB 조회 시작`);
 
-    const { getContentDetailsFromTmdb } = require('../services/tmdbClient');
+    const { getContentOriginFromTmdb } = require('../services/tmdbClient');
     let missing = 0;
     const failureCodes = {};
-    const artifact = await prepareOrigins(targets, getContentDetailsFromTmdb, {
+    const artifact = await prepareOrigins(targets, getContentOriginFromTmdb, {
       onMissing: () => { missing++; },
       onFailure: (_c, code) => { failureCodes[code] = (failureCodes[code] || 0) + 1; },
       onProgress: (n, total) => { if (n % 200 === 0 || n === total) console.log(`진행 ${n}/${total}`); },
     });
     const korean = artifact.contents.filter(c => c.originalLanguage === 'ko').length;
+    const adultOnly = artifact.contents.filter(c => c.ageRating === '19').length;
     const failed = Object.values(failureCodes).reduce((a, b) => a + b, 0);
     const failedText = failed ? `재시도 후 실패 ${failed}개(${describeFailures(failureCodes)}, 미상으로 저장)` : '재시도 후 실패 0개';
     if (check) {
@@ -169,7 +172,7 @@ async function main(args = process.argv.slice(2)) {
       await fs.rename(temporary, destination);
       temporary = null;
     } catch (error) { fail('WRITE', safeCode(error?.code) || 'WRITE_FAILED'); }
-    console.log(`완료: ${artifact.contents.length}개 저장 (원어 한국어 ${korean}개, TMDB에 없음 ${missing}개, ${failedText}). 서버를 재시작해야 반영돼요.`);
+    console.log(`완료: ${artifact.contents.length}개 저장 (원어 한국어 ${korean}개, 19 등급 ${adultOnly}개, TMDB에 없음 ${missing}개, ${failedText}). 서버를 재시작해야 반영돼요.`);
   } finally {
     if (temporary) await fs.rm(temporary, { force: true }).catch(() => {});
     await db.end().catch(() => {});

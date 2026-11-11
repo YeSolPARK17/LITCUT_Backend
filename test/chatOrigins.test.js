@@ -92,7 +92,7 @@ test('origin batch: transient network/5xx errors back off and retry 3 times, the
   assert.deepEqual([...timeouts],[15000]);
   assert.deepEqual([attempts.get('5'),attempts.get('6'),attempts.get('7')],[3,2,4]);
   assert.deepEqual(failed,[['7','NETWORK_ECONNRESET']]);
-  assert.deepEqual(result.contents[6],{contentType:'MOVIE',tmdbId:'7',originalLanguage:null,countryCodes:[]});
+  assert.deepEqual(result.contents[6],{contentType:'MOVIE',tmdbId:'7',originalLanguage:null,countryCodes:[],ageRating:null});
   assert.equal(result.contents[4].originalLanguage,'ko');
   assert.deepEqual(waits.sort((a,b)=>a-b),[1000,1000,1000,2000,2000,4000]); // work 5: 1s,2s; work 6: 1s; work 7: 1s,2s,4s
   // 3 of 40 failing (7.5%) is over 5%.
@@ -101,4 +101,16 @@ test('origin batch: transient network/5xx errors back off and retry 3 times, the
   // 2 of 40 (5%) is allowed.
   const two=async({contentId,contentType})=>{if(['1','2'].includes(contentId))throw Object.assign(Error('500'),{status:500});return ok(contentId,contentType);};
   assert.equal((await prepareOrigins(works,two,{sleep:async()=>{}})).contents.length,40);
+});
+test('origin lookup gets language, countries and age rating in one TMDB request',async()=>{
+  const {getContentOriginFromTmdb}=require('../services/tmdbClient');
+  const previousFetch=global.fetch,previousKey=process.env.TMDB_API_KEY;const urls=[];
+  process.env.TMDB_API_KEY='test-key';
+  global.fetch=async url=>{urls.push(String(url));return {ok:true,json:async()=>({id:77,original_language:'ko',production_countries:[{iso_3166_1:'KR'}],
+    release_dates:{results:[{iso_3166_1:'KR',release_dates:[{certification:'18'}]}]}})};};
+  try{
+    const value=await getContentOriginFromTmdb({contentId:'77',contentType:'MOVIE',timeoutMs:15000});
+    assert.deepEqual(value,{source:'TMDB',content:{contentId:77,contentType:'MOVIE',originalLanguage:'ko',productionCountries:[{iso_3166_1:'KR'}],ageRating:'19'}});
+    assert.equal(urls.length,1);assert.match(urls[0],/\/movie\/77\?.*append_to_response=release_dates/);
+  }finally{global.fetch=previousFetch;if(previousKey===undefined)delete process.env.TMDB_API_KEY;else process.env.TMDB_API_KEY=previousKey;}
 });

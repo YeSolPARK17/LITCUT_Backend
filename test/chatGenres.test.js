@@ -18,7 +18,7 @@ test('Korean DB genres match English model labels and vice versa, without substr
   assert(!matchesGenres('', ['Comedy']));
 });
 test('chat repository results survive the Korean/English genre filter', async () => {
-  const service = createChatRecommendationService({...recFixtures,readRows:async()=>[],repository:{
+  const service = createChatRecommendationService({birthDateFor:async()=>'1990-01-01',...recFixtures,readRows:async()=>[],repository:{
     getRecommendedContents:async()=>[{content_id:'1',title:'작품',content_type:'MOVIE',genres:'코미디, 드라마',overview:'줄거리'}],getPopularContents:async()=>[],
   }});
   const result = await service.recommend({userId:'7',intent:{contentType:'MOVIE',genres:['Comedy'],keywords:[]},limit:5});

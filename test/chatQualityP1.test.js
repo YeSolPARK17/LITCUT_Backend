@@ -16,14 +16,14 @@ test('cards without an overview or without Korean in the title never appear, fro
   assert.equal(isPresentable({ title: 'Girlfriends', overview: '줄거리' }), false);
   assert.equal(isPresentable({ title: '말콤네 좀 말려줘', overview: '  ' }), false);
   assert.equal(isPresentable({ title: '오피스', overview: '사무실 이야기' }), true);
-  const repo = createChatRecommendationService({ ...base, ottFor: async () => new Map(),
+  const repo = createChatRecommendationService({birthDateFor:async()=>'1990-01-01', ...base, ottFor: async () => new Map(),
     repository: { getRecommendedContents: async () => [row(1, 'Resident Dead')], getPopularContents: async () => [row(2, '빈 줄거리', ''), row(3, '오피스')] } });
   assert.deepEqual((await repo.recommend({ userId: user, intent, limit: 5 })).map(i => i.contentId), ['3']);
 });
 
 test('works on a domestic OTT rank first inside their source; OTT never filters unless asked', async () => {
   const links = new Map([['3', [{ name: 'TVING', logoUrl: null, watchUrl: null }]]]);
-  const repo = createChatRecommendationService({ ...base,
+  const repo = createChatRecommendationService({birthDateFor:async()=>'1990-01-01', ...base,
     ottFor: async ids => new Map(ids.filter(id => links.has(id)).map(id => [id, links.get(id)])),
     repository: { getRecommendedContents: async () => [row(1, '저장 추천')],
       getPopularContents: async () => [row(2, '인기 A'), row(3, '인기 B (티빙)'), row(4, '인기 C')] } });
@@ -35,7 +35,7 @@ test('chat stored/popular queries read overview; popular ranks by TMDB votes the
   const queries = [];
   const db = { query: async (options, params) => { queries.push({ sql: options.sql, params }); return [[]]; } };
   const schema = { get: async () => ({ hasColumn: (t, c) => c === 'genre_name' || (t === 'content' && c === 'vote_count'), hasTable: () => false }) };
-  const repo = createChatRecommendationService({ ...base, db, schema, ottFor: async () => new Map() });
+  const repo = createChatRecommendationService({birthDateFor:async()=>'1990-01-01', ...base, db, schema, ottFor: async () => new Map() });
   await repo.recommend({ userId: user, intent, limit: 5 });
   const stored = queries.find(q => q.sql.includes('FROM recommendation r'));
   const popular = queries.find(q => q.sql.includes("c.overview<>''"));
@@ -49,7 +49,7 @@ test('empty ott_icon_url falls back to the provider config logo; unknown names s
     { content_id: '1', name: 'Disney+', logoUrl: null, watchUrl: null },
     { content_id: '1', name: 'Apple TV+', logoUrl: null, watchUrl: null },
     { content_id: '1', name: 'Wavve', logoUrl: 'https://db.example/wavve.png', watchUrl: null }]] };
-  const repo = createChatRecommendationService({ ...base, db, schema: { get: async () => ({ hasColumn: () => false, hasTable: () => false }) },
+  const repo = createChatRecommendationService({birthDateFor:async()=>'1990-01-01', ...base, db, schema: { get: async () => ({ hasColumn: () => false, hasTable: () => false }) },
     repository: { getRecommendedContents: async () => [row(1, '작품')], getPopularContents: async () => [] } });
   const [card] = await repo.recommend({ userId: user, intent, limit: 1 });
   assert.deepEqual(card.ottProviders.map(p => p.logoUrl), [
@@ -79,7 +79,7 @@ test('feeling themes from the intent model widen ranking; MISSING never adds rom
   assert.deepEqual(normalizeIntent(raw({ mood: 'MISSING', genres: ['로맨스'] }), '헤어진 사람이 그리워, 로맨스 볼래').genres, ['로맨스']);
   assert.equal(normalizeIntent(raw({ themes: [1] }), 'x'), null);
   const rows = [row(1, '가족 A', '할머니와 손녀의 여름'), row(2, '가족 B', '개봉 30주년 기념작'), row(3, '가족 C', '떠난 반려견을 기다리는 소년')];
-  const repo = createChatRecommendationService({ ...base, ottFor: async () => new Map(),
+  const repo = createChatRecommendationService({birthDateFor:async()=>'1990-01-01', ...base, ottFor: async () => new Map(),
     repository: { getRecommendedContents: async () => [], getPopularContents: async () => rows } });
   const out = await repo.recommend({ userId: user, intent: { ...intent, themes: missing.themes }, limit: 5 });
   assert.deepEqual(out.map(i => i.contentId), ['3', '1', '2']);
@@ -93,11 +93,51 @@ test('plot-theme matches outrank Korean-first; Korean-first still applies inside
     repository: { getContentRefsByIds: async ids => ids.map(id => ({ content_id: id, content_type: 'MOVIE', tmdb_id: id })) } });
   const rows = [row(1, '한국 가족 드라마', '가족이 다시 모이는 이야기'), row(2, '치와와 대소동', '사라진 강아지를 찾아 떠나는 모험'),
     row(3, '한국 반려견 영화', '떠난 반려견을 그리워하는 소년'), row(4, '미국 가족 영화', '가족 이야기')];
-  const repo = createChatRecommendationService({ ...base, originPolicy, ottFor: async () => new Map(),
+  const repo = createChatRecommendationService({birthDateFor:async()=>'1990-01-01', ...base, originPolicy, ottFor: async () => new Map(),
     repository: { getRecommendedContents: async () => [], getPopularContents: async () => rows } });
   const out = await repo.recommend({ userId: user, intent: { ...intent, themes: ['강아지', '반려견'] }, limit: 4 });
   // Theme tier first (Korean 3 before Mexican 2), then the rest Korean-first (1 before 4).
   assert.deepEqual(out.map(i => i.contentId), ['3', '2', '1', '4']);
   const plain = await repo.recommend({ userId: user, intent, limit: 4 });
   assert.deepEqual(plain.map(i => i.contentId), ['1', '3', '2', '4']);
+});
+
+test('19-rated works: excluded under 19 or without a birth date, last for adults, kept in order when asked for', async () => {
+  const { createChatOriginPolicy, validateOrigins } = require('../services/chatOrigins');
+  const { fullAge } = require('../services/chatRecommendationService');
+  const v2 = validateOrigins({ version: 'chat-origins-v2', generatedAt: '2026-11-11T00:00:00Z', contents: [
+    { contentType: 'MOVIE', tmdbId: '1', originalLanguage: 'ko', countryCodes: ['KR'], ageRating: '19' },
+    { contentType: 'MOVIE', tmdbId: '2', originalLanguage: 'ko', countryCodes: ['KR'], ageRating: '15' },
+    { contentType: 'MOVIE', tmdbId: '3', originalLanguage: 'ko', countryCodes: ['KR'], ageRating: null }] });
+  const originPolicy = createChatOriginPolicy({ origins: { get: async () => v2 },
+    repository: { getContentRefsByIds: async ids => ids.map(id => ({ content_id: id, content_type: 'MOVIE', tmdb_id: id })) } });
+  const rows = [row(1, '아가씨'), row(2, '로맨스 2'), row(3, '로맨스 3')];
+  const make = (birthDate, now = Date.parse('2026-11-11T00:30:00+09:00')) => createChatRecommendationService({ ...base, originPolicy,
+    birthDateFor: async () => birthDate, clock: () => now, ottFor: async () => new Map(),
+    repository: { getRecommendedContents: async () => [], getPopularContents: async () => rows } });
+  const ids = async (birthDate, extra = {}, now) => (await make(birthDate, now).recommend({ userId: user, intent: { ...intent, ...extra }, limit: 5 })).map(i => i.contentId);
+  assert.deepEqual(await ids('1990-05-01'), ['2', '3', '1']);
+  assert.deepEqual(await ids('1990-05-01', { adultRequested: true }), ['1', '2', '3']);
+  assert.deepEqual(await ids(null, { adultRequested: true }), ['2', '3']);
+  assert.deepEqual(await ids('2010-01-01', { adultRequested: true }), ['2', '3']);
+  // Seoul date decides the birthday: 00:30 KST on 11-11 is still 11-10 in UTC.
+  assert.deepEqual(await ids('2007-11-11'), ['2', '3', '1']);
+  assert.deepEqual(await ids('2007-11-12'), ['2', '3']);
+  assert.equal(fullAge('2008-02-29', '2027-02-28'), 18);
+  assert.equal(fullAge('2099-01-01', '2026-11-11'), null);
+});
+
+test('a v1 origins file (no ageRating) still loads and never hides works', async () => {
+  const { validateOrigins } = require('../services/chatOrigins');
+  const v1 = validateOrigins({ version: 'chat-origins-v1', generatedAt: '2026-11-10T00:00:00Z',
+    contents: [{ contentType: 'MOVIE', tmdbId: '1', originalLanguage: 'ko', countryCodes: ['KR'] }] });
+  assert.equal(v1.get('MOVIE:1').ageRating, null);
+  assert.throws(() => validateOrigins({ version: 'chat-origins-v2', generatedAt: '2026-11-10T00:00:00Z',
+    contents: [{ contentType: 'MOVIE', tmdbId: '1', originalLanguage: 'ko', countryCodes: ['KR'], ageRating: 'R' }] }), e => e.code === 'CHAT_ORIGINS_INVALID');
+});
+
+test('explicit adult requests are detected by the server, not the model', () => {
+  const raw = { contentType: 'ANY', genres: ['로맨스'], keywords: [] };
+  for (const message of ['청불 로맨스', '청소년 관람불가 영화', '19금 드라마', '성인 로맨스']) assert.equal(normalizeIntent(raw, message).adultRequested, true, message);
+  assert.equal(normalizeIntent(raw, '넷플릭스에서 볼 로맨스').adultRequested, false);
 });

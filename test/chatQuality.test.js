@@ -9,7 +9,7 @@ const intent={contentType:'MOVIE',genres:['Comedy'],keywords:[]};
 const row=(id,title,genres='코미디')=>({content_id:String(id),title,content_type:'MOVIE',genres,overview:`${title} 이야기`});
 function service({genreRows=[row(2,'한국 코미디')],onboardingGenreIds=[],excluded=['3'],originPolicy}={}){
   const queries=[];
-  const repo=createChatRecommendationService({readRows:async()=>[],env:{},...(originPolicy?{originPolicy}:{}),
+  const repo=createChatRecommendationService({birthDateFor:async()=>'1990-01-01',readRows:async()=>[],env:{},...(originPolicy?{originPolicy}:{}),
     excludedIds:async()=>excluded,genreCandidates:async(type,genres)=>{queries.push({type,genres});return genreRows;},
     overviewsFor:async()=>new Map(),ottFor:async()=>new Map([['2',[{name:'웨이브',logoUrl:null,watchUrl:null}]]]),
     onboarding:{getOnboardingPreferences:async()=>({genreIds:onboardingGenreIds})},genreRepository:{getAnimationGenreIds:async()=>['8']},
@@ -71,7 +71,7 @@ test('legacy recommendation path applies TMDB country priority before truncating
 test('default exclusion query also drops works that only have episode records',async()=>{
   let captured;
   const db={query:async(options,params)=>{captured={sql:options.sql,params};return [[{content_id:'7'}]];}};
-  const repo=createChatRecommendationService({db,readRows:async()=>[],env:{},
+  const repo=createChatRecommendationService({birthDateFor:async()=>'1990-01-01',db,readRows:async()=>[],env:{},
     genreCandidates:async()=>[row(7,'에피소드만 기록한 작품'),row(8,'새 코미디')],
     overviewsFor:async()=>new Map(),ottFor:async()=>new Map(),
     onboarding:{getOnboardingPreferences:async()=>({genreIds:[]})},genreRepository:{getAnimationGenreIds:async()=>[]},

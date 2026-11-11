@@ -54,11 +54,24 @@ const createChatCandidateRepository = ({db,schema}) => ({
     return rows;
   },
 });
-const createChatRecommendationService = ({repository,db=pool,readRows=readAlgorithmRows,
+// 19-rated works by age (만 나이 on today's Seoul date). The birth date stays here: it is never logged,
+// returned or sent to OpenAI. No/invalid birth date counts as under 19.
+const seoulToday = now => new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now));
+function fullAge(birthDate, today) {
+  if (typeof birthDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(birthDate) || birthDate > today) return null;
+  const age = Number(today.slice(0,4)) - Number(birthDate.slice(0,4));
+  return today.slice(5) < birthDate.slice(5) ? age - 1 : age;
+}
+const ageRuleFor = (age, adultRequested) => (age === null || age < 19 ? 'EXCLUDE_19' : adultRequested ? 'NONE' : 'DEMOTE_19');
+const createChatRecommendationService = ({repository,db=pool,clock=Date.now,birthDateFor,readRows=readAlgorithmRows,
   env=process.env,schema=createContentSchema({db}),excludedIds,genreCandidates,ottFor,overviewsFor,
   onboarding=onboardingAdapter,genreRepository=homeRepository,
   originPolicy=createChatOriginPolicy({origins:createChatOrigins({env})})}={}) => {
   repository ||= createChatCandidateRepository({db,schema});
+  birthDateFor ||= async userId => {
+    const [rows]=await db.query(queryOptions("SELECT DATE_FORMAT(birth_date,'%Y-%m-%d') AS birth_date FROM `user` WHERE user_id=? LIMIT 1"),[userId]);
+    return rows[0]?.birth_date ?? null;
+  };
   excludedIds ||= async userId => {
     const [rows]=await db.query(queryOptions(`SELECT CAST(content_id AS CHAR) AS content_id FROM user_content_status WHERE user_id=? AND deleted_at IS NULL
       UNION SELECT CAST(content_id AS CHAR) FROM overall_review WHERE user_id=? AND deleted_at IS NULL
@@ -104,8 +117,9 @@ const createChatRecommendationService = ({repository,db=pool,readRows=readAlgori
     return new Map(rows.map(r=>[String(r.content_id),typeof r.overview==='string'?r.overview.slice(0,700):'']));
   };
   return {async recommend({userId,intent,limit}) {
-    const [rows,excluded,preferences,animationIds]=await Promise.all([readRows(env.CHAT_RECOMMENDATIONS_CSV || defaultCsv),excludedIds(userId),
-      onboarding.getOnboardingPreferences(userId),genreRepository.getAnimationGenreIds()]);
+    const [rows,excluded,preferences,animationIds,birthDate]=await Promise.all([readRows(env.CHAT_RECOMMENDATIONS_CSV || defaultCsv),excludedIds(userId),
+      onboarding.getOnboardingPreferences(userId),genreRepository.getAnimationGenreIds(),birthDateFor(userId)]);
+    const ageRule=ageRuleFor(fullAge(birthDate,seoulToday(clock())),intent.adultRequested===true);
     const allowAnimation=preferences.genreIds.some(id=>animationIds.map(String).includes(String(id)));
     const excludedSet=new Set(excluded.map(String));
     const types=intent.contentType==='ANY'?['MOVIE','DRAMA']:[intent.contentType];
@@ -162,11 +176,11 @@ const createChatRecommendationService = ({repository,db=pool,readRows=readAlgori
       const wanted=items.filter(i=>providers(i).some(p=>ottKeyOf(p.name)===ott));
       candidates=wanted.length?wanted:[...items.filter(i=>providers(i).length),...items.filter(i=>!providers(i).length)];
     }
-    const selected=await originPolicy.order(candidates,{interestedContentIds:preferences.interestedContentIds||[],contentType:intent.contentType,limit,tierOf});
+    const selected=await originPolicy.order(candidates,{interestedContentIds:preferences.interestedContentIds||[],contentType:intent.contentType,limit,tierOf,ageRule});
     const ids=selected.map(i=>i.contentId);
     const overviews=await overviewsFor(ids);
     return selected.map(item=>({...item,overview:overviews.get(item.contentId)||item.overview,
       ottProviders:links.get(item.contentId)||[]}));
   }};
 };
-module.exports={createChatRecommendationService,createChatCandidateRepository,readAlgorithmRows,isPresentable};
+module.exports={createChatRecommendationService,createChatCandidateRepository,readAlgorithmRows,isPresentable,fullAge,ageRuleFor};

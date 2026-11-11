@@ -123,7 +123,8 @@ pm2 restart litcut-backend
 - 읽는 `.env` 변수: `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `TMDB_API_KEY`(백엔드와 같은 이름), `CHAT_TMDB_ORIGINS_PATH`. 실제 환경변수가 `.env`보다 우선한다.
 - 출력 경로는 `--out`, 없으면 `CHAT_TMDB_ORIGINS_PATH`이며 `.json`으로 끝나야 한다. 임시 파일에 쓴 뒤 바꿔치기하므로 실패해도 이전 파일이 남는다.
 - 실패 시 `stage=CONFIG|DB|TMDB|VALIDATE|WRITE code=...`와 한 줄 안내만 출력한다(키·DB 값·TMDB 응답 본문은 출력하지 않음). 예: `OUTPUT_PATH_MISSING`, `DB_CONFIG_MISSING missing=...`, `ER_ACCESS_DENIED_ERROR`, `ECONNREFUSED`, `TMDB_HTTP_401`, `TMDB_HTTP_429`, `NETWORK_ENOTFOUND`, `EACCES`.
-- TMDB에 없는 작품(404)은 원어·국가 미상으로 저장한다(한국 작품으로 추정하지 않음).
+- 파일 형식은 `chat-origins-v2`이며 작품마다 `ageRating`(ALL·12·15·19, 모르면 `null`)을 함께 저장한다. 작품당 TMDB 요청 1번(`append_to_response`로 등급 포함). 예전 v1 파일도 그대로 읽히며(등급 미상 취급) 19 등급 처리를 쓰려면 배치를 한 번 다시 실행한다.
+- TMDB에 없는 작품(404)은 원어·국가·등급 미상으로 저장한다(한국 작품으로 추정하지 않음).
 - 대량 요청 중 간헐적인 오류(ETIMEDOUT·ECONNRESET·EAI_AGAIN·요청 시간 초과·5xx·429)는 1초→2초→4초 기다렸다가 최대 3번 다시 요청한다(429는 Retry-After 우선). 그래도 실패한 작품은 미상으로 저장하고 계속 진행하며, 끝에 실패 개수와 코드별 개수를 출력한다. 실패가 전체의 5%를 넘으면 파일을 쓰지 않고 `code=TOO_MANY_FAILURES`로 끝난다(이전 파일 유지). 401·403·키 없음은 즉시 중단.
 - 동시 요청 2개, 요청당 제한 시간 15초(상세 요청 기준).
 - `.env`는 백엔드(`app.js`)와 같은 로더(`config/env.js`)로, 다른 모듈을 불러오기 전에 읽는다.

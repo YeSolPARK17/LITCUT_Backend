@@ -19,6 +19,8 @@ function moodGenres(mood) {
   return { genres: uniqueDisplay([...(m.genres || []), ...fromEmotion]).filter(g => !without.has(canonicalGenre(g))),
     exclude: uniqueDisplay(m.exclude || []) };
 }
+// Explicit request for adult-rated works (server rule, not the model).
+const ADULT_REQUEST = /청불|청소년\s*관람\s*불가|19\s*금|19\s*세|19\s*등급|성인/u;
 const isLightRequest = message => moodConfig.lightRequest.words.some(word => message.includes(word));
 // "드라마" alone is the format (TV series), not the TMDB Drama genre.
 const asksHumanDrama = message => /휴먼|감동|휴머니즘|인간\s?드라마/u.test(message);
@@ -54,7 +56,8 @@ function normalizeIntent(raw, message) {
   const keywords = mood === 'NONE' ? raw.keywords : [];
   // Off-topic only when nothing in the message points at a recommendation (the model flag alone is not enough).
   const offTopic = raw.offTopic === true && mood === 'NONE' && ott === 'NONE' && !raw.genres.length && !raw.keywords.length;
-  return { contentType: raw.contentType, genres, keywords, themes, mood, ott, excludeGenres: exclude, offTopic };
+  return { contentType: raw.contentType, genres, keywords, themes, mood, ott, excludeGenres: exclude, offTopic,
+    adultRequested: ADULT_REQUEST.test(message) };
 }
 // Looser searches tried in order when a search finds nothing (DB only, no OpenAI call).
 // A mood request must not end empty: last step searches without genres, keeping the exclusions.

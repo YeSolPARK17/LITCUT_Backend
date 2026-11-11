@@ -50,3 +50,10 @@ test('animation is flagged only for an account that did not pick animation in on
   assert.ok(!flagsFor(QUESTIONS[2], card, { animationAllowed: true }).includes('애니메이션'));
   assert.ok(!flagsFor(QUESTIONS[2], card).includes('애니메이션'));
 });
+
+test('19-rated cards are flagged from the origins ratings', () => {
+  const card = { contentId: '9', title: '아가씨', contentType: 'MOVIE', genres: '로맨스', overview: 'x', ottProviders: [{ name: 'Netflix', logoUrl: 'https://x' }] };
+  assert.ok(flagsFor(QUESTIONS[5], card, { ratings: new Map([['9', '19']]) }).includes('19등급'));
+  assert.ok(!flagsFor(QUESTIONS[5], card, { ratings: new Map([['9', '15']]) }).includes('19등급'));
+  assert.ok(!flagsFor(QUESTIONS[5], card).includes('19등급'));
+});

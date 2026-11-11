@@ -73,7 +73,7 @@ test('chat recommendation service drops home-contract rows without an overview',
       return [[]];
     },
   });
-  const service = createChatRecommendationService({
+  const service = createChatRecommendationService({birthDateFor:async()=>'1990-01-01',
     repository,
     excludedIds: async () => [],
     genreCandidates: async () => [],

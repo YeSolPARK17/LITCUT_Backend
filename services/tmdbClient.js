@@ -289,6 +289,26 @@ const getContentDetailsFromTmdb = async ({ contentId, contentType, timeoutMs }) 
   };
 };
 
+// Chat origins batch (scripts/prepare-chat-origins.js): language, production countries and age rating
+// in one request (rating appended), no overview fallback and no cache. Same shape checks as the detail.
+const getContentOriginFromTmdb = async ({ contentId, contentType, timeoutMs }) => {
+  const mediaPath = mediaPathByContentType[contentType];
+  if (!mediaPath) throw new Error('contentType must be MOVIE or DRAMA.');
+  const ratingPath = contentType === 'MOVIE' ? 'release_dates' : 'content_ratings';
+  const detail = await requestTmdb(`/${mediaPath}/${contentId}`, { append_to_response: ratingPath }, { timeoutMs });
+  const rating = Array.isArray(detail?.[ratingPath]?.results) ? extractAgeRating({ contentType, data: detail[ratingPath] }) : null;
+  return {
+    source: 'TMDB',
+    content: {
+      contentId: detail.id,
+      contentType,
+      originalLanguage: detail.original_language || null,
+      productionCountries: detail.production_countries || [],
+      ageRating: rating && rating.code !== 'UNKNOWN' ? rating.code : null,
+    },
+  };
+};
+
 const VIDEO_LANGUAGE_PARAMS = { include_video_language: 'ko,en' };
 
 const toWatchProviders = (data, countryCode = 'KR') => {
@@ -655,6 +675,7 @@ module.exports = {
   getKoreanPopularFromTmdb,
   getRecommendationsFromTmdb,
   getContentDetailsFromTmdb,
+  getContentOriginFromTmdb,
   getContentPageDetailFromTmdb,
   getContentsFromTmdb,
   getVideosFromTmdb,

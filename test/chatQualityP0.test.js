@@ -34,7 +34,7 @@ test('mood requests search mood genres (emotionMapping reused) and avoid dark ge
 });
 
 function recommender({ genreRows = [], popular = [], links = new Map(), onGenre = () => {} } = {}) {
-  return createChatRecommendationService({ readRows: async () => [], env: {}, excludedIds: async () => [],
+  return createChatRecommendationService({birthDateFor:async()=>'1990-01-01', readRows: async () => [], env: {}, excludedIds: async () => [],
     genreCandidates: async (type, genres, limit, options = {}) => { onGenre({ type, genres, options }); return genreRows.filter(r => r.content_type === type && (!options.ottNames || links.get(r.content_id)?.length)); },
     overviewsFor: async () => new Map(), ottFor: async ids => new Map(ids.filter(id => links.has(id)).map(id => [id, links.get(id)])),
     onboarding: { getOnboardingPreferences: async () => ({ genreIds: [] }) }, genreRepository: { getAnimationGenreIds: async () => [] },
@@ -66,7 +66,7 @@ test('genre candidate SQL ranks strong genre matches first and binds parameters 
   const queries = [];
   const db = { query: async (options, params) => { queries.push({ sql: options.sql, params }); return [[]]; } };
   const schema = { get: async () => ({ hasColumn: (t, c) => c === 'genre_name', hasTable: () => false }) };
-  const repo = createChatRecommendationService({ db, schema, readRows: async () => [], env: {}, excludedIds: async () => [],
+  const repo = createChatRecommendationService({birthDateFor:async()=>'1990-01-01', db, schema, readRows: async () => [], env: {}, excludedIds: async () => [],
     overviewsFor: async () => new Map(), ottFor: async () => new Map(), onboarding: { getOnboardingPreferences: async () => ({ genreIds: [] }) },
     genreRepository: { getAnimationGenreIds: async () => [] }, originPolicy: { order: async items => items },
     repository: { getRecommendedContents: async () => [], getPopularContents: async () => [] } });
