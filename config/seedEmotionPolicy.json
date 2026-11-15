@@ -1,0 +1,14 @@
+{
+  "_comment": "Which recorded contents may be the anchor (seed) of the record-based explore sections. Read only by services/seedEligibility.js. categories: emotion.emotion_id -> POSITIVE | INTENSE | WEAK_NEGATIVE (an id not listed counts as no emotion). positiveRatioThreshold: without an overall-review emotion, a content is POSITIVE when the weighted share of POS episode records among POS+NEG+MIXED ones reaches this value (weights 1, 2, 3... in episode order, emotion records only). blockedWatchStatuses: never an anchor in any section. intenseCompletedWatchStatus: an INTENSE content is an anchor only when finished, i.e. this watch status, an overall review or user_content_status.completed_at (the archive COMPLETED rule). labelPriority: when one record holds several emotions of the kind used for the RECORD_EMOTION title, the first in this list wins (the app display order). config/emotionMapping.json (title nouns, discover genres) and the chatbot are not affected by this file.",
+  "categories": {
+    "1": "POSITIVE",
+    "2": "POSITIVE",
+    "3": "WEAK_NEGATIVE",
+    "4": "INTENSE",
+    "5": "INTENSE"
+  },
+  "positiveRatioThreshold": 0.6,
+  "blockedWatchStatuses": ["DROPPED", "NOT_INTERESTED"],
+  "intenseCompletedWatchStatus": "WATCHED",
+  "labelPriority": [1, 2, 4, 5]
+}

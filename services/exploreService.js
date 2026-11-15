@@ -21,6 +21,7 @@ const { createDiscoverCards } = require('./discoverCards');
 const { dramaKeywordDiscovers } = require('./genreKeywords');
 const { toCardContent, toNumberOrNull } = require('./homeCards');
 const emotionMapping = require('../config/emotionMapping.json');
+const seedEligibility = require('./seedEligibility');
 const { logWarning } = require('../utils/logger');
 const { hasHangul } = require('../utils/contentTitle');
 const { errorCode } = require('../utils/redact');
@@ -63,6 +64,9 @@ const MAX_GENRES_TRIED = 3;
 // RECORD_GENRE fallback while TF-IDF is not active: recorded contents looked at (newest first),
 // tried as anchors, and same-genre candidates read per anchor.
 const GENRE_FALLBACK_RECORDS = 10;
+// Emotion rows read per request for the seed rules (one row per record and emotion). A content's
+// impression needs all its episode records, so this is a safety cap rather than a page size.
+const SEED_EMOTION_ROWS = 2000;
 const GENRE_FALLBACK_ANCHORS = 3;
 const GENRE_FALLBACK_CANDIDATES = 60;
 const MAX_HEADER_OTTS = 3;
@@ -170,6 +174,7 @@ const createExploreService = ({
   cache = memoryCache,
   getHomeShownIds = (userId) => homeRows.getRecentlyShownContentIds(userId),
   facts = contentFacts,
+  seeds = seedEligibility,
   // Provider phase per record section (getSimilarByGroup calls, including the retry).
   similarityTimeoutMs = SIMILARITY_SECTION_TIMEOUT_MS,
   anchorReuseRatio = process.env.EXPLORE_ANCHOR_REUSE_RATIO,
@@ -318,13 +323,28 @@ const createExploreService = ({
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
   };
 
-  // Mapped emotion records, newest first, read once per request.
-  const emotionRecordsOf = (ctx) => {
-    if (!ctx.emotionRecords) {
-      ctx.emotionRecords = explore.getEmotionRecords(ctx.userId)
-        .then((rows) => rows.filter((record) => emotionMapping.emotions[String(record.emotion_id)]));
+  // Seed rules (services/seedEligibility.js), read once per request: emotion records (up to
+  // SEED_EMOTION_ROWS, not the repository default of 20) and watch states -> RECORD_EMOTION anchors
+  // and the contents no record section may use as its anchor.
+  // A failed read resolves to null (one warning per request): RECORD_PEOPLE/STORY/GENRE and the
+  // genre fallback then work as before the rules; RECORD_EMOTION is EMPTY.
+  const seedPolicyOf = (ctx) => {
+    if (!ctx.seedPolicy) {
+      ctx.seedPolicy = Promise.all([explore.getEmotionRecords(ctx.userId, SEED_EMOTION_ROWS), explore.getSeedStatuses(ctx.userId)])
+        .then(([emotionRows, statusRows]) => seeds.buildSeedPolicy({ emotionRows, statusRows }))
+        .catch((error) => {
+          warn('explore_seed_rules_unavailable', { code: errorCode(error), reason: error?.name || null });
+          return null;
+        });
     }
-    return ctx.emotionRecords;
+    return ctx.seedPolicy;
+  };
+
+  // RECORD_EMOTION anchors, newest record first; only emotions with a title/discover mapping.
+  // null when the seed rules could not be read.
+  const emotionRecordsOf = async (ctx) => {
+    const policy = await seedPolicyOf(ctx);
+    return policy ? policy.emotionSeeds.filter((record) => emotionMapping.emotions[String(record.emotion_id)]) : null;
   };
 
   // RECORD_GENRE without TF-IDF: a recorded content (anchor) and DB contents sharing its genres
@@ -333,17 +353,17 @@ const createExploreService = ({
   // another recorded content fills the section. Same filters (finalize), title and reason format
   // as the TF-IDF GENRE section.
   const buildGenreFallback = async (ctx, key) => {
-    const anchors = await explore.getRecordAnchors(ctx.userId, GENRE_FALLBACK_RECORDS);
+    const policy = await seedPolicyOf(ctx);
+    // Seed rules: dropped / not interested / undecided / unfinished INTENSE contents are no anchor.
+    // Rules unavailable (null): every recorded content, as before the rules.
+    const anchors = (await explore.getRecordAnchors(ctx.userId, GENRE_FALLBACK_RECORDS))
+      .filter((anchor) => !policy || policy.isAnchorAllowed(anchor.content_id));
     if (!anchors.length) return section({ key, status: SECTION_STATUS.EMPTY });
 
-    let emotionAnchor = null;
-    try {
-      const records = await emotionRecordsOf(ctx);
-      const next = records.find((record) => !ctx.usedAnchors.has(String(record.content_id))) || records[0];
-      emotionAnchor = next ? String(next.content_id) : null;
-    } catch (error) {
-      logSectionFailure('genre_fallback_emotion_anchor', error);
-    }
+    // The anchor RECORD_EMOTION will use; unknown when the rules could not be read.
+    const records = (await emotionRecordsOf(ctx)) || [];
+    const next = records.find((record) => !ctx.usedAnchors.has(String(record.content_id))) || records[0];
+    const emotionAnchor = next ? String(next.content_id) : null;
     const avoid = new Set([...ctx.usedAnchors, ...(emotionAnchor ? [emotionAnchor] : [])]);
     const tried = [
       ...anchors.filter((anchor) => !avoid.has(String(anchor.content_id))),
@@ -398,7 +418,12 @@ const createExploreService = ({
   const buildRecordGroup = async (ctx, key, group) => {
     if (!ctx.hasRecords) return section({ key, status: SECTION_STATUS.RECORD_REQUIRED, emptyMessage: ctx.recordRequiredMessage });
 
-    const ask = async (excludeAnchorContentIds) => {
+    // Contents the seed rules rule out as anchors. Always sent, also on the retries below that drop
+    // the anchors used by earlier sections, so a ruled-out content never comes back as the anchor.
+    // Rules unavailable (null): no extra exclusions, as before the rules.
+    const blockedAnchorIds = (await seedPolicyOf(ctx))?.blockedAnchorIds || [];
+    const ask = async (usedAnchorIds) => {
+      const excludeAnchorContentIds = [...new Set([...usedAnchorIds, ...blockedAnchorIds])];
       const lists = await Promise.all(CONTENT_TYPES.map((contentType) => getSimilarByGroup({
         userId: ctx.userId,
         contentType,
@@ -458,13 +483,16 @@ const createExploreService = ({
     });
   };
 
-  // 5. Emotion: the newest record with a mapped emotion (an anchor not used above when possible),
-  // TMDB discover by the emotion's genres on the user's OTTs.
+  // 5. Emotion: the most recently recorded content the seed rules allow here (POSITIVE, or INTENSE
+  // and finished; an anchor not used above when possible), TMDB discover by its title emotion's
+  // genres on the user's OTTs. Title emotion: the newest positive one (POSITIVE) or the newest
+  // intense one (INTENSE: 화나요 -> 통쾌함, 슬퍼요 -> the common titles), as before.
   const buildEmotion = async (ctx) => {
     const key = 'RECORD_EMOTION';
     if (!ctx.hasRecords) return section({ key, status: SECTION_STATUS.RECORD_REQUIRED, emptyMessage: ctx.recordRequiredMessage });
 
-    const records = await emotionRecordsOf(ctx);
+    // Seed rules unavailable (null): EMPTY rather than an anchor the rules might have ruled out.
+    const records = (await emotionRecordsOf(ctx)) || [];
     const anchor = records.find((record) => !ctx.usedAnchors.has(String(record.content_id))) || records[0];
     if (!anchor) return section({ key, status: SECTION_STATUS.EMPTY });
 

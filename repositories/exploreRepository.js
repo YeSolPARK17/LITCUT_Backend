@@ -133,22 +133,26 @@ const createExploreRepository = (db = pool) => {
     return rows;
   };
 
-  // Records with an emotion, newest first: episode records, and overall reviews when the
-  // overall_review_emotion table exists. Only active contents.
+  // Records with an emotion, newest first (one row per record and emotion): episode records, and
+  // overall reviews when the overall_review_emotion table exists. Only active contents.
+  // source/record_id/episode_number/created_at let services/seedEligibility.js group the rows per
+  // record and order episodes.
   const getEmotionRecords = async (userId, limit = 20) => {
     const episodeSql = `
-      SELECT er.content_id, ere.emotion_id, er.updated_at AS recorded_at, c.title, c.content_type, c.tmdb_id
+      SELECT er.content_id, ere.emotion_id, er.updated_at AS recorded_at, c.title, c.content_type, c.tmdb_id,
+        'EPISODE' AS source, er.episode_record_id AS record_id, er.episode_number, er.created_at
       FROM episode_record er
       INNER JOIN episode_record_emotion ere ON ere.episode_record_id = er.episode_record_id
       INNER JOIN content c ON c.content_id = er.content_id AND c.deleted_at IS NULL
       WHERE er.user_id = ? AND er.deleted_at IS NULL`;
     const overallSql = `
-      SELECT r.content_id, ore.emotion_id, r.updated_at AS recorded_at, c.title, c.content_type, c.tmdb_id
+      SELECT r.content_id, ore.emotion_id, r.updated_at AS recorded_at, c.title, c.content_type, c.tmdb_id,
+        'OVERALL' AS source, r.overall_review_id AS record_id, NULL AS episode_number, r.created_at
       FROM overall_review r
       INNER JOIN overall_review_emotion ore ON ore.overall_review_id = r.overall_review_id
       INNER JOIN content c ON c.content_id = r.content_id AND c.deleted_at IS NULL
       WHERE r.user_id = ? AND r.deleted_at IS NULL`;
-    const order = 'ORDER BY recorded_at DESC, content_id DESC LIMIT ?';
+    const order = 'ORDER BY recorded_at DESC, content_id DESC, record_id DESC LIMIT ?';
     try {
       const [rows] = await db.query(`${episodeSql} UNION ALL ${overallSql} ${order}`, [userId, userId, limit]);
       return rows;
@@ -159,7 +163,26 @@ const createExploreRepository = (db = pool) => {
     }
   };
 
+  // Per content of the user: watch status, completed_at and whether an overall review exists (with
+  // or without an emotion). Input of the seed rules (services/seedEligibility.js). Read only.
+  const getSeedStatuses = async (userId) => {
+    const [rows] = await db.query(
+      `SELECT t.content_id, MAX(t.watch_status) AS watch_status, MAX(t.completed_at) AS completed_at,
+         MAX(t.has_overall_review) AS has_overall_review
+       FROM (
+         SELECT content_id, watch_status, completed_at, 0 AS has_overall_review
+         FROM user_content_status WHERE user_id = ? AND deleted_at IS NULL
+         UNION ALL
+         SELECT content_id, NULL, NULL, 1 FROM overall_review WHERE user_id = ? AND deleted_at IS NULL
+       ) t
+       GROUP BY t.content_id`,
+      [userId, userId],
+    );
+    return rows;
+  };
+
   return {
+    getSeedStatuses,
     getContentOttRows,
     getEmotionRecords,
     getContentGenres,

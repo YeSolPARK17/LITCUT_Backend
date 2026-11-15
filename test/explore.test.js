@@ -29,7 +29,7 @@ const completed = (overrides = {}) => ({
 
 // content_ott rows: contentId -> [ottId]. Netflix is ott 1, TVING ott 2.
 // genreNames: internal genre id -> name, for the RECORD_GENRE fallback (content.genre_ids are internal IDs there).
-const makeWorld = ({ contents = [], recorded = [], contentOtt = {}, onboarding = completed(), emotionRecords = [], tmdbProviders = {}, recordAnchors = [], genreNames = {} } = {}) => {
+const makeWorld = ({ contents = [], recorded = [], contentOtt = {}, onboarding = completed(), emotionRecords = [], tmdbProviders = {}, recordAnchors = [], genreNames = {}, seedStatuses = [] } = {}) => {
   const calls = { emotionRecords: 0, recordAnchors: 0 };
   const byId = new Map(contents.map((c) => [String(c.content_id), c]));
   const inserted = [];
@@ -64,6 +64,8 @@ const makeWorld = ({ contents = [], recorded = [], contentOtt = {}, onboarding =
     async getTmdbGenreMapping() { return null; },
     async getEmotionRecords() { calls.emotionRecords += 1; return emotionRecords; },
     async getRecordAnchors() { calls.recordAnchors += 1; return recordAnchors; },
+    // Watch states for the seed rules (services/seedEligibility.js); none by default.
+    async getSeedStatuses() { return seedStatuses; },
     async getContentGenres(ids) {
       return ids.flatMap((id) => (byId.get(String(id))?.genre_ids || []).map((g) => ({ content_id: Number(id), genre_id: g, genre_name: genreNames[g] })));
     },
@@ -234,6 +236,8 @@ test('emotion section: newest mapped emotion, discover with the emotion genres o
     recorded: [1],
     onboarding: completed({ genreIds: [] }),
     emotionRecords: [{ content_id: 1, emotion_id: 4, title: '더 글로리', content_type: 'DRAMA' }],
+    // 화나요 alone is an anchor only once finished (seed rules).
+    seedStatuses: [{ content_id: 1, watch_status: 'WATCHED' }],
   });
   const view = await service(world, {
     discover: async ({ contentType, params }) => {
@@ -310,6 +314,8 @@ test('emotion section: 애매해요(3) is never the anchor', async () => {
       { content_id: 1, emotion_id: 3, title: '애매한 작품', content_type: 'DRAMA' },
       { content_id: 2, emotion_id: 4, title: '더 글로리', content_type: 'DRAMA' },
     ],
+    // 화나요 alone is an anchor only once finished (seed rules).
+    seedStatuses: [{ content_id: 2, watch_status: 'WATCHED' }],
   });
   const view = await service(mixed, { discover }).getExploreView({ userId: '7' });
   const emotion = sectionOf(view, 'RECORD_EMOTION');
@@ -764,6 +770,8 @@ const fallbackWorld = (overrides = {}) => {
     // 기리고 is the most recent record and also the emotion anchor.
     recordAnchors: [{ content_id: 1, title: '기리고', content_type: 'DRAMA' }, { content_id: 2, title: '너말고다른연애', content_type: 'DRAMA' }],
     emotionRecords: [{ content_id: 1, emotion_id: 4, title: '기리고', content_type: 'DRAMA' }],
+    // 화나요 alone is an anchor only once finished (seed rules).
+    seedStatuses: [{ content_id: 1, watch_status: 'WATCHED' }],
     ...overrides,
   });
 };
@@ -819,4 +827,155 @@ test('default similarityActive follows the provider health: stub (disabled) turn
   // undefined -> the service default (provider health), not the helper's "TF-IDF active".
   const view = await service(fallbackWorld(), { similarityActive: undefined }).getExploreView({ userId: '7' });
   assert.equal(sectionOf(view, 'RECORD_GENRE').status, 'OK');
+});
+
+// Seed rules (services/seedEligibility.js) in the explore sections.
+const emotionDiscover = async ({ contentType }) => (contentType === 'DRAMA'
+  ? [61, 62, 63].map((id) => ({ contentId: 5000 + id, contentType, title: `C${id}`, genreIds: [80] }))
+  : []);
+
+test('seed rules, emotion section: a dropped newest record is skipped, the next allowed content is the anchor', async () => {
+  const contents = [card(1, 'DRAMA', { title: '하차작' }), card(2, 'DRAMA', { title: '시그널' }), ...[61, 62, 63].map((id) => card(id, 'DRAMA'))];
+  const world = makeWorld({
+    contents, recorded: [1, 2], onboarding: completed({ genreIds: [] }),
+    emotionRecords: [
+      { content_id: 1, emotion_id: 1, title: '하차작', content_type: 'DRAMA', source: 'EPISODE', record_id: 11, episode_number: 1 },
+      { content_id: 2, emotion_id: 2, title: '시그널', content_type: 'DRAMA', source: 'EPISODE', record_id: 21, episode_number: 1 },
+    ],
+    seedStatuses: [{ content_id: 1, watch_status: 'DROPPED', completed_at: null, has_overall_review: 0 }],
+  });
+  const emotion = sectionOf(await service(world, { discover: emotionDiscover }).getExploreView({ userId: '7' }), 'RECORD_EMOTION');
+  assert.equal(emotion.status, 'OK');
+  assert.deepEqual(emotion.anchor, { contentId: 2, title: '시그널' });
+  assert.equal(emotion.titleId, 'explore.emotionSurprise.1');
+});
+
+test('seed rules, emotion section: 설레요 + 화나요 in one record uses the 설렘 titles; only unfinished 화나요 left -> EMPTY', async () => {
+  const contents = [card(1, 'DRAMA', { title: '무빙' }), ...[61, 62, 63].map((id) => card(id, 'DRAMA'))];
+  const both = makeWorld({
+    contents, recorded: [1], onboarding: completed({ genreIds: [] }),
+    emotionRecords: [
+      { content_id: 1, emotion_id: 4, title: '무빙', content_type: 'DRAMA', source: 'EPISODE', record_id: 11, episode_number: 1 },
+      { content_id: 1, emotion_id: 1, title: '무빙', content_type: 'DRAMA', source: 'EPISODE', record_id: 11, episode_number: 1 },
+    ],
+  });
+  const emotion = sectionOf(await service(both, { discover: emotionDiscover }).getExploreView({ userId: '7' }), 'RECORD_EMOTION');
+  assert.equal(emotion.title, '〈무빙〉에서 느낀 설렘을 다시');
+
+  const unfinished = makeWorld({
+    contents, recorded: [1], onboarding: completed({ genreIds: [] }),
+    emotionRecords: [{ content_id: 1, emotion_id: 4, title: '무빙', content_type: 'DRAMA', source: 'EPISODE', record_id: 11, episode_number: 1 }],
+    seedStatuses: [{ content_id: 1, watch_status: 'WATCHING', completed_at: null, has_overall_review: 0 }],
+  });
+  assert.equal(sectionOf(await service(unfinished, { discover: emotionDiscover }).getExploreView({ userId: '7' }), 'RECORD_EMOTION').status, 'EMPTY');
+});
+
+test('seed rules, TF-IDF sections: ruled-out anchors are always excluded, also on the retry without used anchors', async () => {
+  const contents = [card(1, 'DRAMA', { title: '무빙' }), ...[51, 52, 53, 54, 55, 56, 57, 58, 59].map((id) => card(id))];
+  const contentOtt = Object.fromEntries([51, 52, 53, 54, 55, 56, 57, 58, 59].map((id) => [id, ['1']]));
+  const world = makeWorld({
+    contents, recorded: [1, 3, 4], contentOtt, onboarding: completed({ genreIds: [] }),
+    // 3: newest episode 애매해요 -> undecided. 4: dropped (status only).
+    emotionRecords: [{ content_id: 3, emotion_id: 3, title: '애매작', content_type: 'DRAMA', source: 'EPISODE', record_id: 31, episode_number: 1 }],
+    seedStatuses: [{ content_id: 4, watch_status: 'DROPPED', completed_at: null, has_overall_review: 0 }],
+  });
+  const calls = [];
+  const fake = async (args) => {
+    calls.push(args);
+    if (args.contentType === 'MOVIE' || args.excludeAnchorContentIds.includes('1')) return [];
+    const anchor = { anchorContentId: 1, anchorTitle: '무빙' };
+    const ids = { PEOPLE: [51, 52, 53], STORY: [54, 55, 56], GENRE: [57, 58, 59] }[args.group];
+    return ids.map((contentId, i) => ({
+      contentId, score: 0.9 - i / 10, ...anchor,
+      reasonDetail: { PEOPLE: { personId: 9, personName: '류승룡' }, STORY: { keywords: ['초능력'] }, GENRE: { genreNames: ['스릴러'] } }[args.group],
+    }));
+  };
+  const view = await service(world, { getSimilarByGroup: createSimilarByGroup({ getSimilarByGroup: fake }) }).getExploreView({ userId: '7' });
+
+  assert.ok(calls.every((c) => c.excludeAnchorContentIds.includes('3') && c.excludeAnchorContentIds.includes('4')), 'every call');
+  assert.deepEqual(calls.filter((c) => c.group === 'STORY' && c.contentType === 'DRAMA').map((c) => c.excludeAnchorContentIds),
+    [['1', '3', '4'], ['3', '4']], 'the retry drops the used anchor 1 only');
+  assert.deepEqual(sectionOf(view, 'RECORD_STORY').anchor, { contentId: 1, title: '무빙' });
+});
+
+test('seed rules, genre fallback: ruled-out recorded contents are never the anchor; none left -> EMPTY', async () => {
+  // 너말고다른연애 (2) is dropped: the fallback takes 기리고 (1, 화나요 + WATCHED) although the emotion section uses it.
+  const dropped = fallbackWorld({
+    seedStatuses: [{ content_id: 1, watch_status: 'WATCHED' }, { content_id: 2, watch_status: 'DROPPED' }],
+  });
+  const genre = sectionOf(await service(dropped, { similarityActive: () => false }).getExploreView({ userId: '7' }), 'RECORD_GENRE');
+  assert.deepEqual(genre.anchor, { contentId: 1, title: '기리고' });
+
+  // 기리고 unfinished (화나요, no status) and 너말고다른연애 dropped: no anchor left.
+  const none = fallbackWorld({ seedStatuses: [{ content_id: 2, watch_status: 'NOT_INTERESTED' }] });
+  const view = await service(none, { similarityActive: () => false }).getExploreView({ userId: '7' });
+  assert.equal(sectionOf(view, 'RECORD_GENRE').status, 'EMPTY');
+  assert.equal(sectionOf(view, 'RECORD_EMOTION').status, 'EMPTY');
+});
+
+test('seed statuses query: watch status, completed_at and overall review per content, read only', async () => {
+  const calls = [];
+  const repository = createExploreRepository({ async query(sql, params) { calls.push({ sql, params }); return [[{ content_id: 1, watch_status: 'WATCHED' }]]; } });
+  assert.deepEqual(await repository.getSeedStatuses('7'), [{ content_id: 1, watch_status: 'WATCHED' }]);
+  assert.deepEqual(calls[0].params, ['7', '7']);
+  assert.match(calls[0].sql, /^\s*SELECT/);
+  assert.match(calls[0].sql, /user_content_status/);
+  assert.match(calls[0].sql, /overall_review/);
+});
+
+test('seed rules, read limit: the rules read up to 2000 emotion rows (the repository default stays 20)', async () => {
+  const contents = [card(1, 'DRAMA', { title: '시그널' }), ...[61, 62, 63].map((id) => card(id, 'DRAMA'))];
+  const world = makeWorld({ contents, recorded: [1], onboarding: completed({ genreIds: [] }) });
+  const limits = [];
+  world.explore.getEmotionRecords = async (userId, limit) => {
+    limits.push(limit);
+    return [{ content_id: 1, emotion_id: 2, title: '시그널', content_type: 'DRAMA', source: 'EPISODE', record_id: 11, episode_number: 1 }];
+  };
+  await service(world, { discover: emotionDiscover }).getExploreView({ userId: '7' });
+  assert.deepEqual(limits, [2000], 'read once per request with the seed cap');
+});
+
+test('seed rules unavailable: TF-IDF sections run as before the rules (no extra exclusions), one warning', async () => {
+  const contents = [card(1, 'DRAMA', { title: '무빙' }), ...[51, 52, 53, 54, 55, 56, 57, 58, 59].map((id) => card(id))];
+  const contentOtt = Object.fromEntries([51, 52, 53, 54, 55, 56, 57, 58, 59].map((id) => [id, ['1']]));
+  const world = makeWorld({ contents, recorded: [1, 4], contentOtt, onboarding: completed({ genreIds: [] }) });
+  world.explore.getSeedStatuses = async () => { throw Object.assign(new Error('db down'), { code: 'ECONNRESET' }); };
+  const warnings = [];
+  const calls = [];
+  const fake = async (args) => {
+    calls.push(args);
+    if (args.contentType === 'MOVIE' || args.excludeAnchorContentIds.includes('1')) return [];
+    const ids = { PEOPLE: [51, 52, 53], STORY: [54, 55, 56], GENRE: [57, 58, 59] }[args.group];
+    return ids.map((contentId, i) => ({
+      contentId, score: 0.9 - i / 10, anchorContentId: 1, anchorTitle: '무빙',
+      reasonDetail: { PEOPLE: { personId: 9, personName: '류승룡' }, STORY: { keywords: ['초능력'] }, GENRE: { genreNames: ['스릴러'] } }[args.group],
+    }));
+  };
+  const view = await service(world, {
+    getSimilarByGroup: createSimilarByGroup({ getSimilarByGroup: fake }),
+    discover: emotionDiscover,
+    warn: (event, details) => warnings.push([event, details]),
+  }).getExploreView({ userId: '7' });
+
+  assert.deepEqual(['RECORD_PEOPLE', 'RECORD_STORY', 'RECORD_GENRE'].map((key) => sectionOf(view, key).status), ['OK', 'OK', 'OK']);
+  assert.deepEqual(calls.filter((c) => c.group === 'STORY' && c.contentType === 'DRAMA').map((c) => c.excludeAnchorContentIds),
+    [['1'], []], 'the same calls as before the rules');
+  assert.equal(sectionOf(view, 'RECORD_EMOTION').status, 'EMPTY', 'no emotion anchor without the rules');
+  // (explore_anchor_reused is the existing anchor-reuse count of the retries above.)
+  assert.deepEqual(warnings.filter(([event]) => event === 'explore_seed_rules_unavailable'),
+    [['explore_seed_rules_unavailable', { code: 'ECONNRESET', reason: 'Error' }]], 'one warning per request, no message text');
+});
+
+test('seed rules unavailable: the genre fallback uses every recorded content as before; the emotion section is EMPTY, not ERROR', async () => {
+  // 너말고다른연애 (2) is dropped, which the rules would rule out; without them it is used as before.
+  const world = fallbackWorld({ seedStatuses: [{ content_id: 2, watch_status: 'DROPPED' }] });
+  world.explore.getEmotionRecords = async () => { throw new Error('emotion read failed'); };
+  const warnings = [];
+  const view = await service(world, { similarityActive: () => false, warn: (event) => warnings.push(event) }).getExploreView({ userId: '7' });
+
+  const genre = sectionOf(view, 'RECORD_GENRE');
+  assert.equal(genre.status, 'OK');
+  assert.deepEqual(genre.anchor, { contentId: 1, title: '기리고' }, 'newest record first, as before the rules (no emotion anchor to avoid)');
+  assert.equal(sectionOf(view, 'RECORD_EMOTION').status, 'EMPTY');
+  assert.deepEqual(warnings, ['explore_seed_rules_unavailable']);
 });
