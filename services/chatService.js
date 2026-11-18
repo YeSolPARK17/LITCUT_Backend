@@ -6,10 +6,13 @@ const { createChatHybridService } = require('./chatHybridService');
 const { normalizeIntent, publicIntent, relaxedIntents } = require('./chatIntent');
 const { mentionedOtts, ottKeyOf, ottLabel } = require('./chatOtt');
 const { canonicalGenre, genreLabels } = require('./chatGenres');
+const { parseChatHistory, hasHistory } = require('./chatHistory');
+const { FOLLOW_UPS } = require('./openaiChatClient');
 
 const SPARE_CANDIDATES = 3;
 const EMPTY_REPLY = '조건에 맞는 작품을 찾지 못했어요. 조건을 조금 바꿔 주세요.';
 const NEUTRAL_REPLY = '요청에 맞춰 골라 봤어요.';
+const NO_MORE_REPLY = '같은 조건으로는 더 찾지 못했어요. 조건을 조금 바꿔 주세요.';
 const OFF_TOPIC_REPLY = '저는 영화·드라마 추천을 도와드려요. 보고 싶은 분위기나 장르, 지금 기분을 말해 주세요.';
 const isFormal = value => /(?:습니다|ㅂ니다|습니까)(?:[.!?\s]|$)/u.test(value);
 // Korean, Latin letters, digits and basic punctuation only; quoted titles are exempt (they may be in any language).
@@ -69,6 +72,8 @@ const createChatService = ({ai=createOpenAIChatClient(),recommendations=createCh
       if(typeof body?.message!=='string'||!body.message.trim()||body.message.length>2000)fail(400,'INVALID_CHAT_MESSAGE');
       const limit=body.limit===undefined?5:body.limit;
       if(!Number.isInteger(limit)||limit<1||limit>10)fail(400,'INVALID_CHAT_LIMIT');
+      // Checked before the rate limits, like the message: a malformed history costs no request.
+      const history=parseChatHistory(body.history);
       if(!/^[1-9][0-9]{0,19}$/.test(String(userId)))fail(401,'AUTHENTICATION_REQUIRED');
       ai.configured();
       const now=clock();for(const [id,r]of requests)if(r.expires<=now)requests.delete(id);
@@ -90,30 +95,47 @@ const createChatService = ({ai=createOpenAIChatClient(),recommendations=createCh
         inFlight.add(String(userId));
         try {
           hybridInstance ||= createChatHybridService({env});
+          // hybrid does not use the conversation yet (validated above, then ignored).
           return await hybridInstance.chat(String(userId),{message,limit});
         } finally { inFlight.delete(String(userId)); }
       }
       if (env.CHAT_RECOMMENDATION_MODE && env.CHAT_RECOMMENDATION_MODE !== 'legacy') fail(503,'CHAT_CONFIG_INVALID');
-      const raw=await ai.understand(message);
+      // One intent call either way; with a conversation it also returns followUp (NEW/REFINE/ANOTHER).
+      const previous=hasHistory(history)?{requests:history.requests,intent:history.previousIntent}:null;
+      const raw=previous?await ai.understand(message,previous):await ai.understand(message);
+      if(previous&&!FOLLOW_UPS.includes(raw?.followUp))fail(502,'OPENAI_INVALID_RESPONSE');
+      const followUp=previous?raw.followUp:'NEW';
       if(!raw||!['ANY','MOVIE','DRAMA'].includes(raw.contentType)||!Array.isArray(raw.genres)||!Array.isArray(raw.keywords)||
         [...raw.genres,...raw.keywords].some(s=>typeof s!=='string'||!s.trim()||s.length>80)||raw.genres.length>5||raw.keywords.length>5)fail(502,'OPENAI_INVALID_RESPONSE');
-      const parsed=normalizeIntent(raw,message);
+      // Message rules (adult request, light request, human drama) read the earlier requests too when the
+      // message continues them ("다른 거" after "청불 영화").
+      const ruleText=followUp==='NEW'?message:[...history.requests,message].join(' ');
+      const parsed=normalizeIntent(raw,ruleText);
       if(!parsed)fail(502,'OPENAI_INVALID_RESPONSE');
       // Not a recommendation request: answer without searching or a second OpenAI call.
       if(parsed.offTopic)return {success:true,reply:OFF_TOPIC_REPLY,intent:publicIntent(parsed),recommendations:[]};
       let intent=parsed;
       // Spare candidates replace works the explanation marks fits=false.
       const fetchLimit=Math.min(limit+SPARE_CANDIDATES,10);
+      // REFINE/ANOTHER leave out what the conversation already showed. REFINE searches again without that
+      // exclusion when nothing is left; ANOTHER keeps it (the same list again would not be "another").
+      const shown=followUp==='NEW'?[]:history.shownContentIds;
       let items;
-      try{
-        items=await recommendations.recommend({userId:String(userId),intent,limit:fetchLimit});
+      const search=async excludeContentIds=>{
+        intent=parsed;
+        let found=await recommendations.recommend({userId:String(userId),intent,limit:fetchLimit,excludeContentIds});
         for(const looser of relaxedIntents(parsed)){
-          if(items.length)break;
-          intent=looser;items=await recommendations.recommend({userId:String(userId),intent,limit:fetchLimit});
+          if(found.length)break;
+          intent=looser;found=await recommendations.recommend({userId:String(userId),intent,limit:fetchLimit,excludeContentIds});
         }
+        return found;
+      };
+      try{
+        items=await search(shown);
+        if(!items.length&&followUp==='REFINE'&&shown.length)items=await search([]);
       }catch{fail(503,'RECOMMENDATIONS_UNAVAILABLE');}
       const shownIntent=publicIntent(intent);
-      if(!items.length)return {success:true,reply:EMPTY_REPLY,intent:shownIntent,recommendations:[]};
+      if(!items.length)return {success:true,reply:followUp==='ANOTHER'&&shown.length?NO_MORE_REPLY:EMPTY_REPLY,intent:shownIntent,recommendations:[]};
       // Shape first, then wording: a malformed response must be 502, never a TypeError (500).
       const checkShape=e=>{if(!e||typeof e.reply!=='string'||!e.reply.trim()||e.reply.length>2000||!Array.isArray(e.reasons)||e.reasons.length!==items.length||
         e.reasons.some(r=>!r||typeof r.reason!=='string'||(r.fits!==undefined&&typeof r.fits!=='boolean')))fail(502,'OPENAI_INVALID_RESPONSE');return e;};

@@ -111,12 +111,13 @@ const createChatRecommendationService = ({repository,db=pool,clock=Date.now,birt
       WHERE deleted_at IS NULL AND content_id IN (${ids.map(()=>'?').join(',')})`),ids);
     return new Map(rows.map(r=>[String(r.content_id),typeof r.overview==='string'?r.overview.slice(0,700):'']));
   };
-  return {async recommend({userId,intent,limit}) {
+  // excludeContentIds: works the conversation already showed (services/chatHistory.js), left out like recorded ones.
+  return {async recommend({userId,intent,limit,excludeContentIds=[]}) {
     const [rows,excluded,preferences,animationIds,birthDate]=await Promise.all([readRows(env.CHAT_RECOMMENDATIONS_CSV || defaultCsv),excludedIds(userId),
       onboarding.getOnboardingPreferences(userId),genreRepository.getAnimationGenreIds(),birthDateFor(userId)]);
     const ageRule=ageRuleFor(fullAge(birthDate,seoulToday(clock())),intent.adultRequested===true);
     const allowAnimation=preferences.genreIds.some(id=>animationIds.map(String).includes(String(id)));
-    const excludedSet=new Set(excluded.map(String));
+    const excludedSet=new Set([...excluded,...excludeContentIds].map(String));
     const types=intent.contentType==='ANY'?['MOVIE','DRAMA']:[intent.contentType];
     // A work must match a requested strong genre when there is one; Drama alone matches only a Drama-only request.
     const strongGenres=intent.genres.filter(g=>!isWeakGenre(g));

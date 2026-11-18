@@ -5,7 +5,10 @@
 //   node scripts/eval_chat_quality.cjs --confirm --no-ai    -> DB reads only, fixture intents, no OpenAI calls
 //   node scripts/eval_chat_quality.cjs --confirm --intents-from=out.json
 //                                                           -> reuse intents from an earlier --out file, explanation still paid
-// Options: --limit=N (1-10, default 5), --only=1,3 (question numbers), --out=path.json (results without user/key data)
+// Options: --limit=N (1-10, default 5), --only=1,3 (question numbers; skips the conversations),
+//          --conversations=1,3 (conversation numbers; default all), --out=path.json (results without user/key data)
+// Conversations (CONVERSATIONS): 2-3 messages in a row; each step sends the earlier steps as `history`
+// (user text + the answer's contentIds and intent), the way the app does.
 // Env: CHAT_EVAL_USER_ID (numeric user id of a TEST account; never printed). Point DB_* at a test/staging DB, never production.
 // Never prints the API key, DB settings, user id or the raw provider response.
 const fs = require('node:fs');
@@ -30,6 +33,43 @@ const QUESTIONS = [
   { text: '친구랑 여행 중에 볼 영화', kind: 'SITUATION', expectType: 'MOVIE', avoid: ['horror'],
     fixture: { contentType: 'MOVIE', genres: [], keywords: [], situations: ['FRIENDS', 'TRAVEL'] } },
 ];
+// Multi-turn checks. expectType/expectGenre are checked on the response intent; every step after the first
+// must not repeat a work an earlier step showed (REFINE/ANOTHER leave them out).
+const CONVERSATIONS = [
+  { name: '공포 → 더 무섭게', steps: [
+    { text: '무서운 영화', expectType: 'MOVIE', expectGenre: 'horror', fixture: { contentType: 'MOVIE', genres: ['공포'], keywords: [] } },
+    { text: '더 무서운 걸로', expectType: 'MOVIE', expectGenre: 'horror', fixture: { contentType: 'MOVIE', genres: ['공포'], keywords: [], followUp: 'REFINE' } },
+  ] },
+  { name: '로맨스 → 드라마로', steps: [
+    { text: '로맨스 추천해줘', expectGenre: 'romance', fixture: { contentType: 'ANY', genres: ['로맨스'], keywords: [] } },
+    { text: '드라마로는?', expectType: 'DRAMA', expectGenre: 'romance', fixture: { contentType: 'DRAMA', genres: ['로맨스'], keywords: [], followUp: 'REFINE' } },
+  ] },
+  { name: '코미디 → 다른 거 → 영화로', steps: [
+    { text: '코미디 추천', expectGenre: 'comedy', fixture: { contentType: 'ANY', genres: ['코미디'], keywords: [] } },
+    { text: '다른 거', expectGenre: 'comedy', fixture: { contentType: 'ANY', genres: ['코미디'], keywords: [], followUp: 'ANOTHER' } },
+    { text: '영화로', expectType: 'MOVIE', expectGenre: 'comedy', fixture: { contentType: 'MOVIE', genres: ['코미디'], keywords: [], followUp: 'REFINE' } },
+  ] },
+];
+
+function selectConversations(only) {
+  const all = CONVERSATIONS.map((c, i) => ({ ...c, no: i + 1 }));
+  if (!only) return all;
+  const wanted = new Set(only.split(',').map(Number));
+  if ([...wanted].some(n => !Number.isInteger(n) || n < 1 || n > CONVERSATIONS.length)) throw Error('INVALID_CONVERSATIONS');
+  return all.filter(c => wanted.has(c.no));
+}
+
+// Intent and repeat checks for one conversation step (out: the chat response; earlierIds: works shown before).
+function conversationFlags(step, out, earlierIds = []) {
+  const { canonicalGenre } = require('../services/chatGenres');
+  const flags = [];
+  if (step.expectType && out.intent?.contentType !== step.expectType) flags.push(`유형:${out.intent?.contentType}`);
+  if (step.expectGenre && !(out.intent?.genres || []).map(canonicalGenre).includes(step.expectGenre)) flags.push(`${step.expectGenre}유지실패`);
+  const repeated = out.recommendations.filter(i => earlierIds.includes(String(i.contentId))).length;
+  if (repeated) flags.push(`이전작품중복×${repeated}`);
+  return flags;
+}
+
 // Wording that admits the work does not fit the request (problem 4).
 const MISFIT = /맞지\s?않|어울리지\s?않|부합하지\s?않|거리가\s?(?:있|멀)|다르지만|아니지만|관련이\s?없|맞진\s?않/u;
 
@@ -141,11 +181,13 @@ async function main() {
   const limit = option('limit') === undefined ? 5 : Number(option('limit'));
   if (!Number.isInteger(limit) || limit < 1 || limit > 10) throw Error('INVALID_LIMIT');
   const questions = selectQuestions(option('only'));
+  const conversations = option('only') ? [] : selectConversations(option('conversations'));
+  const stepCount = conversations.reduce((n, c) => n + c.steps.length, 0);
   const noAi = flag('no-ai');
   const intentsFrom = option('intents-from');
-  const calls = estimateCalls(questions.length, { noAi, reuseIntents: Boolean(intentsFrom) });
+  const calls = estimateCalls(questions.length + stepCount, { noAi, reuseIntents: Boolean(intentsFrom) });
 
-  console.log(`질문 ${questions.length}개, limit=${limit}, 모드=${noAi ? 'no-ai(고정 intent, OpenAI 호출 없음)' : intentsFrom ? 'intent 재사용 + 실제 설명 호출' : '실제 OpenAI 호출'}`);
+  console.log(`질문 ${questions.length}개 + 대화 ${conversations.length}개(${stepCount}단계), limit=${limit}, 모드=${noAi ? 'no-ai(고정 intent, OpenAI 호출 없음)' : intentsFrom ? 'intent 재사용 + 실제 설명 호출' : '실제 OpenAI 호출'}`);
   console.log(`유료 OpenAI 호출 수: 최소 ${calls.min} / 예상 ${calls.expected} / 최대 ${calls.max}` +
     (calls.max ? ' (질문당 intent 1 + 설명 1, 해요체 재시도 시 +1, 결과 0건이면 설명 생략)' : ''));
   if (!flag('confirm')) {
@@ -177,10 +219,10 @@ async function main() {
   const real = noAi ? null : createOpenAIChatClient({ env, logFailure: (event, d) => { current.failure = { stage: d.stage, failure: d.failure, status: d.status, code: d.code }; } });
   const ai = {
     configured: () => (real ? real.configured() : undefined),
-    async understand(message) {
+    async understand(message, previous) {
       if (reused.has(current.question.text)) return structuredClone(reused.get(current.question.text));
       if (!real) return structuredClone(current.question.fixture);
-      used.understand++; return real.understand(message);
+      used.understand++; return previous ? real.understand(message, previous) : real.understand(message);
     },
     async explain(message, intent, items, styleCorrection) {
       if (!real) return { reply: '(no-ai)', reasons: items.map(i => ({ contentId: i.contentId, reason: '' })) };
@@ -244,6 +286,34 @@ async function main() {
         results.push({ no: question.no, question: question.text, kind: question.kind, intentSource, error: code });
       }
     }
+    for (const conversation of conversations) {
+      console.log(`\n[대화${conversation.no}] ${conversation.name}`);
+      const history = [];
+      const earlierIds = [];
+      for (const [index, step] of conversation.steps.entries()) {
+        const key = `[대화${conversation.no}-${index + 1}] ${step.text}`;
+        current = { question: { text: key, fixture: step.fixture }, failure: null };
+        const intentSource = reused.has(key) ? 'reused' : noAi ? 'fixture' : 'openai';
+        try {
+          const out = await service.chat(userId, { message: step.text, limit, ...(history.length && { history: history.slice(-6) }) });
+          const flags = conversationFlags(step, out, earlierIds);
+          console.log(`  ${index + 1}. "${step.text}" intent(${intentSource}): ${JSON.stringify(out.intent)}${flags.length ? `  [경고: ${flags.join(',')}]` : ''}`);
+          if (!noAi) console.log(`     reply: ${fit(out.reply, 90).trim()}`);
+          console.log(`     ${out.recommendations.map(i => `${i.title}(${i.contentType === 'MOVIE' ? '영화' : '드라마'})`).join(', ') || '추천 0건'}`);
+          const ids = out.recommendations.map(i => String(i.contentId));
+          results.push({ no: `C${conversation.no}-${index + 1}`, question: key, kind: 'CONVERSATION', intentSource, intent: out.intent,
+            reply: noAi ? null : out.reply, replyFlags: flags,
+            items: out.recommendations.map(({ contentId, title, contentType, genres }) => ({ contentId, title, contentType, genres, flags: [] })) });
+          history.push({ role: 'user', text: step.text }, { role: 'assistant', text: out.reply, recommendedContentIds: ids, intent: out.intent });
+          earlierIds.push(...ids);
+        } catch (error) {
+          const code = typeof error?.code === 'string' && /^[A-Z_]{2,60}$/.test(error.code) ? error.code : 'UNEXPECTED_ERROR';
+          console.log(`  ${index + 1}. "${step.text}" 실패: ${code}${current.failure ? ` ${JSON.stringify(current.failure)}` : ''}`);
+          results.push({ no: `C${conversation.no}-${index + 1}`, question: key, kind: 'CONVERSATION', intentSource, error: code });
+          break;
+        }
+      }
+    }
   } finally {
     await require('../config/db').end().catch(() => {});
   }
@@ -275,4 +345,4 @@ if (require.main === module) {
     process.exitCode = 1;
   });
 }
-module.exports = { QUESTIONS, estimateCalls, flagsFor, replyFlags, genreSkew, selectQuestions, sameItems };
+module.exports = { QUESTIONS, CONVERSATIONS, selectConversations, conversationFlags, estimateCalls, flagsFor, replyFlags, genreSkew, selectQuestions, sameItems };

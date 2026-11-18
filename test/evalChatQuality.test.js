@@ -73,3 +73,20 @@ test('genre skew uses the server exemptions: the genres the search used are not 
   assert.deepEqual(genreSkew(QUESTIONS[8], ['애니메이션, 코미디', '애니메이션', '애니메이션', '코미디', '모험'].map(genres => ({ genres })), ['코미디', '모험']),
     ['장르쏠림:animation×3']);
 });
+
+test('conversation scenarios: 2-3 steps, fixtures say how each step continues, checks flag type/genre/repeats', () => {
+  const { CONVERSATIONS, selectConversations, conversationFlags } = require('../scripts/eval_chat_quality.cjs');
+  assert.deepEqual(CONVERSATIONS.map((c) => c.steps.map((s) => s.text)), [
+    ['무서운 영화', '더 무서운 걸로'], ['로맨스 추천해줘', '드라마로는?'], ['코미디 추천', '다른 거', '영화로'],
+  ]);
+  for (const c of CONVERSATIONS) {
+    assert.equal(c.steps[0].fixture.followUp, undefined, 'the first step has no history');
+    for (const step of c.steps.slice(1)) assert.ok(['REFINE', 'ANOTHER'].includes(step.fixture.followUp));
+  }
+  assert.deepEqual(selectConversations('2').map((c) => c.no), [2]);
+  assert.throws(() => selectConversations('9'), /INVALID_CONVERSATIONS/);
+  const step = CONVERSATIONS[1].steps[1];
+  const out = (contentType, genres, ids) => ({ intent: { contentType, genres, keywords: [] }, recommendations: ids.map((id) => ({ contentId: id })) });
+  assert.deepEqual(conversationFlags(step, out('DRAMA', ['로맨스'], ['3', '4']), ['1', '2']), []);
+  assert.deepEqual(conversationFlags(step, out('ANY', ['코미디'], ['1', '4']), ['1', '2']), ['유형:ANY', 'romance유지실패', '이전작품중복×1']);
+});

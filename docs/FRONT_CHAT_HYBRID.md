@@ -39,7 +39,7 @@
 - 502 OPENAI_INVALID_RESPONSE / OPENAI_UNAVAILABLE: AI 응답 실패. 성공 카드나 가짜 답변을 만들지 않음.
 - 기존 400/401/403/413 오류와 `{success:false,code,message}` 형식 유지. 전체 오류 목록은 Swagger 참고.
 
-현재는 매 요청 독립이며 conversationId/대화 이력 저장은 없다. 이전 메시지를 자동으로 기억한다고 표시하면 안 된다. 새 화면/앱 코드는 이 PR에 포함하지 않는다. hybrid 활성화 전 운영 데이터 준비와 채팅 요청 중 재정렬 정책 리뷰가 필요하다.
+hybrid는 매 요청 독립이며 conversationId/대화 이력 저장은 없다. legacy의 `history`(대화 이어가기, docs/FRONT_CHAT_HISTORY.md)는 hybrid에서 검사만 하고 쓰지 않는다. 이전 메시지를 자동으로 기억한다고 표시하면 안 된다. 새 화면/앱 코드는 이 PR에 포함하지 않는다. hybrid 활성화 전 운영 데이터 준비와 채팅 요청 중 재정렬 정책 리뷰가 필요하다.
 
 ## 2026-11-10 추천 품질 수정
 

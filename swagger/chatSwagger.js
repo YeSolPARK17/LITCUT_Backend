@@ -36,4 +36,15 @@ schemas.ChatResponse.properties.reply.maxLength=2000;
 for(const name of ['genres','keywords']) Object.assign(schemas.ChatResponse.properties.intent.properties[name],{maxItems:5,items:{type:'string',maxLength:80}});
 schemas.ChatResponse.properties.recommendations.items.properties.title.maxLength=300;
 schemas.ChatResponse.properties.recommendations.items.properties.reason.maxLength=500;
+// Conversation context (2026-11-18): the app sends recent turns; the server stores nothing.
+schemas.ChatHistoryItem={type:'object',required:['role'],description:'최근 대화 한 항목(오래된 것부터). user는 text 필수, assistant는 직전 응답 값을 그대로 넣는다. assistant text는 형식만 검사하고 모델에 보내지 않는다.',
+  properties:{role:{type:'string',enum:['user','assistant']},
+    text:{type:'string',description:'user: 1~500자(필수). assistant: 2000자 이하(선택, 서버가 사용하지 않음)'},
+    recommendedContentIds:{type:'array',maxItems:10,items:{oneOf:[{type:'string',pattern:'^[1-9][0-9]{0,19}$'},{type:'integer',minimum:1}]},description:'assistant만. 그 응답의 recommendations[].contentId'},
+    intent:{type:'object',description:'assistant만. 그 응답의 intent 그대로',properties:{contentType:{type:'string',enum:['ANY','MOVIE','DRAMA']},genres:{type:'array',maxItems:5,items:{type:'string',maxLength:80}},keywords:{type:'array',maxItems:5,items:{type:'string',maxLength:80}}}}}};
+operation.requestBody.content['application/json'].schema.properties.history={type:'array',items:{$ref:'#/components/schemas/ChatHistoryItem'},
+  description:'선택. 최근 대화(현재 message 제외, 오래된 것부터). 생략·빈 배열이면 기존과 같다. 6개를 넘으면 최근 6개만 쓴다(오류 아님). 전체 16KB 이하. "드라마로는?"(조건 수정)·"다른 거"(같은 조건 다른 작품)를 이전 요청에 이어서 해석하고, 이어지는 요청이면 앞서 보여준 작품을 뺀다. hybrid 모드에서는 검사만 하고 사용하지 않는다.'};
+operation.requestBody.content['application/json'].example={message:'드라마로는?',limit:5,history:[{role:'user',text:'로맨스 추천해줘'},{role:'assistant',text:'설레는 작품으로 골랐어요.',recommendedContentIds:['101','205','330'],intent:{contentType:'ANY',genres:['로맨스'],keywords:[]}}]};
+operation.responses[400].description+=', INVALID_CHAT_HISTORY(history가 배열 아님·role 오류·user text 없음·ID/intent 형식 오류), CHAT_HISTORY_LIMIT_EXCEEDED(user text 500자·assistant text 2000자·항목당 ID 10개·전체 16KB 초과)';
+operation.description=operation.description.replace('대화 이력은 저장하지 않습니다(요청마다 독립).','대화 이력은 저장하지 않습니다. 이전 대화를 이어가려면 앱이 history로 최근 대화를 보냅니다.');
 module.exports={paths:{'/chat':{post:operation},'/api/chat':{post:operation}},schemas};

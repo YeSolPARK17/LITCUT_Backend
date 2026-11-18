@@ -28,7 +28,7 @@ GET /api-docs   (태그: 챗봇)
 | 3. 설명 | 고른 후보만 대상으로 한국어 답변과 작품별 이유를 만든다 | OpenAI 호출 1회 (`explain`). 후보가 없으면 호출하지 않음 |
 
 - 순위와 후보는 코드가 정한다. OpenAI는 후보를 추가하거나 순서를 바꿀 수 없다(응답의 contentId를 후보와 대조해 검증).
-- **대화 세션 없음.** 요청마다 독립이며 이전 메시지·해석 결과를 기억하지 않는다. 대화 내용·추천 결과를 DB에 저장하지 않는다. **[hybrid]** hybrid도 요청마다 독립이다. `conversationId`와 대화 이력 저장은 구현되어 있지 않다.
+- **서버는 대화를 저장하지 않는다(stateless).** 대화 내용·추천 결과를 DB에 저장하지 않고 `conversationId`도 없다. 이전 대화를 이어가려면 앱이 최근 대화를 `history`로 함께 보낸다([2.1 대화 이어가기](#21-대화-이어가기-history)). `history`가 없으면 요청마다 독립이다. **[hybrid]** hybrid는 `history`를 검사만 하고 사용하지 않는다.
 
 ## 2. Endpoint
 
@@ -53,6 +53,7 @@ Authorization: Bearer {accessToken}
 | --- | --- | --- | --- |
 | `message` | string | Yes | 사용자 메시지. 공백만 있으면 안 되고 **2000자 이하**(앞뒤 공백 제거 전 길이 기준) |
 | `limit` | integer | No | 추천 개수. 기본 `5`, `1`~`10` 정수 |
+| `history` | array | No | 최근 대화(현재 `message` 제외, 오래된 것부터). 생략하거나 `[]`이면 기존과 똑같다. 형식은 [2.1](#21-대화-이어가기-history) |
 
 ### Request Example
 
@@ -68,6 +69,45 @@ Content-Type: application/json
   "limit": 5
 }
 ```
+
+### 2.1 대화 이어가기 (`history`)
+
+앱이 직전 대화를 보내면 "드라마로는?", "더 무서운 걸로", "다른 거"를 앞 요청에 이어서 해석한다. 서버는 아무것도 저장하지 않는다.
+
+```json
+{
+  "message": "드라마로는?",
+  "limit": 5,
+  "history": [
+    { "role": "user", "text": "로맨스 추천해줘" },
+    { "role": "assistant", "text": "설레는 작품으로 골랐어요.",
+      "recommendedContentIds": ["101", "205", "330"],
+      "intent": { "contentType": "ANY", "genres": ["로맨스"], "keywords": [] } }
+  ]
+}
+```
+
+| 필드 | 대상 | 규칙 |
+| --- | --- | --- |
+| `role` | 모두 | `user` 또는 `assistant` |
+| `text` | user | 필수, 1~500자 |
+| `text` | assistant | 선택, 2000자 이하. **서버는 형식만 검사하고 어떤 모델 호출에도 넣지 않는다** |
+| `recommendedContentIds` | assistant | 선택. 그 응답의 `recommendations[].contentId`(문자열 또는 정수), 최대 10개 |
+| `intent` | assistant | 선택. 그 응답의 `intent` 그대로(`contentType` enum, `genres`·`keywords` 각 5개·80자 이하) |
+
+- **한도:** 항목이 6개를 넘으면 **최근 6개만** 쓴다(오류 아님). 남은 6개를 JSON으로 바꿨을 때 16KB를 넘거나 위 글자 수·ID 개수를 넘으면 `400 CHAT_HISTORY_LIMIT_EXCEEDED`, 형식이 틀리면 `400 INVALID_CHAT_HISTORY`. 이 검사는 요청 횟수 제한보다 먼저 해서, 잘못된 `history`는 횟수에 들어가지 않는다.
+- **해석(OpenAI 호출 수 그대로):** 요청 해석 호출 1회에 지금 메시지와 함께 이전 user 텍스트(개인정보 가림)와 마지막 assistant `intent`를 데이터로 넘긴다. 모델은 다음 셋 중 하나를 고르고 합친 intent를 돌려준다(내부 값, 응답에 없음).
+
+| 종류 | 예 | 처리 |
+| --- | --- | --- |
+| NEW | "코미디" 다음 "우울해" | 이전 대화 무시. 기존과 같다 |
+| REFINE | "드라마로는?", "영화로", "더 무서운 걸로" | 이전 조건을 유지하고 바뀐 것만 반영. 앞서 보여준 작품을 빼고 찾고, 하나도 없으면 빼지 않고 다시 찾는다 |
+| ANOTHER | "다른 거", "또" | 같은 조건으로 앞서 보여준 작품을 빼고 찾는다. 없으면 "같은 조건으로는 더 찾지 못했어요..." 답변과 빈 목록(같은 목록을 다시 보여주지 않음) |
+
+- REFINE·ANOTHER에서는 성인 요청(청불)·가벼운 요청·휴먼 드라마 같은 메시지 규칙도 이전 user 텍스트를 함께 본다("청불 영화" → "다른 거").
+- "더 무서운"처럼 정도를 높이는 순위는 없다. 같은 장르에서 아직 안 본 작품을 보여준다.
+- 앞서 보여준 작품 제외는 `history` 안의 모든 `recommendedContentIds`(최근 6개 항목 범위)에 적용된다.
+- 응답 형식은 바뀌지 않는다.
 
 ## 3. Success Response
 
@@ -227,6 +267,8 @@ Content-Type: application/json
 | --- | --- | --- |
 | 400 | `INVALID_CHAT_MESSAGE` | `message`가 문자열이 아님, 공백뿐, 2000자 초과 |
 | 400 | `INVALID_CHAT_LIMIT` | `limit`가 1~10 정수가 아님 |
+| 400 | `INVALID_CHAT_HISTORY` | `history`가 배열이 아님, `role` 오류, user `text` 없음·문자열 아님, ID·`intent` 형식 오류 |
+| 400 | `CHAT_HISTORY_LIMIT_EXCEEDED` | user `text` 500자·assistant `text` 2000자·항목당 ID 10개·전체 16KB 초과(6개 초과 항목 수는 오류가 아니라 최근 6개만 사용) |
 | 400 | `INVALID_USER_ID` | 보낸 `userId` 형식 오류 (message: `Legacy userId must be a valid identifier.`) |
 | 400 | `INVALID_JSON` | 본문이 올바른 JSON이 아님 (앱 공통 처리) |
 | 401 | `AUTHENTICATION_REQUIRED` | `Authorization` 헤더 없음·형식 오류 |

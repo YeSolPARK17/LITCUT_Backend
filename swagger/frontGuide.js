@@ -78,6 +78,7 @@ Binge(LITCUT) 영화·드라마 감상 기록 앱의 REST API입니다. **이 �
 
 | 날짜 | 내용 |
 | --- | --- |
+| 2026-11-18 | **챗봇 대화 이어가기**: \`POST /api/chat\`에 선택 필드 \`history\`(최근 대화, 최근 6개 항목) 추가. 안 보내면 기존과 같음. "드라마로는?"·"다른 거"를 앞 요청에 이어 해석하고 앞서 보여준 작품을 뺌. 오류 400 \`INVALID_CHAT_HISTORY\`·\`CHAT_HISTORY_LIMIT_EXCEEDED\`. 상세: docs/FRONT_CHAT_HISTORY.md |
 | 2026-11-05 | **프로필 사진 업로드**: \`POST\`·\`DELETE /api/auth/me/profile-image\` 추가. \`PATCH /api/auth/me\`의 \`profileImageUrl\`은 이제 \`null\`(삭제)만 받고, 주소를 보내면 400 \`INVALID_PROFILE_IMAGE_URL\`. 상세: docs/FRONT_PROFILE_IMAGE_UPLOAD.md |
 | 2026-10-26 | **이메일 로그인**: \`/api/auth/email/*\` 7개(가입 인증번호 발송·확인 → 가입, 로그인, 비밀번호 재설정 3단계). 비밀번호 8자 이상 영문+숫자. 이미 가입된 이메일은 인증번호 확인 단계에서 409 \`EMAIL_ALREADY_REGISTERED\`. 5회 실패 시 429 \`LOGIN_LOCKED\`. 메일 발송 수단이 없으면 503 \`MAIL_NOT_CONFIGURED\`. 상세: docs/FRONT_EMAIL_LOGIN.md |
 | 2026-10-25 | **네이버 로그인**: \`POST /api/auth/social/naver\`에 네이버 SDK의 \`accessToken\` 전송. 흐름은 카카오와 같음. 네이버 이메일을 계정 이메일로 쓰고, 다른 회원이 쓰는 이메일이면 구글과 같은 409 \`EMAIL_ALREADY_REGISTERED\`. 상세: docs/FRONT_NAVER_LOGIN.md |
