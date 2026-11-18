@@ -272,3 +272,18 @@ test('TMDB 429 errors carry Retry-After in milliseconds; watch providers fold Ne
     assert.deepEqual(await client.getWatchProviderIdsFromTmdb({ contentType: 'MOVIE', tmdbId: 2 }), [8, 356]);
   });
 });
+
+test('age rule on the home rows: 19 works leave every row for a user under 19 or without a birth date', async () => {
+  const { createAgeRatingPolicy } = require('../services/ageRatingPolicy');
+  const ages = createAgeRatingPolicy({ env: {}, origins: { get: async () => new Map([['MOVIE:9022', { ageRating: '19' }], ['MOVIE:9021', { ageRating: '15' }]]) }, cache: makeCache(), warn: () => {} });
+  const popular = [card(22, 'MOVIE', { tmdb_id: 9022 }), card(21, 'MOVIE', { tmdb_id: 9021 }), card(23, 'MOVIE', { tmdb_id: 9023 })];
+  const build = (birthDate) => buildHomeRows({ copy: fixedCopy,
+    userId: '7', user: null, onboarding: completed({ genreIds: [] }),
+    repository: { ...makePersonalRepository({ dbContents: [] }), getUserBirthDate: async () => birthDate },
+    commonRows: fixedCommonRows({ POPULAR: popular }), cache: makeCache(), ages,
+    interestedSimilar: { async getCandidates() { return []; } },
+  });
+  assert.deepEqual((await build(null))[0].items.map((i) => i.contentId), [21, 23], 'no birth date: 19 out, unknown 23 after rated 21');
+  assert.deepEqual((await build('2010-05-05'))[0].items.map((i) => i.contentId), [21, 23]);
+  assert.deepEqual((await build('1990-05-05'))[0].items.map((i) => i.contentId), [21, 23, 22], 'adult: 19 last');
+});

@@ -177,11 +177,13 @@ const buildHomeRows = async ({
   cache = memoryCache,
   facts = contentFacts,
   discover,
+  // Age rule (services/ageRatingPolicy.js); injectable for tests.
+  ages,
 }) => {
   const nickname = user?.nickname?.trim() || DEFAULT_NICKNAME;
   // Titles and shown items rotate per request (config/recommendationCopy.json titleRotation).
   const copy = baseCopy.forRequest ? baseCopy.forRequest({ excludeTitleIds }) : baseCopy;
-  const cardFilter = await createRecommendationFilter({ repository, facts }).forUser(onboarding);
+  const cardFilter = await createRecommendationFilter({ repository, facts, ...(ages && { ages }) }).forUser(onboarding, { userId });
   const discoverCards = createDiscoverCards({ repository, cache, facts, ...(discover && { discover }) });
 
   const common = await Promise.all(homeCommonRows.COMMON_ROWS.map(async (key) => {

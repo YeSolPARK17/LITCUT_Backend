@@ -564,6 +564,31 @@ test('GENRE title skips 휴먼·드라마/드라마 when another genre exists; S
   assert.equal(dramaView.sections.find((s) => s.key === 'RECORD_GENRE').title, '〈사랑의 불시착〉처럼 휴먼·드라마가 끌린다면', 'the broad genre is used when it is the only one');
 });
 
+test('GENRE keeps only the works sharing the title genre with the anchor; fewer than three -> INSUFFICIENT', async () => {
+  const genreRows = (lists) => lists.map((genreNames, i) => ({ contentId: String(91 + i), score: 0.9 - i / 10, anchorContentId: '1', anchorTitle: '사랑의 불시착', reasonDetail: { genreNames } }));
+  const run = async (lists) => {
+    const provider = { async getSimilarByGroup({ group, contentType }) { return group === 'GENRE' && contentType === 'DRAMA' ? genreRows(lists) : []; } };
+    const view = await service(recordWorld(), { getSimilarByGroup: createSimilarByGroup(provider, { warn: () => {} }) }).getExploreView({ userId: '7' });
+    return view.sections.find((s) => s.key === 'RECORD_GENRE');
+  };
+  // 92 shares only 드라마 with the anchor: it would sit under "이 미스터리도" without the rule.
+  const kept = await run([['드라마', '미스터리'], ['드라마'], ['미스터리'], ['미스터리', '로맨스']]);
+  assert.equal(kept.status, 'OK');
+  assert.equal(kept.title, '〈사랑의 불시착〉처럼 미스터리가 끌린다면');
+  assert.deepEqual(kept.items.map((i) => i.contentId), [91, 93, 94]);
+  const short = await run([['미스터리'], ['드라마'], ['드라마'], ['미스터리']]);
+  assert.equal(short.status, 'INSUFFICIENT');
+});
+
+test('age rule in the explore tab: a 19 work is dropped for a user without a birth date', async () => {
+  const { createAgeRatingPolicy } = require('../services/ageRatingPolicy');
+  const ages = createAgeRatingPolicy({ env: {}, origins: { get: async () => new Map([['DRAMA:5092', { ageRating: '19' }], ['DRAMA:5091', { ageRating: '15' }]]) }, cache: makeCache(), warn: () => {} });
+  const rows = [91, 92, 93, 94].map((contentId, i) => ({ contentId: String(contentId), score: 0.9 - i / 10, anchorContentId: '1', anchorTitle: '사랑의 불시착', reasonDetail: { keywords: ['첫사랑'] } }));
+  const provider = { async getSimilarByGroup({ group, contentType }) { return group === 'STORY' && contentType === 'DRAMA' ? rows : []; } };
+  const view = await service(recordWorld(), { ages, getSimilarByGroup: createSimilarByGroup(provider, { warn: () => {} }) }).getExploreView({ userId: '7' });
+  assert.deepEqual(view.sections.find((s) => s.key === 'RECORD_STORY').items.map((i) => i.contentId), [91, 93, 94]);
+});
+
 test('a provider slower than the section limit makes only that section ERROR', async () => {
   const provider = {
     async getSimilarByGroup({ group, contentType }) {

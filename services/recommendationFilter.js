@@ -1,14 +1,19 @@
 // Card filter shared by the home rows and the explore tab:
 // - the display title is the Korean title, else the English title; cards with neither are dropped;
-// - animation (TMDB 16) is dropped unless the user picked the animation genre in onboarding.
+// - animation (TMDB 16) is dropped unless the user picked the animation genre in onboarding;
+// - age rule (services/ageRatingPolicy.js, same as the chatbot): under 19 or no birth date -> 19 works
+//   dropped and works without a known rating after the rated ones; adults -> 19 works last.
 const homeRepository = require('../repositories/homeRepository');
 const contentFacts = require('./contentFacts');
+const ageRatingPolicy = require('./ageRatingPolicy');
 const { logWarning } = require('../utils/logger');
 const { errorCode } = require('../utils/redact');
 
-const createRecommendationFilter = ({ repository = homeRepository, facts = contentFacts } = {}) => {
-  // For one request. excludeAnimation is decided once from the onboarding genres.
-  const forUser = async (onboarding) => {
+const createRecommendationFilter = ({ repository = homeRepository, facts = contentFacts, ages = ageRatingPolicy } = {}) => {
+  // For one request. excludeAnimation is decided once from the onboarding genres, the age rule once
+  // from the user's birth date.
+  const forUser = async (onboarding, { userId } = {}) => {
+    const ageRule = await ages.ruleFor({ repository, userId });
     // Without the genre lookup, animation is still dropped by the TMDB genre facts.
     const animationGenreIds = await Promise.resolve().then(() => repository.getAnimationGenreIds()).catch((error) => {
       logWarning('recommendation_filter_genres_failed', { code: errorCode(error), reason: error?.name || null });
@@ -23,15 +28,18 @@ const createRecommendationFilter = ({ repository = homeRepository, facts = conte
         const title = facts.displayTitle(row);
         return title ? [{ ...row, title }] : [];
       });
-      if (!animation || !titled.length) return titled;
-      const inAnimation = new Set(!animationGenreIds.length ? [] : await repository.getContentIdsInGenres({
-        contentIds: titled.map((row) => String(row.content_id)),
-        genreIds: animationGenreIds,
-      }));
-      return titled.filter((row) => !inAnimation.has(String(row.content_id)) && !facts.isAnimation(row.content_id));
+      let kept = titled;
+      if (animation && titled.length) {
+        const inAnimation = new Set(!animationGenreIds.length ? [] : await repository.getContentIdsInGenres({
+          contentIds: titled.map((row) => String(row.content_id)),
+          genreIds: animationGenreIds,
+        }));
+        kept = titled.filter((row) => !inAnimation.has(String(row.content_id)) && !facts.isAnimation(row.content_id));
+      }
+      return ages.order(kept, ageRule, repository);
     };
 
-    return { apply, excludeAnimation };
+    return { apply, excludeAnimation, ageRule };
   };
 
   return { forUser };

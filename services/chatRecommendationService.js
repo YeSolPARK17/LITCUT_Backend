@@ -1,3 +1,4 @@
+const { seoulToday, fullAge, ageRuleFor } = require('./ageRule');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { parse } = require('csv-parse/sync');
@@ -55,15 +56,8 @@ const createChatCandidateRepository = ({db,schema}) => ({
     return rows;
   },
 });
-// 19-rated works by age (만 나이 on today's Seoul date). The birth date stays here: it is never logged,
-// returned or sent to OpenAI. No/invalid birth date counts as under 19.
-const seoulToday = now => new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(now));
-function fullAge(birthDate, today) {
-  if (typeof birthDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(birthDate) || birthDate > today) return null;
-  const age = Number(today.slice(0,4)) - Number(birthDate.slice(0,4));
-  return today.slice(5) < birthDate.slice(5) ? age - 1 : age;
-}
-const ageRuleFor = (age, adultRequested) => (age === null || age < 19 ? 'EXCLUDE_19' : adultRequested ? 'NONE' : 'DEMOTE_19');
+// 19-rated works by age: services/ageRule.js (shared with the home rows and the explore tab).
+// The birth date stays here: it is never logged, returned or sent to OpenAI.
 const createChatRecommendationService = ({repository,db=pool,clock=Date.now,birthDateFor,readRows=readAlgorithmRows,
   env=process.env,schema=createContentSchema({db}),excludedIds,genreCandidates,ottFor,overviewsFor,
   onboarding=onboardingAdapter,genreRepository=homeRepository,

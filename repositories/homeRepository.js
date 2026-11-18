@@ -317,6 +317,12 @@ const createHomeRepository = (db = pool) => {
   };
 
   // TMDB identity and title of the onboarding interested contents (internal IDs).
+  // For the age rule of the home rows and the explore tab (services/ageRatingPolicy.js). Never logged.
+  const getUserBirthDate = async (userId) => {
+    const [rows] = await db.query("SELECT DATE_FORMAT(birth_date, '%Y-%m-%d') AS birth_date FROM `user` WHERE user_id = ? LIMIT 1", [userId]);
+    return rows[0]?.birth_date ?? null;
+  };
+
   const getContentRefsByIds = async (ids = []) => {
     if (!ids.length) return [];
     const [rows] = await db.query(
@@ -394,6 +400,7 @@ const createHomeRepository = (db = pool) => {
     getCardsByIds,
     getContentRefsByIds,
     getContentsByIds,
+    getUserBirthDate,
     getNewContents,
     getOnboardingCandidates,
     getPopularCandidates,

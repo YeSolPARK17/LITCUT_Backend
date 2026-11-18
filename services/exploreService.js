@@ -175,6 +175,8 @@ const createExploreService = ({
   getHomeShownIds = (userId) => homeRows.getRecentlyShownContentIds(userId),
   facts = contentFacts,
   seeds = seedEligibility,
+  // Age rule (services/ageRatingPolicy.js); injectable for tests.
+  ages,
   // Provider phase per record section (getSimilarByGroup calls, including the retry).
   similarityTimeoutMs = SIMILARITY_SECTION_TIMEOUT_MS,
   anchorReuseRatio = process.env.EXPLORE_ANCHOR_REUSE_RATIO,
@@ -184,7 +186,7 @@ const createExploreService = ({
   warn = logWarning,
 } = {}) => {
   anchorReuseRatio = anchorReuseRatioFrom(anchorReuseRatio, warn);
-  const filter = createRecommendationFilter({ repository, facts });
+  const filter = createRecommendationFilter({ repository, facts, ...(ages && { ages }) });
   const discoverCards = createDiscoverCards({ repository, discover, cache, facts });
 
   const providerParams = (ctx) => (ctx.userOtt.applied && ctx.userOtt.tmdbProviderIds.length ? {
@@ -456,9 +458,14 @@ const createExploreService = ({
       return section({ key, status: SECTION_STATUS.EMPTY });
     }
 
+    // GENRE: the title names one genre (titleGenre of the top result), so only the works that share
+    // that genre with the anchor stay; fewer than MIN_SECTION_ITEMS -> INSUFFICIENT as before.
+    const titleGenreName = group === 'GENRE' ? titleGenre(results[0].reasonDetail?.genreNames)?.trim() : null;
+    const sharesTitleGenre = (row) => !titleGenreName
+      || (row.reasonDetail?.genreNames || []).some((name) => typeof name === 'string' && name.trim() === titleGenreName);
     const groups = group === 'PEOPLE'
       ? peopleGroups(results).slice(0, MAX_PEOPLE_GROUPS)
-      : [results.filter((row) => row.anchorContentId === results[0].anchorContentId)];
+      : [results.filter((row) => row.anchorContentId === results[0].anchorContentId && sharesTitleGenre(row))];
     let top;
     let items = null;
     for (const chosen of groups) {
@@ -562,7 +569,7 @@ const createExploreService = ({
     // Titles and shown items rotate per request (config/recommendationCopy.json titleRotation).
     const userCopy = copy.forRequest ? copy.forRequest({ excludeTitleIds }) : copy;
     const ctx = {
-      cardFilter: await filter.forUser(onboarding),
+      cardFilter: await filter.forUser(onboarding, { userId }),
       userId,
       nickname,
       onboarding,
