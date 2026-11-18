@@ -172,25 +172,52 @@ test('team title list: every candidate renders with values with and without a fi
       }
     }
   }
-  // Four candidates per key, three for 통쾌함, one for the record-required message.
-  for (const key of ['POPULAR', 'NOW_PLAYING', 'ON_AIR', 'ONBOARDING_GENRE', 'INTERESTED_SIMILAR']) assert.equal(config.home[key].titles.length, 4, key);
-  for (const key of ['ONBOARDING_GENRE', 'RECORD_PEOPLE', 'RECORD_STORY', 'RECORD_GENRE', 'RECORD_EMOTION']) assert.equal(config.explore[key].titles.length, 4, key);
-  assert.equal(config.explore.RECORD_EMOTION.byEmotion['4'].titles.length, 3);
+  // Candidates per key (team list 2026-11-18): the original four (three for 놀라움/통쾌함) plus the
+  // chosen new ones; one record-required message.
+  const homeCounts = { POPULAR: 10, NOW_PLAYING: 10, ON_AIR: 9, ONBOARDING_GENRE: 10, INTERESTED_SIMILAR: 9 };
+  for (const [key, count] of Object.entries(homeCounts)) assert.equal(config.home[key].titles.length, count, key);
+  for (const key of ['ONBOARDING_GENRE', 'RECORD_PEOPLE', 'RECORD_STORY', 'RECORD_GENRE', 'RECORD_EMOTION']) assert.equal(config.explore[key].titles.length, 10, key);
   assert.equal(config.explore.recordRequired.titles.length, 1);
-  assert.deepEqual(config.explore.RECORD_EMOTION.byEmotion['4'].titles.map((t) => t.id), ['explore.emotionCatharsis.1', 'explore.emotionCatharsis.2', 'explore.emotionCatharsis.3']);
-  assert.deepEqual(config.explore.RECORD_EMOTION.byEmotion['2'].titles.map((t) => t.id), ['explore.emotionSurprise.1', 'explore.emotionSurprise.2', 'explore.emotionSurprise.3']);
+  const ids = (prefix, n) => Array.from({ length: n }, (_, i) => `${prefix}.${i + 1}`);
+  assert.deepEqual(config.explore.RECORD_EMOTION.byEmotion['4'].titles.map((t) => t.id), ids('explore.emotionCatharsis', 9));
+  assert.deepEqual(config.explore.RECORD_EMOTION.byEmotion['2'].titles.map((t) => t.id), ids('explore.emotionSurprise', 8));
+  // IDs are unique (the app sends them back as prevTitleIds).
+  const allIds = Object.values(config).filter((scope) => scope && typeof scope === 'object')
+    .flatMap((scope) => Object.values(scope)).filter((entry) => entry?.titles)
+    .flatMap((entry) => [entry.titles, ...Object.values(entry.byEmotion || {}).map((o) => o.titles)]).flat().map((t) => t.id);
+  assert.equal(new Set(allIds).size, allIds.length);
   assert.deepEqual(Object.keys(require('../config/emotionMapping.json').emotions), ['1', '2', '4', '5'], '3 애매해요 has no mapping');
   for (const expected of [
     '액션이 당기는 날엔', '스릴러가 당기는 날엔',
     '〈무빙〉을 좋아한다면, 이 작품도', '〈도깨비〉를 좋아한다면, 이 작품도',
     '〈무빙〉과 닮은 작품을 찾아왔어요', '〈도깨비〉와 닮은 작품을 찾아왔어요',
     '〈무빙〉의 류승룡을 다시 만나보세요', '〈도깨비〉의 배두나를 다시 만나보세요',
-    '액션 좋아하신다면, 이 작품도', '〈무빙〉과 같은 액션, 더 골라봤어요', '〈도깨비〉와 같은 스릴러, 더 골라봤어요',
+    '〈무빙〉 속 액션이 좋았다면, 이 작품도', '〈도깨비〉 속 스릴러가 좋았다면, 이 작품도',
+    '〈무빙〉과 같은 액션, 더 골라봤어요', '〈도깨비〉와 같은 스릴러, 더 골라봤어요',
     '〈무빙〉을 재밌게 보셨다면, 이 액션도', '〈도깨비〉를 재밌게 보셨다면, 이 스릴러도',
-    '설렘을 다시 느끼고 싶은 날엔', '깊은 여운을 다시 느끼고 싶은 날엔', '설렘이 오래 남았던 〈무빙〉처럼', '깊은 여운이 오래 남았던 〈도깨비〉처럼',
+    '〈무빙〉의 설렘, 다시 느끼고 싶은 날엔', '설렘이 오래 남았던 〈무빙〉처럼', '깊은 여운이 오래 남았던 〈도깨비〉처럼',
     '〈무빙〉처럼 마음에 오래 남을 작품', '예솔님을 위한 액션 모음', '오늘 밤 스릴러 한 편 어때요?',
-    '비슷한 이야기, 또 다른 재미', '통쾌함이 필요한 날엔 이 작품',
+    '〈무빙〉 같은 이야기, 또 다른 재미', '〈무빙〉처럼 통쾌함이 필요한 날엔', '〈무빙〉처럼 예상 못 한 반전이 필요한 날엔',
+    // New candidates (particles by the final consonant).
+    '액션을 좋아하는 예솔님께', '스릴러를 좋아하는 하나님께', '오늘은 어떤 액션이 끌려요?', '오늘은 어떤 스릴러가 끌려요?',
+    '류승룡이 계속 생각난다면', '배두나가 계속 생각난다면', '〈무빙〉과 결이 닮은 이야기', '〈도깨비〉와 결이 닮은 이야기',
+    '〈무빙〉의 설렘이 아직 남아 있다면', '〈도깨비〉의 깊은 여운이 아직 남아 있다면', '〈무빙〉처럼 설렘을 주는 작품',
+    '〈무빙〉처럼 액션 한 편 더', '이번 주엔 어떤 시리즈 볼까요?', '주말에 보기 좋은 상영작', '류승룡의 다른 작품들',
   ]) assert.ok(texts.includes(expected), expected);
+});
+
+test('record-based explore titles name the anchor: every RECORD_STORY/GENRE/EMOTION candidate uses {work}', () => {
+  const config = require('../config/recommendationCopy.json');
+  const missing = [];
+  for (const key of ['RECORD_STORY', 'RECORD_GENRE', 'RECORD_EMOTION']) {
+    const entry = config.explore[key];
+    for (const candidates of [entry.titles, ...Object.values(entry.byEmotion || {}).map((o) => o.titles)]) {
+      for (const { id, template } of candidates) if (!template.includes('{work}')) missing.push(id);
+    }
+  }
+  assert.deepEqual(missing, []);
+  // RECORD_PEOPLE names the anchor or the person.
+  assert.deepEqual(config.explore.RECORD_PEOPLE.titles.filter((t) => !/\{work\}|\{person\}/.test(t.template)).map((t) => t.id), []);
 });
 
 test('particles by the last letter: 받침, no 받침, ㄹ 받침, Latin, digits, trailing punctuation', () => {
