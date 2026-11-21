@@ -1018,3 +1018,37 @@ test('seed rules unavailable: the genre fallback uses every recorded content as 
   assert.equal(sectionOf(view, 'RECORD_EMOTION').status, 'EMPTY');
   assert.deepEqual(warnings, ['explore_seed_rules_unavailable']);
 });
+
+// 2026-11-21: home works leave before the pool cut, so the pool fills with other works.
+test('home exclusion before the pool cut: 17 of the top 20 on home still leaves a full section; reads grow by the home count', async () => {
+  const contents = Array.from({ length: 40 }, (_, i) => card(401 + i, 'DRAMA', { genre_ids: [6] }));
+  const world = makeWorld({ contents, onboarding: completed({ ottIds: [], preferredContentType: 'DRAMA' }) });
+  const limits = [];
+  const getOnboardingCandidates = world.repository.getOnboardingCandidates;
+  world.repository.getOnboardingCandidates = async (args) => { limits.push(args.limit); return getOnboardingCandidates(args); };
+  const shipped = require('../services/recommendationCopy').createRecommendationCopy(require('../config/recommendationCopy.json'), { rotation: false });
+  const onHome = Array.from({ length: 17 }, (_, i) => String(401 + i));
+  const items = sectionOf(await service(world, { copy: shipped, getHomeShownIds: () => onHome }).getExploreView({ userId: '7' }), 'ONBOARDING_GENRE').items;
+  assert.deepEqual(items.map((i) => i.contentId), Array.from({ length: 10 }, (_, i) => 418 + i), 'not 3: the pool is filled after the home works left');
+  assert.deepEqual(limits, [37], 'one query, 20 + 17 rows');
+});
+
+test('home exclusion: when fewer than 3 are left without the home works, the home works still fill the section', async () => {
+  const contents = Array.from({ length: 6 }, (_, i) => card(501 + i, 'DRAMA', { genre_ids: [6] }));
+  const world = makeWorld({ contents, onboarding: completed({ ottIds: [], preferredContentType: 'DRAMA' }) });
+  const items = sectionOf(await service(world, { getHomeShownIds: () => ['501', '502', '503', '504', '505'] }).getExploreView({ userId: '7' }), 'ONBOARDING_GENRE').items;
+  assert.deepEqual(items.map((i) => i.contentId), [501, 502, 503, 504, 505, 506]);
+});
+
+test('reads grow with the home count up to the caps: similar 30 -> at most 50, DB at most 100', async () => {
+  const calls = [];
+  const world = makeWorld({ recorded: [1], onboarding: completed({ genreIds: [6], ottIds: [], preferredContentType: 'DRAMA' }) });
+  const limits = [];
+  const getOnboardingCandidates = world.repository.getOnboardingCandidates;
+  world.repository.getOnboardingCandidates = async (args) => { limits.push(args.limit); return getOnboardingCandidates(args); };
+  const onHome = Array.from({ length: 120 }, (_, i) => String(9000 + i));
+  await service(world, { getHomeShownIds: () => onHome, getSimilarByGroup: async (args) => { calls.push(args); return []; } }).getExploreView({ userId: '7' });
+  assert.deepEqual(limits, [100]);
+  assert.deepEqual([...new Set(calls.filter((c) => c.group !== 'PEOPLE').map((c) => c.limit))], [50]);
+  assert.deepEqual([...new Set(calls.filter((c) => c.group === 'PEOPLE').map((c) => c.limit))], [50]);
+});

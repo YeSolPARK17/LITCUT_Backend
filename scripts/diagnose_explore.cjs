@@ -35,7 +35,8 @@ const ids = (rows, key = 'content_id') => rows.map((row) => String(row[key]));
 
 // ── Trace of one explore request, built from the dependencies the service calls ──
 // An "attempt" is one pass through the service's finalize(): the rows fetched for it, then the card
-// filter (title -> animation -> age rule), the pool cut, the OTT filter and the home filter.
+// filter (title -> animation -> age rule), the home filter, the pool cut and the OTT filter
+// (the order since 2026-11-21: home works leave before the pool cut).
 const createTracer = () => {
   const t = { section: null, attempts: [], sections: {}, pending: null };
   const sectionInfo = (key) => {
@@ -183,7 +184,11 @@ const wrapOtt = (ott, t) => ({
   ...ott,
   classify: async (cards, userOtt, options) => {
     const statuses = await ott.classify(cards, userOtt, options);
-    if (t.pending?.filtered) t.pending.ott = { poolIds: ids(cards), statuses };
+    // finalize may classify twice (without home works, then with them): keep every answer.
+    if (t.pending?.filtered) {
+      t.pending.ott ||= { statuses: new Map() };
+      for (const [id, value] of statuses) t.pending.ott.statuses.set(String(id), value);
+    }
     return statuses;
   },
 });
@@ -234,23 +239,33 @@ const countAttempt = (attempt, { classify, homeShown, candidateLimit, displayLim
   counts.animation += Math.max(0, attempt.titleCalls - attempt.titleNull - attempt.ageIn);
   counts.age19 += attempt.ageIn - attempt.ageOutIds.length;
 
-  const pool = attempt.ageOutIds.slice(0, POOL_SIZE);
-  counts.poolCut += attempt.ageOutIds.length - pool.length;
-  let items = pool;
-  if (attempt.ott) {
-    const status = (id) => attempt.ott.statuses.get(id)?.status;
-    const available = pool.filter((id) => status(id) === 'AVAILABLE');
-    const keep = new Set(available.length >= MIN_SECTION_ITEMS ? available : pool.filter((id) => ['AVAILABLE', 'UNKNOWN'].includes(status(id))));
-    items = pool.filter((id) => keep.has(id));
-    counts.ottUnavailable += pool.length - items.length;
+  // Same order as finalize: home works out, then the pool cut, OTT and the candidate limit; when fewer
+  // than MIN_SECTION_ITEMS are left without the home works, the home works may fill the section.
+  const pick = (rows) => {
+    const pool = rows.slice(0, POOL_SIZE);
+    let items = pool;
+    if (attempt.ott) {
+      const status = (id) => attempt.ott.statuses.get(id)?.status;
+      const available = pool.filter((id) => status(id) === 'AVAILABLE');
+      const keep = new Set(available.length >= MIN_SECTION_ITEMS ? available : pool.filter((id) => ['AVAILABLE', 'UNKNOWN'].includes(status(id))));
+      items = pool.filter((id) => keep.has(id));
+    }
+    const candidates = items.slice(0, candidateLimit);
+    return { poolCut: rows.length - pool.length, ott: pool.length - items.length, candidateCut: items.length - candidates.length, candidates };
+  };
+  const all = attempt.ageOutIds;
+  const notOnHome = all.filter((id) => !homeShown.has(id));
+  let picked = pick(notOnHome);
+  let homeDrop = all.length - notOnHome.length;
+  if (picked.candidates.length < MIN_SECTION_ITEMS && homeDrop > 0) {
+    picked = pick(all);
+    homeDrop = 0;
   }
-  const notOnHome = items.filter((id) => !homeShown.has(id));
-  if (notOnHome.length >= MIN_SECTION_ITEMS) {
-    counts.shownOnHome += items.length - notOnHome.length;
-    items = notOnHome;
-  }
-  const candidates = items.slice(0, candidateLimit);
-  counts.candidateCut += items.length - candidates.length;
+  counts.shownOnHome += homeDrop;
+  counts.poolCut += picked.poolCut;
+  counts.ottUnavailable += picked.ott;
+  counts.candidateCut += picked.candidateCut;
+  const { candidates } = picked;
   if (candidates.length < MIN_SECTION_ITEMS) {
     counts.belowMinimum += candidates.length;
     return { counts, shown: 0 };

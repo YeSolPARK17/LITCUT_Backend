@@ -119,6 +119,8 @@ test('diagnose: before/after runs, every section adds up and matches what the se
   assert.ok(byKey.RECORD_STORY.counts.shownEarlier > 0, 'works shown by an earlier section are counted');
   assert.ok(byKey.RECORD_PEOPLE.counts.otherGroup + byKey.RECORD_GENRE.counts.otherGroup > 0, 'results of another anchor or person are counted');
   assert.ok(byKey.RECORD_EMOTION.counts.notInDb > 0, 'a TMDB work not in the DB is counted as no info');
+  assert.equal(byKey.ONBOARDING_GENRE.shownByServer, 10, 'home works left before the pool cut: still a full section');
+  assert.equal(byKey.RECORD_STORY.shownByServer, 10);
   const homeDrops = (run) => run.sections.reduce((sum, s) => sum + s.counts.shownOnHome, 0);
   assert.ok(homeDrops(runs.after) >= homeDrops(runs.before), 'more works on home, at least as many left out of explore');
 });
