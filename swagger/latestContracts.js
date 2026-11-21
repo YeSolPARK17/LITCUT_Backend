@@ -305,7 +305,7 @@ module.exports = spec => {
         type: 'object', nullable: true, description: 'INTERESTED_SIMILAR의 근거 작품',
         properties: { contentId: { type: 'integer' }, title: { type: 'string' } },
       },
-      items: { type: 'array', maxItems: 5, items: ref('HomeRowItem'), description: '후보 최대 10개 중 요청마다 무작위 5개(원래 순서 유지). 후보가 5개 이하면 전부' },
+      items: { type: 'array', maxItems: 10, items: ref('HomeRowItem'), description: '후보 최대 20개 중 요청마다 무작위 10개(원래 순서 유지). 후보가 10개 이하면 전부. 2026-11-21 이전에는 10개 중 5개' },
     },
     example: {
       key: 'INTERESTED_SIMILAR', title: '〈사랑의 불시착〉을 좋아한다면, 이 작품도', titleId: 'home.interestedSimilar.1', status: 'OK',
@@ -338,7 +338,7 @@ module.exports = spec => {
         description: 'RECORD_REQUIRED는 emptyMessage를 엠티뷰로 표시합니다. 나머지 OK가 아닌 상태는 섹션을 숨깁니다.',
       },
       anchor: { type: 'object', nullable: true, description: '기록 기반 섹션의 근거 작품', properties: { contentId: { type: 'integer' }, title: { type: 'string' } } },
-      items: { type: 'array', maxItems: 10, items: ref('ExploreItem'), description: '후보 최대 20개 중 요청마다 무작위 10개(원래 순서 유지). 후보가 10개 이하면 전부. 2026-11-21 이전에는 10개 중 5개. 홈 줄은 그대로 최대 5개' },
+      items: { type: 'array', maxItems: 10, items: ref('ExploreItem'), description: '후보 최대 20개 중 요청마다 무작위 10개(원래 순서 유지). 후보가 10개 이하면 전부. 2026-11-21 이전에는 10개 중 5개. 홈 줄도 같음' },
       emptyMessage: { type: 'string', nullable: true, example: '작품을 기록하면 예솔님만을 위한 추천이 열려요' },
     },
   };

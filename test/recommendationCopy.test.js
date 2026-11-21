@@ -51,8 +51,8 @@ test('shipped copy renders every home row and explore section title', () => {
   assert.deepEqual(firstCopy.title('explore', 'RECORD_EMOTION', { ...vars, emotion: '놀라움' }, { emotionId: 2 }), {
     title: '〈무빙〉처럼 반전에 놀라게 될 작품', titleId: 'explore.emotionSurprise.1',
   });
-  assert.equal(copy.candidateLimit, 10);
-  assert.equal(copy.selectItems([...Array(15).keys()]).length, copy.displayLimit);
+  assert.equal(copy.candidateLimit, 20);
+  assert.equal(copy.selectItems([...Array(25).keys()]).length, copy.displayLimit);
 });
 
 test('missing values and unknown keys throw instead of rendering a broken title', () => {
@@ -71,8 +71,8 @@ test('broken config is rejected at load time', () => {
   assert.equal(createRecommendationCopy(minimalConfig()).title('home', 'POPULAR').titleId, 'p.1');
 });
 
-test('scopeLimits: explore computes 20 and shows 10, home keeps 10/5; bad scope limits are rejected', () => {
-  assert.deepEqual([copy.candidateLimit, copy.displayLimit], [10, 5], 'home: the top-level limits');
+test('limits: home and explore both compute 20 and show 10 (2026-11-21); scopeLimits overrides one scope; bad ones are rejected', () => {
+  assert.deepEqual([copy.candidateLimit, copy.displayLimit], [20, 10], 'home: the top-level limits');
   const explore = copy.forScope('explore');
   assert.deepEqual([explore.candidateLimit, explore.displayLimit], [20, 10]);
   assert.equal(explore.selectItems([...Array(20).keys()]).length, 10);
@@ -81,8 +81,10 @@ test('scopeLimits: explore computes 20 and shows 10, home keeps 10/5; bad scope 
   assert.equal(request.displayLimit, 10, 'per-request copy keeps the scope limits');
   assert.equal(request.selectItems([...Array(20).keys()]).length, 10);
   const home = copy.forScope('home');
-  assert.deepEqual([home.candidateLimit, home.displayLimit], [10, 5], 'no scopeLimits.home: top-level values');
+  assert.deepEqual([home.candidateLimit, home.displayLimit], [20, 10], 'no scopeLimits.home: top-level values');
   assert.equal(createRecommendationCopy(minimalConfig()).forScope('explore').displayLimit, 10, 'no scopeLimits at all');
+  const split = createRecommendationCopy(minimalConfig({ candidateLimit: 10, displayLimit: 5, scopeLimits: { explore: { candidateLimit: 20, displayLimit: 10 } } }));
+  assert.deepEqual([split.forScope('home').displayLimit, split.forScope('explore').displayLimit], [5, 10], 'one scope overridden');
 
   assert.throws(() => createRecommendationCopy(minimalConfig({ scopeLimits: { explore: { candidateLimit: 5, displayLimit: 10 } } })), /scopeLimits\.explore\.displayLimit must not exceed/);
   assert.throws(() => createRecommendationCopy(minimalConfig({ scopeLimits: { explore: { candidateLimit: 20 } } })), /scopeLimits\.explore\.displayLimit must be a positive integer/);
@@ -142,8 +144,8 @@ test('shown items: displayLimit picked at random from the candidates, original o
   assert.deepEqual(rotating.selectItems([3, 1, 2]), [3, 1, 2], 'five or fewer: all, as given');
   assert.deepEqual(rotating.selectItems([0, 1, 2, 3, 4]), [0, 1, 2, 3, 4]);
   assert.deepEqual(createRecommendationCopy(threeTitles, { rotation: false }).selectItems(candidates), [0, 1, 2, 3, 4], 'rotation off: first five');
-  assert.equal(copy.displayLimit, 5);
-  assert.equal(copy.candidateLimit, 10);
+  assert.equal(copy.displayLimit, 10);
+  assert.equal(copy.candidateLimit, 20);
   assert.throws(() => createRecommendationCopy(minimalConfig({ titleRotation: 'perUserDaily' })), /titleRotation/);
 });
 
