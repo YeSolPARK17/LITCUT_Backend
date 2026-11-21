@@ -1,6 +1,7 @@
 const { OAuth2Client } = require('google-auth-library');
 const { fail, AuthError } = require('../../utils/authError');
 const { safeProfileImageUrl } = require('./profileImageUrl');
+const { logWarning } = require('../../utils/logger');
 
 // kakao_account.email only when Kakao says it is valid and verified; otherwise (no consent,
 // no email, unverified) null. The address is never taken from the client.
@@ -10,6 +11,21 @@ const verifiedKakaoEmail = (account) => {
   return email.length <= 255 && /^[^\s@]+@[^\s@]+$/.test(email) ? email : null;
 };
 const GOOGLE_ISSUERS = ['accounts.google.com', 'https://accounts.google.com'];
+// Why google-auth-library rejected an ID token, as a fixed category. Its messages contain the token
+// or its payload (email included), so only the category is ever logged.
+const GOOGLE_ERROR_CATEGORIES = [
+  [/^Wrong recipient/, 'AUDIENCE_MISMATCH'],
+  [/^Token used too late/, 'EXPIRED'],
+  [/^Token used too early/, 'NOT_YET_VALID'],
+  [/^Expiration time too far|^No expiration time|^No issue time|field using invalid format/, 'BAD_TIME_CLAIMS'],
+  [/^Invalid token signature|^No pem found/, 'SIGNATURE'],
+  [/^Invalid issuer/, 'ISSUER'],
+  [/^Wrong number of segments|^Can't parse token/, 'MALFORMED'],
+];
+const googleErrorCategory = (error) => {
+  const message = typeof error?.message === 'string' ? error.message : '';
+  return GOOGLE_ERROR_CATEGORIES.find(([pattern]) => pattern.test(message))?.[1] || 'OTHER';
+};
 // Allowed Google ID token audiences: GOOGLE_WEB_CLIENT_ID (the web client the Android app passes as
 // serverClientId) plus any in GOOGLE_ALLOWED_AUDIENCES (comma separated). Exact matches only.
 const googleAudiences = (env) => [...new Set([env.GOOGLE_WEB_CLIENT_ID, ...String(env.GOOGLE_ALLOWED_AUDIENCES || '').split(',')]
@@ -33,7 +49,13 @@ const kakaoProfileImage = account => {
     || safeProfileImageUrl(account.profile?.thumbnail_image_url);
 };
 // google: an OAuth2Client (injectable for tests); now: ms clock for the exp re-check.
-const createProviderVerifier = ({ env = process.env, http = fetch, google = new OAuth2Client(), now = Date.now } = {}) => {
+const createProviderVerifier = ({ env = process.env, http = fetch, google = new OAuth2Client(), now = Date.now, warn = logWarning } = {}) => {
+  // Google sign-in failures (2026-11-21): one error.log line with a fixed reason category, never the
+  // token, its claims or the email. The response stays the same (401/503 codes below).
+  const googleRejected = (status, code, reason) => {
+    warn('google_id_token_rejected', { reason, code });
+    fail(status, code);
+  };
   const json = async (url, headers) => {
     try {
       const response = await http(url, { headers, signal: AbortSignal.timeout(5000), redirect: 'error' });
@@ -47,23 +69,29 @@ const createProviderVerifier = ({ env = process.env, http = fetch, google = new 
   return {
     async verify(provider, body) {
       const credential = provider === 'GOOGLE' ? body.idToken : body.accessToken;
-      if (typeof credential !== 'string' || !credential || credential.length > 8192 || /\s/.test(credential)) fail(401, 'INVALID_SOCIAL_CREDENTIAL');
+      if (typeof credential !== 'string' || !credential || credential.length > 8192 || /\s/.test(credential)) {
+        if (provider === 'GOOGLE') googleRejected(401, 'INVALID_SOCIAL_CREDENTIAL', 'MISSING_OR_MALFORMED');
+        fail(401, 'INVALID_SOCIAL_CREDENTIAL');
+      }
       if (provider === 'GOOGLE') {
         const audiences = googleAudiences(env);
-        if (!audiences.length) fail(503, 'SOCIAL_NOT_CONFIGURED');
+        if (!audiences.length) googleRejected(503, 'SOCIAL_NOT_CONFIGURED', 'NOT_CONFIGURED');
         // Google's public keys (cached by the library): a download failure is Google being
         // unreachable (503), not a bad token.
         if (typeof google.getFederatedSignonCertsAsync === 'function') {
-          try { await google.getFederatedSignonCertsAsync(); } catch { fail(503, 'SOCIAL_PROVIDER_UNAVAILABLE'); }
+          try { await google.getFederatedSignonCertsAsync(); } catch { googleRejected(503, 'SOCIAL_PROVIDER_UNAVAILABLE', 'CERTS_UNAVAILABLE'); }
         }
         let payload;
         try {
           // Signature against Google's public keys, exp/iat and aud are checked by the library.
           payload = (await google.verifyIdToken({ idToken: credential, audience: audiences })).getPayload();
-        } catch { fail(401, 'INVALID_SOCIAL_CREDENTIAL'); }
+        } catch (error) { googleRejected(401, 'INVALID_SOCIAL_CREDENTIAL', googleErrorCategory(error)); }
         // Checked again here, so a misconfigured or replaced verifier cannot widen them.
-        if (typeof payload?.sub !== 'string' || !payload.sub || !GOOGLE_ISSUERS.includes(payload.iss)
-          || !audiences.includes(payload.aud) || !(Number(payload.exp) * 1000 > now())) fail(401, 'INVALID_SOCIAL_CREDENTIAL');
+        const recheck = typeof payload?.sub !== 'string' || !payload.sub ? 'NO_SUBJECT'
+          : !GOOGLE_ISSUERS.includes(payload.iss) ? 'ISSUER'
+            : !audiences.includes(payload.aud) ? 'AUDIENCE_MISMATCH'
+              : !(Number(payload.exp) * 1000 > now()) ? 'EXPIRED' : null;
+        if (recheck) googleRejected(401, 'INVALID_SOCIAL_CREDENTIAL', recheck);
         return { providerUserId: payload.sub, email: verifiedGoogleEmail(payload) };
       }
       const headers = { Authorization: `Bearer ${credential}` };
@@ -93,4 +121,4 @@ const createProviderVerifier = ({ env = process.env, http = fetch, google = new 
     },
   };
 };
-module.exports = { createProviderVerifier, googleAudiences };
+module.exports = { createProviderVerifier, googleAudiences, googleErrorCategory };

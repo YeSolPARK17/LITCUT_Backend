@@ -154,3 +154,31 @@ POST /api/auth/social/signup
 - [ ] 로그아웃 후 다시 로그인 → 계정 선택 창이 다시 뜸
 - [ ] 카카오 로그인은 이전과 똑같이 동작
 - [ ] 릴리스 빌드는 SHA-1 등록 전까지 실패하는 것이 정상(1절)
+
+## 7. 실패 원인 확인 (서버 로그, 2026-11-21)
+
+서버가 구글 ID 토큰을 거절하면 `error.log`에 한 줄을 남긴다. 토큰·클레임·이메일은 남기지 않고 이유 범주만 남긴다.
+
+```json
+{"event":"google_id_token_rejected","level":"warn","reason":"AUDIENCE_MISMATCH","code":"INVALID_SOCIAL_CREDENTIAL"}
+```
+
+| `reason` | 뜻 | 확인할 것 |
+| --- | --- | --- |
+| `AUDIENCE_MISMATCH` | 토큰의 aud가 서버 허용 목록(`GOOGLE_WEB_CLIENT_ID`, `GOOGLE_ALLOWED_AUDIENCES`)에 없음 | 앱의 `serverClientId`가 서버 값과 같은지 |
+| `EXPIRED` / `NOT_YET_VALID` / `BAD_TIME_CLAIMS` | 만료·발급 시각 문제 | 기기 시계, 토큰 재사용 |
+| `SIGNATURE` | 서명 검증 실패 | 위조·손상된 토큰 |
+| `ISSUER` / `NO_SUBJECT` / `MALFORMED` / `MISSING_OR_MALFORMED` | 형식 문제 | 앱이 `idToken`을 그대로 보내는지 |
+| `CERTS_UNAVAILABLE` | Google 공개키를 못 받음(503) | 서버 외부 네트워크 |
+| `NOT_CONFIGURED` | 서버에 클라이언트 ID 없음(503) | `.env` |
+| `OTHER` | 위에 없는 라이브러리 오류 | |
+
+```bash
+# 서버에서 (LOG_DIR 기본값: 앱 폴더의 logs/)
+grep -h 'google_id_token_rejected' logs/error.log | tail -n 30
+grep -h 'google_id_token_rejected' logs/error.log | grep -o '"reason":"[A-Z_]*"' | sort | uniq -c
+# 같은 시각의 요청 결과(상태·코드). 409 EMAIL_ALREADY_REGISTERED도 여기서 보인다.
+grep -h '/api/auth/social/google' logs/error.log | tail -n 30
+```
+
+실패한 시각에 아무 기록이 없으면 요청이 서버까지 오지 않은 것이다. 앱 쪽(Credential Manager 오류)이며, 1절의 Android OAuth 클라이언트에 그 빌드의 SHA-1이 없거나 OAuth 동의 화면이 테스트 모드인데 계정이 테스트 사용자에 없는 경우가 흔하다.

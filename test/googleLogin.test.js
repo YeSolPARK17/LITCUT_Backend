@@ -57,6 +57,41 @@ test('forged signature, unknown key, wrong aud, expired, wrong iss and bad subje
   }
 });
 
+test('each Google rejection logs one fixed reason category, never the token, claims or email', async () => {
+  const logged = [];
+  const make = (env = { GOOGLE_WEB_CLIENT_ID: WEB }, extra = {}) => createProviderVerifier({ env, google: googleClient(), warn: (event, details) => logged.push({ event, ...details }), ...extra });
+  const cases = [
+    ['AUDIENCE_MISMATCH', make(), { idToken: idToken({ aud: 'someone-else.apps.googleusercontent.com' }) }],
+    ['EXPIRED', make(), { idToken: idToken({ iat: nowSeconds() - 7200, exp: nowSeconds() - 3600 }) }],
+    ['SIGNATURE', make(), { idToken: idToken({}, { key: attacker.privateKey }) }],
+    ['SIGNATURE', make(), { idToken: idToken({}, { kid: 'other-kid' }) }],
+    ['ISSUER', make(), { idToken: idToken({ iss: 'https://evil.example.com' }) }],
+    ['MALFORMED', make(), { idToken: 'only.two' }],
+    ['MISSING_OR_MALFORMED', make(), {}],
+    ['NO_SUBJECT', make(), { idToken: idToken({ sub: '' }) }],
+    ['EXPIRED', make(undefined, { now: () => (nowSeconds() + 7200) * 1000 }), { idToken: idToken() }],
+  ];
+  for (const [reason, v, body] of cases) {
+    logged.length = 0;
+    await rejectsWith(v.verify('GOOGLE', body), 'INVALID_SOCIAL_CREDENTIAL');
+    assert.deepEqual(logged, [{ event: 'google_id_token_rejected', reason, code: 'INVALID_SOCIAL_CREDENTIAL' }], reason);
+    const line = JSON.stringify(logged);
+    assert.ok(!line.includes('gmail') && !line.includes('109876543210') && !line.includes('eyJ'), `${reason}: no email, subject or token`);
+  }
+
+  logged.length = 0;
+  await rejectsWith(make({}).verify('GOOGLE', { idToken: idToken() }), 'SOCIAL_NOT_CONFIGURED');
+  const down = googleClient();
+  down.getFederatedSignonCertsAsync = async () => { throw new Error('network down'); };
+  await rejectsWith(make(undefined, { google: down }).verify('GOOGLE', { idToken: idToken() }), 'SOCIAL_PROVIDER_UNAVAILABLE');
+  assert.deepEqual(logged.map((l) => [l.reason, l.code]), [['NOT_CONFIGURED', 'SOCIAL_NOT_CONFIGURED'], ['CERTS_UNAVAILABLE', 'SOCIAL_PROVIDER_UNAVAILABLE']]);
+
+  logged.length = 0;
+  await make().verify('GOOGLE', { idToken: idToken() });
+  await rejectsWith(make({ KAKAO_APP_ID: '1' }).verify('KAKAO', {}), 'INVALID_SOCIAL_CREDENTIAL');
+  assert.deepEqual(logged, [], 'a success and other providers log nothing');
+});
+
 test('the exp re-check uses the injected clock even if the library accepted the token', async () => {
   const lateClock = createProviderVerifier({ env: { GOOGLE_WEB_CLIENT_ID: WEB }, google: googleClient(), now: () => (nowSeconds() + 7200) * 1000 });
   await rejectsWith(lateClock.verify('GOOGLE', { idToken: idToken() }), 'INVALID_SOCIAL_CREDENTIAL');
