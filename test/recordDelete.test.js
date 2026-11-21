@@ -33,6 +33,20 @@ const setup = (t, { rows = [], statuses = [], failOn = null, deleteImage = async
       const completedAt = state.statuses.find((r) => r.userId === uid && r.contentId === cid)?.completedAt ?? null;
       return [[{ overallReviewCount: count('overall_review'), sceneRecordCount: count('scene_record'), episodeRecordCount: count('episode_record'), completedAt }]];
     }
+    // clearReviewCompletion: no active overall review left and completed_at within 5 s after the
+    // creation of one of the caller's overall reviews of that content (deleted ones included).
+    if (/UPDATE user_content_status ucs/.test(sql)) {
+      assert.match(sql, /SET ucs\.completed_at = NULL, ucs\.last_recorded_at = ucs\.last_recorded_at/);
+      assert.match(sql, /BETWEEN r\.created_at AND r\.created_at \+ INTERVAL 5 SECOND/);
+      assert.doesNotMatch(sql, /watch_status|is_favorite/, 'watch status and favorite are kept');
+      const [uid, cid] = params;
+      const reviews = state.rows.filter((r) => r.table === 'overall_review' && r.userId === uid && r.contentId === cid);
+      const hit = state.statuses.filter((st) => st.userId === uid && st.contentId === cid && st.completedAt
+        && !reviews.some((r) => !r.deleted)
+        && reviews.some((r) => r.createdAt && Date.parse(st.completedAt) >= Date.parse(r.createdAt) && Date.parse(st.completedAt) <= Date.parse(r.createdAt) + 5000));
+      for (const st of hit) st.completedAt = null;
+      return [{ affectedRows: hit.length }];
+    }
     if (/UPDATE user_content_status\s+SET completed_at = NULL/.test(sql)) {
       const [uid, cid] = params;
       const hit = state.statuses.filter((r) => r.userId === uid && r.contentId === cid && r.completedAt);
@@ -219,7 +233,8 @@ test('scene image still used by another active record, or not an S3 key, is not 
 
 test('completion without an overall review survives deleting every overall review; leaving the archive clears it', async (t) => {
   const { call, state } = setup(t, {
-    rows: [row('overall_review', 1), row('scene_record', 3)],
+    // Swiped to completed on 10-20, overall review written on 10-25.
+    rows: [row('overall_review', 1, { createdAt: '2026-10-25T00:00:00.000Z' }), row('scene_record', 3)],
     statuses: [{ userId: '1', contentId: 25, completedAt: '2026-10-20T00:00:00.000Z' }],
   });
   const review = await call('deleteOverallReview', { overallReviewId: '1' });
@@ -238,4 +253,75 @@ test('content-wide delete clears the completion of that content only', async (t)
   });
   assert.equal((await call('deleteContentRecords', { contentId: '25' })).statusCode, 200);
   assert.deepEqual(state.statuses.map((r) => r.completedAt), [null, '2026-10-21T00:00:00.000Z']);
+});
+
+// 2026-11-21: a completion that came from an overall review goes with the last overall review.
+const REVIEWED_AT = '2026-11-20T10:00:00.000Z';
+const reviewCompleted = (completedAt = '2026-11-20T10:00:01.000Z') => [{ userId: '1', contentId: 25, watchStatus: 'WATCHING', completedAt }];
+
+test('drama: episode records + overall review, delete the review -> IN_PROGRESS and completedAt cleared', async (t) => {
+  const { call, state } = setup(t, {
+    rows: [row('overall_review', 1, { createdAt: REVIEWED_AT }), row('episode_record', 2), row('episode_record', 3)],
+    statuses: reviewCompleted(),
+  });
+  const res = await call('deleteOverallReview', { overallReviewId: '1' });
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body.archive, { inArchive: true, archiveStatus: 'IN_PROGRESS', completedAt: null, overallReviewCount: 0, sceneRecordCount: 0, episodeRecordCount: 2 });
+  assert.equal(state.statuses[0].completedAt, null);
+  assert.equal(state.statuses[0].watchStatus, 'WATCHING', 'watch status untouched');
+});
+
+test('movie: scene record + overall review, delete the review -> IN_PROGRESS (same rule)', async (t) => {
+  const { call } = setup(t, {
+    rows: [row('overall_review', 1, { createdAt: REVIEWED_AT }), row('scene_record', 2)],
+    statuses: reviewCompleted('2026-11-20T10:00:00.000Z'),
+  });
+  const res = await call('deleteOverallReview', { overallReviewId: '1' });
+  assert.equal(res.body.archive.archiveStatus, 'IN_PROGRESS');
+  assert.equal(res.body.archive.completedAt, null);
+});
+
+test('one of two overall reviews deleted keeps COMPLETED and completedAt; the last one clears it', async (t) => {
+  const { call, state } = setup(t, {
+    rows: [row('overall_review', 1, { createdAt: REVIEWED_AT }), row('overall_review', 4, { createdAt: '2026-11-21T09:00:00.000Z' }), row('episode_record', 2)],
+    statuses: reviewCompleted(),
+  });
+  // The first review (the one that set completed_at) goes first; the later one keeps it completed.
+  const first = await call('deleteOverallReview', { overallReviewId: '1' });
+  assert.equal(first.body.archive.archiveStatus, 'COMPLETED');
+  assert.equal(state.statuses[0].completedAt, '2026-11-20T10:00:01.000Z');
+  // The last one goes: the earlier, already deleted review still explains the completion.
+  const last = await call('deleteOverallReview', { overallReviewId: '4' });
+  assert.equal(last.body.archive.archiveStatus, 'IN_PROGRESS');
+  assert.equal(state.statuses[0].completedAt, null);
+});
+
+test('swiped to completed before the review (older than every review) stays COMPLETED; more than 5 s also stays', async (t) => {
+  for (const completedAt of ['2026-11-19T00:00:00.000Z', '2026-11-20T09:59:59.000Z', '2026-11-20T10:00:06.000Z']) {
+    const { call, state } = setup(t, {
+      rows: [row('overall_review', 1, { createdAt: REVIEWED_AT }), row('episode_record', 2)],
+      statuses: reviewCompleted(completedAt),
+    });
+    const res = await call('deleteOverallReview', { overallReviewId: '1' });
+    assert.equal(res.body.archive.archiveStatus, 'COMPLETED', completedAt);
+    assert.equal(state.statuses[0].completedAt, completedAt);
+  }
+});
+
+test('review-caused completion and no other record: leaves the archive as before', async (t) => {
+  const { call, state } = setup(t, { rows: [row('overall_review', 1, { createdAt: REVIEWED_AT })], statuses: reviewCompleted() });
+  const res = await call('deleteOverallReview', { overallReviewId: '1' });
+  assert.deepEqual(res.body.archive, { inArchive: false, archiveStatus: null, completedAt: null, overallReviewCount: 0, sceneRecordCount: 0, episodeRecordCount: 0 });
+  assert.equal(state.statuses[0].completedAt, null);
+});
+
+test('deleting a scene or episode record never runs the review-completion rule', async (t) => {
+  const { call, state, events } = setup(t, {
+    rows: [row('overall_review', 1, { createdAt: REVIEWED_AT, deleted: true }), row('episode_record', 2), row('scene_record', 3)],
+    statuses: reviewCompleted(),
+  });
+  await call('deleteEpisodeRecord', { episodeRecordId: '2' });
+  await call('deleteSceneRecord', { sceneRecordId: '3' });
+  assert.ok(!events.some((e) => e === 'UPDATE user_content_status ucs'));
+  assert.equal(state.statuses[0].completedAt, null, 'cleared only because no record is left');
 });

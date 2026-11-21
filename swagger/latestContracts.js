@@ -506,11 +506,11 @@ module.exports = spec => {
   schemas.ArchiveState = {
     type: 'object',
     required: ['inArchive', 'archiveStatus', 'completedAt', 'overallReviewCount', 'sceneRecordCount', 'episodeRecordCount'],
-    description: '이 작품의 내 기록 상태(삭제 직후, 또는 PUT archive-status 직후). GET /api/records/contents의 archiveStatus와 같은 규칙입니다: 총평이 1개 이상 있거나 completedAt이 있으면 COMPLETED, 그 밖에 명장면·회차만 있으면 IN_PROGRESS, 기록이 없으면 목록에서 빠짐(이때 completedAt도 지워짐).',
+    description: '이 작품의 내 기록 상태(삭제 직후, 또는 PUT archive-status 직후). GET /api/records/contents의 archiveStatus와 같은 규칙입니다: 총평이 1개 이상 있거나 completedAt이 있으면 COMPLETED, 그 밖에 명장면·회차만 있으면 IN_PROGRESS, 기록이 없으면 목록에서 빠짐(이때 completedAt도 지워짐). 마지막 총평을 지우면 총평 때문에 생긴 completedAt(총평 작성 시각부터 5초 안)도 지워져 IN_PROGRESS가 됩니다. 총평 전에 스와이프로 완료한 작품은 COMPLETED로 남습니다(2026-11-21).',
     properties: {
       inArchive: { type: 'boolean', description: 'false면 기록 탭 목록에서 이 작품을 뺍니다.' },
       archiveStatus: { type: 'string', enum: ['COMPLETED', 'IN_PROGRESS'], nullable: true, description: 'inArchive가 false면 null' },
-      completedAt: { type: 'string', format: 'date-time', nullable: true, description: '총평 없이 완료한 시각 또는 첫 총평 시각(user_content_status.completed_at). 완료한 적 없거나 inArchive가 false면 null (2026-10-26 추가)' },
+      completedAt: { type: 'string', format: 'date-time', nullable: true, description: '총평 없이 완료한 시각 또는 첫 총평 시각(user_content_status.completed_at). 완료한 적 없거나 inArchive가 false면 null, 총평 때문에 생긴 값은 마지막 총평 삭제 때 null (2026-10-26 추가, 2026-11-21 변경)' },
       overallReviewCount: { type: 'integer', minimum: 0 },
       sceneRecordCount: { type: 'integer', minimum: 0 },
       episodeRecordCount: { type: 'integer', minimum: 0 },
@@ -574,7 +574,7 @@ module.exports = spec => {
     put: {
       tags: watchStatus.tags,
       summary: '기록 완료/기록 중 전환(총평 없이 완료)',
-      description: '기록 탭의 완료 상태를 바꿉니다(2026-10-26). completed=true: 총평 없이 COMPLETED로 바꾸고 완료 시각(completedAt)을 저장합니다. 이미 완료 시각이 있으면 그대로 둡니다. 기록(총평·명장면·회차)이 하나도 없는 작품은 기록 탭에 없으므로 409 ARCHIVE_RECORD_REQUIRED입니다. completed=false: 완료 시각을 지워 IN_PROGRESS로 돌립니다. 총평이 남아 있으면 그것만으로 COMPLETED이므로 409 OVERALL_REVIEW_EXISTS이며 아무것도 바뀌지 않습니다. 첫 총평을 작성해도 완료 시각이 채워지고, 총평을 모두 지워도 완료 시각이 있으면 COMPLETED가 유지됩니다. 작품의 기록이 모두 삭제되면 완료 시각도 지워집니다. 시청 상태(watch-status, user-state의 watchStatus)와는 별개이며 바꾸지 않습니다. 시청 상태 행이 없던 작품을 완료하면 행이 새로 생기고 그 watchStatus는 WATCHED입니다. userId를 보내지 않습니다(토큰 사용자).',
+      description: '기록 탭의 완료 상태를 바꿉니다(2026-10-26). completed=true: 총평 없이 COMPLETED로 바꾸고 완료 시각(completedAt)을 저장합니다. 이미 완료 시각이 있으면 그대로 둡니다. 기록(총평·명장면·회차)이 하나도 없는 작품은 기록 탭에 없으므로 409 ARCHIVE_RECORD_REQUIRED입니다. completed=false: 완료 시각을 지워 IN_PROGRESS로 돌립니다. 총평이 남아 있으면 그것만으로 COMPLETED이므로 409 OVERALL_REVIEW_EXISTS이며 아무것도 바뀌지 않습니다. 첫 총평을 작성해도 완료 시각이 채워집니다. 총평을 모두 지우면 총평 때문에 생긴 완료 시각(총평 작성 시각부터 5초 안)은 지워져 IN_PROGRESS가 되고, 총평 전에 이 API로 완료한 작품은 COMPLETED로 남습니다(2026-11-21). 작품의 기록이 모두 삭제되면 완료 시각도 지워집니다. 시청 상태(watch-status, user-state의 watchStatus)와는 별개이며 바꾸지 않습니다. 시청 상태 행이 없던 작품을 완료하면 행이 새로 생기고 그 watchStatus는 WATCHED입니다. userId를 보내지 않습니다(토큰 사용자).',
       security: watchStatus.security,
       parameters: [{ $ref: '#/components/parameters/contentId' }],
       requestBody: {

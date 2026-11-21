@@ -12,7 +12,7 @@
 명장면만 / 회차만 / 명장면+회차, 총평 없음, 완료 처리 안 함 | IN_PROGRESS
 총평 없음 + 완료 처리함(`PUT /api/contents/{contentId}/archive-status`, completed_at) | COMPLETED
 총평 존재(단독 포함) | COMPLETED (첫 총평 때 completed_at이 비어 있으면 채움)
-총평 삭제 후 명장면/회차가 남음 | completed_at이 있으면 COMPLETED, 없으면 IN_PROGRESS
+총평 삭제 후 명장면/회차가 남음 | 마지막 총평을 지우면 총평 때문에 생긴 completed_at(총평 작성 시각부터 5초 안)은 함께 지워져 IN_PROGRESS. 총평 전에 스와이프로 완료한 completed_at은 남아 COMPLETED (2026-11-21)
 모든 기록 삭제 | 목록 제외(completed_at도 지움)
 
 삭제 API(명장면·총평·회차 단건, `DELETE /api/contents/{contentId}/records` 작품 전체)는 삭제 직후 같은 규칙으로 계산한 상태를 응답 `archive`(`inArchive`, `archiveStatus`, 종류별 개수)에 담는다(2026-10-21). 상태는 여전히 저장하지 않는다.

@@ -1285,8 +1285,9 @@ const updateEpisodeRecord = async (req, res) => {
 // Same rules as GET /api/records/contents: any overall review, or completed_at set -> COMPLETED;
 // other records only -> IN_PROGRESS; no records -> not in the archive list. completed_at
 // (user_content_status) is the only stored part; it is set by PUT .../archive-status
-// { completed: true } and by the first overall review, and cleared by { completed: false } or when
-// the content has no record left.
+// { completed: true } and by the first overall review, and cleared by { completed: false }, when
+// the content has no record left, or when the last overall review goes and the completion came
+// from an overall review (clearReviewCompletion, 2026-11-21).
 const readArchiveState = async (db, userId, contentId) => {
   const [[row]] = await db.execute(
     `
@@ -1337,8 +1338,35 @@ const clearArchiveCompleted = (db, userId, contentId) => db.execute(
   [userId, contentId],
 );
 
+// After the last overall review of a content is deleted: a completion that the first overall review
+// set goes too, so the content is IN_PROGRESS again (2026-11-21). There is no stored source of the
+// completion; it came from an overall review when completed_at lies within 5 seconds after the
+// creation of one of the caller's overall reviews of that content (deleted ones included):
+// markArchiveCompleted runs in the review's own transaction and keeps an earlier time. A completion
+// marked earlier (swipe, PUT .../archive-status) is older than every review and stays.
+// Watch status is not touched.
+const REVIEW_COMPLETION_WINDOW_SECONDS = 5;
+const clearReviewCompletion = (db, userId, contentId) => db.execute(
+  `
+    UPDATE user_content_status ucs
+    SET ucs.completed_at = NULL, ucs.last_recorded_at = ucs.last_recorded_at
+    WHERE ucs.user_id = ? AND ucs.content_id = ? AND ucs.deleted_at IS NULL AND ucs.completed_at IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM overall_review r
+        WHERE r.user_id = ucs.user_id AND r.content_id = ucs.content_id AND r.deleted_at IS NULL
+      )
+      AND EXISTS (
+        SELECT 1 FROM overall_review r
+        WHERE r.user_id = ucs.user_id AND r.content_id = ucs.content_id
+          AND ucs.completed_at BETWEEN r.created_at AND r.created_at + INTERVAL ${REVIEW_COMPLETION_WINDOW_SECONDS} SECOND
+      )
+  `,
+  [userId, contentId],
+);
+
 // After a deletion: a content with no record left leaves the archive, and its completion goes too
-// (recording it again starts IN_PROGRESS). With records left, completion stays.
+// (recording it again starts IN_PROGRESS). With records left, a completion marked without an
+// overall review stays (see clearReviewCompletion for one that came from an overall review).
 const archiveStateAfterDelete = async (db, userId, contentId) => {
   const archive = await readArchiveState(db, userId, contentId);
   if (!archive.inArchive) await clearArchiveCompleted(db, userId, contentId);
@@ -1429,7 +1457,7 @@ const removeSceneImages = async (imageUrls) => {
 
 // Static table/column names only; nothing here comes from a request.
 // Missing, foreign and already deleted records are all the same 404 (no ID probing).
-const deleteOwnedRecord = ({ table, idColumn, idName, notFoundMessage, hasImage = false }) => async (req, res) => {
+const deleteOwnedRecord = ({ table, idColumn, idName, notFoundMessage, hasImage = false, afterDelete = null }) => async (req, res) => {
   const userId = getCurrentUserId(req,res);
   if (userId === null) return;
   const recordId = toPositiveInteger(req.params[idName]);
@@ -1468,6 +1496,7 @@ const deleteOwnedRecord = ({ table, idColumn, idName, notFoundMessage, hasImage 
       [recordId, userId],
     );
 
+    if (afterDelete) await afterDelete(connection, userId, owned.contentId);
     archive = await archiveStateAfterDelete(connection, userId, owned.contentId);
     await connection.commit();
   } catch (error) {
@@ -1494,6 +1523,8 @@ const deleteSceneRecord = deleteOwnedRecord({
 const deleteOverallReview = deleteOwnedRecord({
   table: 'overall_review', idColumn: 'overall_review_id', idName: 'overallReviewId',
   notFoundMessage: 'Overall review was not found.',
+  // The last overall review gone: a completion it caused goes too (movies and dramas alike).
+  afterDelete: clearReviewCompletion,
 });
 const deleteEpisodeRecord = deleteOwnedRecord({
   table: 'episode_record', idColumn: 'episode_record_id', idName: 'episodeRecordId',
