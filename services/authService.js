@@ -38,6 +38,8 @@ const emailAccount = user => active(user) && user.email_verified_at && /^\$2[aby
 // Used when no storage is passed in: profile images behave like a server without S3 settings.
 const noProfileImageStorage = { configured: () => false, store: async () => fail(503,'IMAGE_STORAGE_UNAVAILABLE'), remove: async () => fail(503,'IMAGE_STORAGE_UNAVAILABLE') };
 const createAuthService = ({ repository: repo, config, sms, mail = () => { fail(503,'MAIL_NOT_CONFIGURED'); }, verifier, clock = () => new Date(), profileImages = noProfileImageStorage }) => {
+  // A nickname being set (signup, check-nickname, a changed one on PATCH /me): length policy.
+  const newNickname = nick => v.nicknameLength(nick,config.nicknameMaxLength ?? 12);
   // Always after the commit, and never fails the request: the database no longer points to the object.
   const removeStoredImage = async key => {
     if (!key) return;
@@ -147,7 +149,7 @@ const createAuthService = ({ repository: repo, config, sms, mail = () => { fail(
       if (!result) fail(400,'INVALID_OR_EXPIRED_CODE');
       return result;
     },
-    async checkNickname(body) { return { available:!await repo.userByNickname(v.nickname(body.nickname)) }; },
+    async checkNickname(body) { return { available:!await repo.userByNickname(newNickname(v.nickname(body.nickname))) }; },
     async phoneLogin(body) {
       const phone = v.phone(body.phone);
       await service.rate('phone-auth-login',phone,10,900);
@@ -167,6 +169,7 @@ const createAuthService = ({ repository: repo, config, sms, mail = () => { fail(
     },
     async phoneSignup(body) {
       const profile = v.signupProfile(body,clock());
+      newNickname(profile.nickname);
       return repo.transaction(async db => {
         const hash = digest(v.token(body.phoneSignupToken));
         const row = await repo.proof(hash,db);
@@ -181,6 +184,7 @@ const createAuthService = ({ repository: repo, config, sms, mail = () => { fail(
     },
     async signup(body) {
       const profile = v.profile(body,clock());
+      newNickname(profile.nickname);
       const password = v.password(body.password,body.passwordConfirm);
       const hash = await bcrypt.hash(password,config.bcryptCost);
       return repo.transaction(async db => {
@@ -230,6 +234,8 @@ const createAuthService = ({ repository: repo, config, sms, mail = () => { fail(
           const user = await repo.userById(current.id,db,true);
           if (!active(user)) fail(401,'INVALID_ACCESS_TOKEN');
           if (changes.nickname !== undefined) {
+            // Only a changed nickname must meet the length policy (an unchanged one may be older and longer).
+            if (changes.nickname !== user.nickname) newNickname(changes.nickname);
             const owner = await repo.userByNickname(changes.nickname,db);
             if (owner && String(owner.user_id) !== String(user.user_id)) fail(409,'NICKNAME_UNAVAILABLE');
           }
@@ -374,6 +380,7 @@ const createAuthService = ({ repository: repo, config, sms, mail = () => { fail(
     },
     async emailSignup(body) {
       const profile = v.signupProfile(body,clock());
+      newNickname(profile.nickname);
       const password = v.emailPassword(body.password,body.passwordConfirm);
       const hash = await bcrypt.hash(password,config.bcryptCost);
       return repo.transaction(async db => {
@@ -466,6 +473,7 @@ const createAuthService = ({ repository: repo, config, sms, mail = () => { fail(
     },
     async socialSignup(body) {
       const profile = v.signupProfile(body,clock());
+      newNickname(profile.nickname);
       return repo.transaction(async db => {
         const identity = await grant(body.socialSignupToken,db);
         // The email may have been registered since the grant was issued (the grant is not consumed).

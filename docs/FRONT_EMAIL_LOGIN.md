@@ -23,7 +23,7 @@
 | 이메일 | 앞뒤 공백 제거, 소문자로 처리, 254자 이하, `아이디@도메인.최상위` 형식 | 400 `INVALID_EMAIL` |
 | 비밀번호 | **8자 이상, 영문과 숫자 포함**, 최대 72바이트(한글은 1자 3바이트) | 400 `INVALID_PASSWORD` |
 | 비밀번호 확인 | 비밀번호와 같아야 함 | 400 `PASSWORD_MISMATCH` |
-| 닉네임 | 소셜 가입과 같음(1~100자, `deleted_` 금지) | 400 `INVALID_NICKNAME`, 409 `NICKNAME_UNAVAILABLE` |
+| 닉네임 | 소셜 가입과 같음(1~12자, 코드포인트 기준, `deleted_` 금지. 2026-11-21 이전 100자) | 400 `INVALID_NICKNAME`, 409 `NICKNAME_UNAVAILABLE` |
 | 인증번호 | 숫자 6자리 | 400 `INVALID_CODE` |
 
 앱에서도 같은 규칙으로 먼저 검사하면 불필요한 요청이 줄어든다. 최종 판단은 서버가 한다.

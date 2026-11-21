@@ -4,7 +4,7 @@ const string = { type:'string' };
 const phone = { type:'string',pattern:'^010[0-9]{8}$',description:'숫자만 사용하는 국내 휴대전화 번호. 실제 전화번호는 예시에 사용하지 않습니다.' };
 const password = { type:'string',format:'password',minLength:10,writeOnly:true,description:'영문자·숫자·특수문자를 포함한 10자 이상 문자열. UTF-8 기준 최대 72바이트입니다.' };
 const token = { type:'string',writeOnly:true,description:'내부 내용을 해석하지 않고 전달하는 인증 정보. 로그에 남기지 마세요.' };
-const profile = { name:string,nickname:{type:'string',maxLength:100,description:'앞뒤 공백을 제거한 1~100자 문자열이며 제어 문자는 허용하지 않습니다. 탈퇴 계정용 접두어인 deleted_로 시작할 수 없습니다(대소문자 구분 없음). 위반하면 400 INVALID_NICKNAME을 반환합니다.'},phone,verificationToken:token,birthDate:{type:'string',format:'date'},gender:{type:'string',enum:['MALE','FEMALE','OTHER','UNSPECIFIED']} };
+const profile = { name:string,nickname:{type:'string',maxLength:12,description:'앞뒤 공백을 제거한 1~12자(유니코드 코드포인트 기준: 한글·이모지 1개 = 1자, 서버 설정 AUTH_NICKNAME_MAX_LENGTH, 기본 12) 문자열이며 제어 문자는 허용하지 않습니다. 탈퇴 계정용 접두어인 deleted_로 시작할 수 없습니다(대소문자 구분 없음). 위반하면 400 INVALID_NICKNAME을 반환합니다(길이 초과면 응답에 maxLength). 2026-11-21 이전에는 100자.'},phone,verificationToken:token,birthDate:{type:'string',format:'date'},gender:{type:'string',enum:['MALE','FEMALE','OTHER','UNSPECIFIED']} };
 const email = { type:'string',format:'email',maxLength:254,description:'앞뒤 공백 제거·소문자로 처리합니다. 형식 오류는 400 INVALID_EMAIL' };
 const emailPassword = { type:'string',format:'password',minLength:8,writeOnly:true,description:'8자 이상, 영문과 숫자 포함. UTF-8 기준 최대 72바이트. 위반은 400 INVALID_PASSWORD, 확인 불일치는 400 PASSWORD_MISMATCH' };
 const optionalProfile = { nickname:profile.nickname,name:{...string,nullable:true},birthDate:{...profile.birthDate,nullable:true},gender:{...profile.gender,nullable:true} };
@@ -62,7 +62,7 @@ for (const path of ['/signup','/login','/password/send-code','/password/verify-c
 add('/social/link/send-code','계정 연결용 인증번호 별도 발송','Phone','Delivery',true);
 add('/social/link/verify-code','계정 연결용 휴대전화 인증','VerifyPhone','Verification',true);
 add('/social/link','인증된 소셜 계정을 내 계정에 연결','SocialLink','Success',true);
-schemas.EmailSignup = object({ nickname:{type:'string',maxLength:100},name:{type:'string',nullable:true},birthDate:{type:'string',format:'date',nullable:true},gender:{type:'string',enum:['MALE','FEMALE','OTHER','UNSPECIFIED'],nullable:true},verificationToken:token,password:emailPassword,passwordConfirm:emailPassword },['nickname','verificationToken','password','passwordConfirm']);
+schemas.EmailSignup = object({ nickname:{type:'string',maxLength:12,description:'1~12자(코드포인트 기준, AUTH_NICKNAME_MAX_LENGTH). 초과하면 400 INVALID_NICKNAME(maxLength 포함)'},name:{type:'string',nullable:true},birthDate:{type:'string',format:'date',nullable:true},gender:{type:'string',enum:['MALE','FEMALE','OTHER','UNSPECIFIED'],nullable:true},verificationToken:token,password:emailPassword,passwordConfirm:emailPassword },['nickname','verificationToken','password','passwordConfirm']);
 add('/email/signup/send-code','이메일 가입 인증번호 발송','EmailAddress','Delivery');
 add('/email/signup/verify-code','이메일 가입 인증번호 확인','EmailVerify','Verification');
 add('/email/signup','이메일 회원가입 완료','EmailSignup','Tokens',false,true);
@@ -70,12 +70,12 @@ add('/email/login','이메일 로그인','EmailLogin','Tokens');
 add('/email/password/send-code','이메일 비밀번호 재설정 인증번호 발송','EmailAddress','Delivery');
 add('/email/password/verify-code','이메일 비밀번호 재설정 인증번호 확인','EmailVerify','Verification');
 add('/email/password/reset','이메일 비밀번호 재설정(모든 세션 해지)','EmailReset','Success');
-paths['/api/auth/check-nickname']={get:{tags:['인증·회원'],summary:'닉네임 중복 확인',parameters:[{name:'nickname',in:'query',required:true,schema:{type:'string',maxLength:100,description:'앞뒤 공백을 제거한 1~100자 문자열이며 제어 문자는 허용하지 않습니다. 탈퇴 계정용 접두어인 deleted_로 시작할 수 없습니다(대소문자 구분 없음). 위반하면 400 INVALID_NICKNAME을 반환합니다.'}}],responses:{200:{description:'닉네임 사용 가능 여부',content:{'application/json':{schema:ref('Available')}}},400:{description:'예약된 deleted_ 접두어 등 닉네임 규칙 위반(INVALID_NICKNAME)'},429:{description:'요청 횟수 제한 초과'}}}};
+paths['/api/auth/check-nickname']={get:{tags:['인증·회원'],summary:'닉네임 중복 확인',parameters:[{name:'nickname',in:'query',required:true,schema:{type:'string',maxLength:12,description:'가입과 같은 규칙: 앞뒤 공백을 제거한 1~12자(코드포인트 기준, 서버 설정 AUTH_NICKNAME_MAX_LENGTH), 제어 문자 불가, deleted_로 시작 불가. 위반하면 400 INVALID_NICKNAME(길이 초과면 maxLength 포함)을 반환합니다.'}}],responses:{200:{description:'닉네임 사용 가능 여부',content:{'application/json':{schema:ref('Available')}}},400:{description:'길이 초과(maxLength 포함)·예약된 deleted_ 접두어 등 닉네임 규칙 위반(INVALID_NICKNAME)'},429:{description:'요청 횟수 제한 초과'}}}};
 schemas.ProfileUpdate = {
   type:'object',additionalProperties:false,minProperties:1,
   description:'일부 필드만 수정합니다. 생략한 필드는 유지하고 null을 보낸 필드는 초기화합니다. nickname에는 null을 사용할 수 없습니다. id, email, phone, status, password 등 수정 허용 목록에 없는 필드는 400 FIELD_NOT_EDITABLE로 거부합니다.',
   properties:{
-    nickname:{type:'string',minLength:1,maxLength:100,description:'가입 시와 같이 앞뒤 공백을 제거한 1~100자 문자열이며 제어 문자는 허용하지 않습니다. deleted_로 시작할 수 없습니다(대소문자 구분 없음). 다른 사용자와 중복될 수 없으며 본인의 현재 닉네임은 사용할 수 있습니다.'},
+    nickname:{type:'string',minLength:1,maxLength:12,description:'가입 시와 같이 앞뒤 공백을 제거한 1~12자(코드포인트 기준, 서버 설정 AUTH_NICKNAME_MAX_LENGTH) 문자열이며 제어 문자는 허용하지 않습니다. deleted_로 시작할 수 없습니다(대소문자 구분 없음). 다른 사용자와 중복될 수 없으며 본인의 현재 닉네임은 사용할 수 있습니다. 길이 규칙은 닉네임을 바꿀 때만 검사하므로, 12자를 넘는 기존 닉네임을 그대로 보내는 것은 허용됩니다.'},
     name:{type:'string',minLength:1,maxLength:100,nullable:true,description:'앞뒤 공백을 제거한 1~100자 문자열. 제어 문자는 허용하지 않습니다.'},
     birthDate:{type:'string',format:'date',nullable:true,description:'YYYY-MM-DD 형식의 실제 날짜. 1900-01-01부터 한국 시간(Asia/Seoul) 기준 오늘까지 허용합니다.'},
     gender:{type:'string',enum:['MALE','FEMALE','OTHER','UNSPECIFIED'],nullable:true},

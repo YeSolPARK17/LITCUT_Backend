@@ -27,6 +27,9 @@ const getAuthConfig = (env = process.env) => {
     mailDailyLimit: positive(env, 'AUTH_MAIL_DAILY_LIMIT', 400, 2000),
     loginMaxFailures: positive(env, 'AUTH_LOGIN_MAX_FAILURES', 5, 20),
     loginFailureWindowSeconds: positive(env, 'AUTH_LOGIN_FAILURE_WINDOW_SECONDS', 900, 86400),
+    // Longest nickname accepted on signup and nickname change, in Unicode code points (2026-11-21,
+    // default 12). At most 100 (user.nickname is varchar(100)). Existing nicknames are not re-checked.
+    nicknameMaxLength: positive(env, 'AUTH_NICKNAME_MAX_LENGTH', 12, 100),
   };
 };
 module.exports = { getAuthConfig };

@@ -97,4 +97,11 @@ const profileUpdate = (body, now = new Date()) => {
   }
   return changes;
 };
-module.exports = { phone, nickname, password, profile, signupProfile, profileUpdate, token, email, emailPassword };
+// Nickname length policy (config nicknameMaxLength), counted in code points so an emoji is one
+// character. Applied only when a nickname is set (signup, check-nickname, a changed nickname on
+// PATCH /me); existing nicknames are never re-checked. 400 INVALID_NICKNAME with maxLength.
+const nicknameLength = (nick, maxLength) => {
+  if (Array.from(nick).length > maxLength) fail(400, 'INVALID_NICKNAME', { maxLength });
+  return nick;
+};
+module.exports = { phone, nickname, nicknameLength, password, profile, signupProfile, profileUpdate, token, email, emailPassword };

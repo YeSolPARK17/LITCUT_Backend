@@ -80,7 +80,7 @@ const fixture = () => {
     verifier: { async verify(provider, body) { return { providerUserId: body.identity, email: body.email ?? null }; } } });
   const signup = async (provider, identity, email = null) => {
     const pending = await service.social(provider, { identity, email });
-    return service.socialSignup({ socialSignupToken: pending.socialSignupToken, nickname: `n-${provider}-${identity}` });
+    return service.socialSignup({ socialSignupToken: pending.socialSignupToken, nickname: `${provider[0]}-${identity}`.slice(0, 12) });
   };
   return { repo, service, signup };
 };
