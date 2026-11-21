@@ -61,8 +61,8 @@ const createTracer = () => {
     if (!t.pending || t.pending.filtered) {
       t.flush();
       t.pending = {
-        section: t.section, requested: 0, rows: [], dbMissing: 0, notInDb: 0, preExcluded: [],
-        titleCalls: 0, titleNull: 0, ageIn: 0, ageOutIds: [], ott: null, filtered: false,
+        section: t.section, requested: 0, requestedIds: [], rows: [], dbMissing: 0, notInDb: 0, preExcluded: [],
+        titleCalls: 0, titleNull: 0, titleIds: [], noTitleIds: [], ageIn: 0, ageInIds: [], ageOutIds: [], ott: null, filtered: false,
       };
     }
     return t.pending;
@@ -81,6 +81,7 @@ const wrapHomeRepository = (repository, t) => new Proxy(repository, {
         if (!t.section) return rows;
         const attempt = t.attempt();
         attempt.requested += requested.length;
+        attempt.requestedIds.push(...requested.map(String));
         attempt.dbMissing += requested.length - rows.length;
         attempt.rows.push(...rows);
         return rows;
@@ -96,6 +97,7 @@ const wrapHomeRepository = (repository, t) => new Proxy(repository, {
         const excluded = new Set((args.excludeIds || []).map(String));
         attempt.preExcluded.push(...ids(raw).filter((id) => excluded.has(id)));
         attempt.requested += rows.length;
+        attempt.requestedIds.push(...ids(rows));
         attempt.rows.push(...rows);
         return rows;
       };
@@ -164,7 +166,11 @@ const wrapFacts = (facts, t) => ({
     const title = facts.displayTitle(row);
     if (t.pending && !t.pending.filtered) {
       t.pending.titleCalls += 1;
-      if (!title) t.pending.titleNull += 1;
+      t.pending.titleIds.push(String(row.content_id));
+      if (!title) {
+        t.pending.titleNull += 1;
+        t.pending.noTitleIds.push(String(row.content_id));
+      }
     }
     return title;
   },
@@ -178,6 +184,7 @@ const wrapAges = (ages, t) => ({
     if (t.section) {
       const attempt = t.attempt();
       attempt.ageIn = rows.length;
+      attempt.ageInIds = ids(rows);
       attempt.ageOutIds = ids(out);
       attempt.filtered = true;
     }
@@ -218,6 +225,23 @@ const emptyCounts = () => ({
   candidateCut: 0, displayCut: 0, belowMinimum: 0,
   check: 0,
 });
+
+// The part of an attempt that belongs to the given works (one RECORD_STORY anchor of several that were
+// filtered together). Same shape as an attempt.
+const restrictAttempt = (attempt, only) => {
+  const keep = (list) => list.filter((id) => only.has(String(id)));
+  const requestedIds = keep(attempt.requestedIds);
+  const rows = attempt.rows.filter((row) => only.has(String(row.content_id)));
+  const titleIds = keep(attempt.titleIds);
+  const noTitleIds = keep(attempt.noTitleIds);
+  const ageInIds = keep(attempt.ageInIds);
+  return {
+    ...attempt,
+    requested: requestedIds.length, requestedIds, rows, dbMissing: requestedIds.length - rows.length,
+    titleCalls: titleIds.length, titleNull: noTitleIds.length, titleIds, noTitleIds,
+    ageIn: ageInIds.length, ageInIds, ageOutIds: keep(attempt.ageOutIds),
+  };
+};
 
 // One attempt -> counts. displayLimit/candidateLimit: the explore copy limits.
 const countAttempt = (attempt, { classify, homeShown, candidateLimit, displayLimit }, counts = emptyCounts()) => {
@@ -284,12 +308,23 @@ const countAttempt = (attempt, { classify, homeShown, candidateLimit, displayLim
 const add = (a, b) => { for (const key of Object.keys(a)) a[key] += b[key]; return a; };
 
 // The explore view and its trace -> one summary per section (counts only).
-const summarize = ({ view, tracer, homeShown, user, candidateLimit, displayLimit }) => {
+const summarize = ({ view, tracer, homeShown, user, candidateLimit, displayLimit, storyAnchors = null }) => {
   const usedBefore = new Set();
   return SECTION_ORDER.map((key) => {
     const section = view.sections.find((s) => s.key === key) || { status: 'MISSING', items: [] };
     const info = tracer.sections[key] || { provider: {}, fallback: false };
-    const attempts = tracer.attempts.filter((a) => a.section === key);
+    let attempts = tracer.attempts.filter((a) => a.section === key);
+    // RECORD_STORY filters several anchors together; count the chosen anchor's share (or the top
+    // anchor's when none was chosen).
+    let anchors = null;
+    if (key === 'RECORD_STORY' && storyAnchors && attempts.length) {
+      const index = storyAnchors.chosenIndex ?? 0;
+      const only = new Set(storyAnchors.anchors[index]?.contentIds || []);
+      attempts = [...attempts.slice(0, -1), restrictAttempt(attempts.at(-1), only)];
+      anchors = storyAnchors.anchors.map((anchor, i) => ({
+        results: anchor.results, afterFilters: anchor.afterFilters, left: anchor.left, chosen: i === storyAnchors.chosenIndex,
+      }));
+    }
     const classify = createClassifier({ usedBefore: new Set(usedBefore), user });
     const counts = emptyCounts();
     // Record sections (TF-IDF): what the provider returned and what it had already left out.
@@ -317,6 +352,7 @@ const summarize = ({ view, tracer, homeShown, user, candidateLimit, displayLimit
       attempts: attempts.length,
       shownByServer: section.items.length,
       counts,
+      ...(anchors && { anchors }),
     };
   });
 };
@@ -349,6 +385,10 @@ const formatRun = (label, run) => {
     lines.push(`  빠진 수: ${text}`);
     for (const detail of details) lines.push(`    ${detail}`);
     lines.push(`  최종 ${c.final}${c.final !== s.shownByServer || c.check ? `  (검산 차이: 서버 ${s.shownByServer}, 필터 입력 차이 ${c.check})` : ''}`);
+    if (s.anchors) {
+      lines.push(`  기준작 후보 ${s.anchors.length}개 (유사도 순, 남는 후보 = 모든 필터·후보 한도 뒤):`);
+      s.anchors.forEach((a, i) => lines.push(`    ${i + 1}. 유사작 ${a.results} → 제목·19세 등 필터 후 ${a.afterFilters} → 남는 후보 ${a.left}${a.chosen ? '  ← 선택' : ''}`));
+    }
   }
   return lines.join('\n');
 };
@@ -380,6 +420,7 @@ const runOnce = async ({ userId, homeCopy, exploreCopy, storySimilarLimit, deps,
   const homeShown = new Set(rows.flatMap((row) => row.items.map((item) => String(item.contentId))));
 
   const tracer = createTracer();
+  let storyAnchors = null;
   const ages = wrapAges(deps.ages || require('../services/ageRatingPolicy'), tracer);
   const explore = wrapExploreRepository(deps.exploreRepository, tracer);
   const service = createExploreService({
@@ -397,6 +438,9 @@ const runOnce = async ({ userId, homeCopy, exploreCopy, storySimilarLimit, deps,
     ages,
     ...(deps.similarityActive && { similarityActive: deps.similarityActive }),
     warn: () => {},
+    // The same user, the same anchor between runs: the first anchor that fills the section.
+    random: () => 0,
+    trace: (event, details) => { if (event === 'story_anchors') storyAnchors = details; },
   });
   const view = await service.getExploreView({ userId: String(userId) });
   tracer.flush();
@@ -408,7 +452,7 @@ const runOnce = async ({ userId, homeCopy, exploreCopy, storySimilarLimit, deps,
       rowCounts: rows.map((row) => row.items.length),
       shown: homeShown.size,
     },
-    sections: summarize({ view, tracer, homeShown, user: deps.userSets, candidateLimit: exploreCopy.candidateLimit, displayLimit: exploreCopy.displayLimit }),
+    sections: summarize({ view, tracer, homeShown, user: deps.userSets, candidateLimit: exploreCopy.candidateLimit, displayLimit: exploreCopy.displayLimit, storyAnchors }),
     meter: { homeCold: { ...meter.counts.homeCold }, homeWarm: { ...meter.counts.homeWarm } },
   };
 };

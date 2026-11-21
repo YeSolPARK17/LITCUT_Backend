@@ -175,4 +175,13 @@ test('story comparison: RECORD_STORY read 30 vs 100 for the same user, counts ad
     }
   }
   assert.match(comparison(runs), /섹션별 최종 개수: 이야기 조회 30 → 이야기 조회 100/);
+  // RECORD_STORY: one line per compared anchor, counts only.
+  for (const section of story) {
+    assert.ok(section.anchors?.length >= 1);
+    assert.equal(section.anchors.filter((a) => a.chosen).length, section.status === 'OK' ? 1 : 0);
+    assert.ok(section.anchors.every((a) => a.results >= a.afterFilters && a.left <= 20 && !('contentIds' in a)), 'no IDs kept in the summary');
+  }
+  const text = formatRun(runs[1].label, runs[1]);
+  assert.match(text, /기준작 후보 \d+개/);
+  assert.match(text, /1\. 유사작 \d+ → 제목·19세 등 필터 후 \d+ → 남는 후보 \d+/);
 });

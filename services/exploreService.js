@@ -48,6 +48,9 @@ const MAX_SIMILAR_LIMIT = 50;
 // read leaves that anchor more candidates after the filters. 100 is services/similarByGroup.js MAX_LIMIT.
 const DEFAULT_STORY_SIMILAR_LIMIT = 100;
 const MAX_STORY_SIMILAR_LIMIT = 100;
+// RECORD_STORY anchor choice (2026-11-21): the anchors of the best results, at most this many, are
+// compared after every filter (see chooseStoryAnchor).
+const STORY_ANCHOR_CANDIDATES = 5;
 // Results asked from getSimilarByGroup per content type.
 const SIMILAR_LIMIT = 30;
 // RECORD_PEOPLE asks for the provider maximum: the section is one (anchor, person) group, and a
@@ -202,6 +205,10 @@ const createExploreService = ({
   // DB genre fallback. Stub (SIMILARITY_PROVIDER unset/stub) or a provider not ready: false.
   similarityActive = () => similarByGroup.similarityProviderHealth() === 'available',
   warn = logWarning,
+  // Random source for the RECORD_STORY anchor among those that fill the section; injectable for tests.
+  random = Math.random,
+  // Diagnostics hook (scripts/diagnose_explore.cjs): trace(event, details). No-op in the server.
+  trace = () => {},
 } = {}) => {
   anchorReuseRatio = anchorReuseRatioFrom(anchorReuseRatio, warn);
   storySimilarLimit = storySimilarLimitFrom(storySimilarLimit, warn);
@@ -220,13 +227,12 @@ const createExploreService = ({
   // How many candidates to read when the pool must fill up after the home exclusion.
   const withHomeRoom = (ctx, base, cap) => Math.min(cap, Math.max(base, POOL_SIZE + ctx.homeShown.size));
 
-  // Pool cut, OTT filter and candidate limit over rows already filtered; null when fewer than
-  // MIN_SECTION_ITEMS are left.
-  const pick = async (ctx, rows, knownAvailable) => {
+  // Pool cut, OTT filter (statuses from ott.classify, null without the OTT filter) and candidate
+  // limit over rows already filtered; null when fewer than MIN_SECTION_ITEMS are left.
+  const rank = (ctx, rows, statuses) => {
     const pool = rows.slice(0, POOL_SIZE);
     let items;
     if (ctx.userOtt.applied) {
-      const statuses = await ott.classify(pool, ctx.userOtt, { budget: ctx.budget, knownAvailable });
       const withStatus = pool.map((row) => ({ row, ...statuses.get(String(row.content_id)) }));
       const available = withStatus.filter((item) => item.status === OTT_STATUS.AVAILABLE);
       const unknown = withStatus.filter((item) => item.status === OTT_STATUS.UNKNOWN);
@@ -236,6 +242,22 @@ const createExploreService = ({
     }
     items = items.slice(0, exploreCopy.candidateLimit);
     return items.length >= MIN_SECTION_ITEMS ? items : null;
+  };
+  const classifyPool = (ctx, rows, knownAvailable) => (ctx.userOtt.applied
+    ? ott.classify(rows, ctx.userOtt, { budget: ctx.budget, knownAvailable })
+    : null);
+  const pick = async (ctx, rows, knownAvailable) => rank(ctx, rows, await classifyPool(ctx, rows.slice(0, POOL_SIZE), knownAvailable));
+
+  // The shown items of a section (displayLimit of the candidates), recorded as used.
+  const show = (ctx, items, reasonOf) => {
+    const shown = exploreCopy.selectItems(items);
+    shown.forEach((item) => ctx.used.add(String(item.row.content_id)));
+    return shown.map((item) => ({
+      ...toCardContent(item.row),
+      reason: reasonOf(item.row),
+      ottStatus: item.status,
+      ottNames: item.ottNames || [],
+    }));
   };
 
   // Common filter for every section. rows are card rows in rank order.
@@ -250,15 +272,46 @@ const createExploreService = ({
     let items = await pick(ctx, notOnHome, knownAvailable);
     if (!items && notOnHome.length < filtered.length) items = await pick(ctx, filtered, knownAvailable);
     if (!items) return null;
+    return show(ctx, items, reasonOf);
+  };
 
-    const shown = exploreCopy.selectItems(items);
-    shown.forEach((item) => ctx.used.add(String(item.row.content_id)));
-    return shown.map((item) => ({
-      ...toCardContent(item.row),
-      reason: reasonOf(item.row),
-      ottStatus: item.status,
-      ottNames: item.ottNames || [],
-    }));
+  // RECORD_STORY anchor (2026-11-21). The title names one anchor, so the section shows one anchor's
+  // works. The anchors of the best results (at most STORY_ANCHOR_CANDIDATES, best score first) go
+  // through every filter of finalize together: one card query, one card filter and one OTT lookup for
+  // all of them, then split by anchor. An anchor whose candidates fill the display limit is preferred
+  // (one of them at random, so the same user does not always get the same anchor); without one, the
+  // anchor with the most candidates left (ties: the better score). null when none has
+  // MIN_SECTION_ITEMS.
+  const chooseStoryAnchor = async (ctx, results) => {
+    const anchorIds = [...new Set(results.map((row) => String(row.anchorContentId)))].slice(0, STORY_ANCHOR_CANDIDATES);
+    const rowsOf = new Map(anchorIds.map((id) => [id, results.filter((row) => String(row.anchorContentId) === id)]));
+    const ordered = anchorIds.flatMap((id) => rowsOf.get(id));
+    const anchorOf = new Map(ordered.map((row) => [String(row.contentId), String(row.anchorContentId)]));
+    const cards = await repository.getCardsByIds(ordered.map((row) => row.contentId));
+    const filtered = await ctx.cardFilter.apply(uniqueRows(cards)
+      .filter((row) => !ctx.excluded.has(String(row.content_id)) && !ctx.used.has(String(row.content_id))));
+    const byAnchor = anchorIds.map((id) => filtered.filter((row) => anchorOf.get(String(row.content_id)) === id));
+    const notOnHome = (rows) => rows.filter((row) => !ctx.homeShown.has(String(row.content_id)));
+    // Every pool finalize could look at, for one OTT lookup.
+    const statuses = await classifyPool(ctx, uniqueRows(byAnchor.flatMap((rows) => [...notOnHome(rows).slice(0, POOL_SIZE), ...rows.slice(0, POOL_SIZE)])));
+    const evaluated = anchorIds.map((id, index) => {
+      const rows = byAnchor[index];
+      const homeless = notOnHome(rows);
+      const items = rank(ctx, homeless, statuses) || (homeless.length < rows.length ? rank(ctx, rows, statuses) : null);
+      return { id, index, rows: rowsOf.get(id), items, left: items ? items.length : 0 };
+    });
+    const filling = evaluated.filter((entry) => entry.left >= exploreCopy.displayLimit);
+    const chosen = filling.length
+      ? filling[Math.min(filling.length - 1, Math.floor(random() * filling.length))]
+      : evaluated.filter((entry) => entry.items).sort((a, b) => b.left - a.left || a.index - b.index)[0] || null;
+    trace('story_anchors', {
+      anchors: evaluated.map((entry) => ({
+        results: entry.rows.length, afterFilters: byAnchor[entry.index].length, left: entry.left,
+        contentIds: entry.rows.map((row) => String(row.contentId)),
+      })),
+      chosenIndex: chosen ? chosen.index : null,
+    });
+    return chosen;
   };
 
   const onboardingBlocked = (ctx) => {
@@ -498,11 +551,20 @@ const createExploreService = ({
     const titleGenreName = group === 'GENRE' ? titleGenre(results[0].reasonDetail?.genreNames)?.trim() : null;
     const sharesTitleGenre = (row) => !titleGenreName
       || (row.reasonDetail?.genreNames || []).some((name) => typeof name === 'string' && name.trim() === titleGenreName);
-    const groups = group === 'PEOPLE'
-      ? peopleGroups(results).slice(0, MAX_PEOPLE_GROUPS)
-      : [results.filter((row) => row.anchorContentId === results[0].anchorContentId && sharesTitleGenre(row))];
     let top;
     let items = null;
+    if (group === 'STORY') {
+      const chosen = await chooseStoryAnchor(ctx, results);
+      if (chosen) {
+        const detailById = new Map(chosen.rows.map((row) => [String(row.contentId), row.reasonDetail]));
+        items = show(ctx, chosen.items, (row) => similarReason.STORY(detailById.get(String(row.content_id))));
+        [top] = chosen.rows;
+      }
+    }
+    const groups = group === 'STORY' ? []
+      : group === 'PEOPLE'
+        ? peopleGroups(results).slice(0, MAX_PEOPLE_GROUPS)
+        : [results.filter((row) => row.anchorContentId === results[0].anchorContentId && sharesTitleGenre(row))];
     for (const chosen of groups) {
       // getSimilarByGroup returns numeric IDs; DB rows may carry them as strings.
       const detailById = new Map(chosen.map((row) => [String(row.contentId), row.reasonDetail]));

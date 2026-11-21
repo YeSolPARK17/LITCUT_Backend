@@ -1073,3 +1073,54 @@ test('EXPLORE_STORY_SIMILAR_LIMIT: 1..100 is used for RECORD_STORY (grown by the
     assert.ok(warnings.includes('explore_story_similar_limit_invalid'), bad);
   }
 });
+
+// 2026-11-21: RECORD_STORY compares the anchors of the best results after every filter.
+const storyWorld = ({ anchors, recorded = [] }) => {
+  // anchors: [{ id, works: [contentId...], score }] in the provider's score order.
+  const contents = anchors.flatMap((a) => [card(a.id, 'DRAMA', { title: `기준${a.id}` }), ...a.works.map((id) => card(id, 'DRAMA', { genre_ids: [6] }))]);
+  const world = makeWorld({ contents, recorded: [...anchors.map((a) => a.id), ...recorded], onboarding: completed({ genreIds: [], ottIds: [] }) });
+  const rows = anchors.flatMap((a) => a.works.map((id, i) => ({ contentId: String(id), score: a.score - i / 1000, anchorContentId: String(a.id), anchorTitle: `기준${a.id}`, reasonDetail: { keywords: ['복수'] } })));
+  const calls = { cards: 0 };
+  const getCardsByIds = world.repository.getCardsByIds;
+  world.repository.getCardsByIds = async (ids) => { calls.cards += 1; return getCardsByIds(ids); };
+  const provider = { async getSimilarByGroup(args) { return args.group === 'STORY' && args.contentType === 'DRAMA' ? rows.filter((r) => !args.excludeContentIds.map(String).includes(r.contentId)) : []; } };
+  return { world, calls, provider };
+};
+const storyOf = async ({ world, provider }, overrides = {}) => {
+  const traces = [];
+  const shipped = require('../services/recommendationCopy').createRecommendationCopy(require('../config/recommendationCopy.json'), { rotation: false });
+  const view = await service(world, { copy: shipped, getSimilarByGroup: createSimilarByGroup(provider, { warn: () => {} }), trace: (event, details) => traces.push({ event, ...details }), ...overrides }).getExploreView({ userId: '7' });
+  return { section: sectionOf(view, 'RECORD_STORY'), trace: traces.find((t) => t.event === 'story_anchors') };
+};
+const range = (from, n) => Array.from({ length: n }, (_, i) => from + i);
+
+test('RECORD_STORY: the top anchor leaves 4 after the filters, the next one fills 10 -> the next one, its title', async () => {
+  const w = storyWorld({ anchors: [{ id: 1, works: range(100, 8), score: 0.9 }, { id: 2, works: range(200, 15), score: 0.8 }], recorded: range(100, 4) });
+  const { section, trace } = await storyOf(w);
+  assert.equal(section.status, 'OK');
+  assert.deepEqual(section.anchor, { contentId: 2, title: '기준2' });
+  assert.equal(section.items.length, 10);
+  assert.ok(section.items.every((i) => i.contentId >= 200));
+  assert.deepEqual(trace.anchors.map((a) => a.left), [4, 15]);
+  assert.equal(trace.chosenIndex, 1);
+  assert.equal(w.calls.cards, 1, 'one card query for every anchor');
+});
+
+test('RECORD_STORY: several anchors fill the section -> one of them at random; none fills -> the most left (ties: better score)', async () => {
+  const anchors = [{ id: 1, works: range(100, 12), score: 0.9 }, { id: 2, works: range(200, 12), score: 0.8 }, { id: 3, works: range(300, 5), score: 0.7 }];
+  assert.equal((await storyOf(storyWorld({ anchors }), { random: () => 0 })).section.anchor.contentId, 1);
+  assert.equal((await storyOf(storyWorld({ anchors }), { random: () => 0.99 })).section.anchor.contentId, 2);
+
+  const short = [{ id: 1, works: range(100, 4), score: 0.9 }, { id: 2, works: range(200, 7), score: 0.8 }, { id: 3, works: range(300, 7), score: 0.7 }];
+  const { section } = await storyOf(storyWorld({ anchors: short }), { random: () => 0.99 });
+  assert.deepEqual([section.anchor.contentId, section.items.length], [2, 7], '7 left beats 4; tie 7/7 keeps the better score');
+});
+
+test('RECORD_STORY: only the anchors of the best results (5) are compared; none with 3 left -> INSUFFICIENT', async () => {
+  const anchors = [1, 2, 3, 4, 5].map((id) => ({ id, works: range(id * 100, 2), score: 1 - id / 10 }));
+  anchors.push({ id: 6, works: range(600, 15), score: 0.1 });
+  const { section, trace } = await storyOf(storyWorld({ anchors }));
+  assert.equal(section.status, 'INSUFFICIENT');
+  assert.equal(trace.anchors.length, 5);
+  assert.equal(trace.chosenIndex, null);
+});
