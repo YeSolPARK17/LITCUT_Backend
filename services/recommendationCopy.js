@@ -50,11 +50,23 @@ const render = (template, vars) => template.replace(PLACEHOLDER_PATTERN, (match,
 // the candidate items at random. With rotation off: the first title and the first displayLimit items.
 const ROTATIONS = ['random', 'off'];
 
+// candidateLimit/displayLimit at the top apply to every scope; scopeLimits.<scope> overrides both for
+// one scope (2026-11-21: explore computes 20 and shows 10, home stays 10/5).
+const readLimits = (value, where) => {
+  const candidateLimit = positiveInteger(value?.candidateLimit, `${where}candidateLimit`);
+  const displayLimit = positiveInteger(value?.displayLimit, `${where}displayLimit`);
+  if (displayLimit > candidateLimit) throw new Error(`recommendationCopy: ${where}displayLimit must not exceed candidateLimit`);
+  return { candidateLimit, displayLimit };
+};
+
 const createRecommendationCopy = (config = defaultConfig, { rotation = config?.titleRotation !== 'off', random = Math.random } = {}) => {
   const ids = new Set();
-  const candidateLimit = positiveInteger(config?.candidateLimit, 'candidateLimit');
-  const displayLimit = positiveInteger(config?.displayLimit, 'displayLimit');
-  if (displayLimit > candidateLimit) throw new Error('recommendationCopy: displayLimit must not exceed candidateLimit');
+  const { candidateLimit, displayLimit } = readLimits(config, '');
+  const scopeLimits = {};
+  for (const [scope, value] of Object.entries(config?.scopeLimits || {})) {
+    if (!SCOPES.includes(scope)) throw new Error(`recommendationCopy: scopeLimits.${scope} is not a scope`);
+    scopeLimits[scope] = readLimits(value, `scopeLimits.${scope}.`);
+  }
   if (config.titleRotation !== undefined && !ROTATIONS.includes(config.titleRotation)) {
     throw new Error(`recommendationCopy: titleRotation must be one of ${ROTATIONS.join(', ')}`);
   }
@@ -88,23 +100,28 @@ const createRecommendationCopy = (config = defaultConfig, { rotation = config?.t
 
   // Which of the computed candidates (at most candidateLimit) are shown: displayLimit of them at
   // random, in their original order; all of them when there are no more than displayLimit.
-  const selectItems = (candidates) => {
-    if (!rotation || candidates.length <= displayLimit) return candidates.slice(0, displayLimit);
+  const selectorFor = (limit) => (candidates) => {
+    if (!rotation || candidates.length <= limit) return candidates.slice(0, limit);
     const indexes = candidates.map((_, index) => index);
-    for (let i = 0; i < displayLimit; i += 1) {
+    for (let i = 0; i < limit; i += 1) {
       const j = i + pickIndex(indexes.length - i);
       [indexes[i], indexes[j]] = [indexes[j], indexes[i]];
     }
-    return indexes.slice(0, displayLimit).sort((a, b) => a - b).map((index) => candidates[index]);
+    return indexes.slice(0, limit).sort((a, b) => a - b).map((index) => candidates[index]);
   };
 
-  const copy = { title, selectItems, candidateLimit, displayLimit };
-  // The same interface for one request: titles leave out the titleIds the app sent as prevTitleIds.
-  copy.forRequest = ({ excludeTitleIds = [] } = {}) => {
-    const excluded = new Set(excludeTitleIds);
-    return { ...copy, title: (scope, key, vars, options = {}) => title(scope, key, vars, { ...options, excludeTitleIds: excluded }) };
+  const withLimits = (base, limits) => {
+    const copy = { ...base, ...limits, selectItems: selectorFor(limits.displayLimit) };
+    // The same interface for one request: titles leave out the titleIds the app sent as prevTitleIds.
+    copy.forRequest = ({ excludeTitleIds = [] } = {}) => {
+      const excluded = new Set(excludeTitleIds);
+      return { ...copy, title: (scope, key, vars, options = {}) => title(scope, key, vars, { ...options, excludeTitleIds: excluded }) };
+    };
+    // The limits of one scope (scopeLimits.<scope>, else the top-level ones).
+    copy.forScope = (scope) => withLimits(copy, scopeLimits[scope] || { candidateLimit, displayLimit });
+    return copy;
   };
-  return copy;
+  return withLimits({ title }, { candidateLimit, displayLimit });
 };
 
 module.exports = {

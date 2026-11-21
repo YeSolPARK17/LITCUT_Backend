@@ -186,6 +186,9 @@ const createExploreService = ({
   warn = logWarning,
 } = {}) => {
   anchorReuseRatio = anchorReuseRatioFrom(anchorReuseRatio, warn);
+  // Explore's own item limits (config/recommendationCopy.json scopeLimits.explore; home keeps the
+  // top-level ones).
+  const exploreCopy = copy.forScope ? copy.forScope('explore') : copy;
   const filter = createRecommendationFilter({ repository, facts, ...(ages && { ages }) });
   const discoverCards = createDiscoverCards({ repository, discover, cache, facts });
 
@@ -215,10 +218,10 @@ const createExploreService = ({
     // Avoid repeating home only when enough is left.
     const notOnHome = items.filter((item) => !ctx.homeShown.has(String(item.row.content_id)));
     if (notOnHome.length >= MIN_SECTION_ITEMS) items = notOnHome;
-    items = items.slice(0, copy.candidateLimit);
+    items = items.slice(0, exploreCopy.candidateLimit);
     if (items.length < MIN_SECTION_ITEMS) return null;
 
-    const shown = copy.selectItems(items);
+    const shown = exploreCopy.selectItems(items);
     shown.forEach((item) => ctx.used.add(String(item.row.content_id)));
     return shown.map((item) => ({
       ...toCardContent(item.row),
@@ -567,7 +570,7 @@ const createExploreService = ({
     const userOtt = await settle('user_otts', () => ott.resolveUserOtts(onboarding.ottIds), () => ({ applied: false, ottIds: [], names: [], tmdbProviderIds: [], mapping: null }));
 
     // Titles and shown items rotate per request (config/recommendationCopy.json titleRotation).
-    const userCopy = copy.forRequest ? copy.forRequest({ excludeTitleIds }) : copy;
+    const userCopy = exploreCopy.forRequest ? exploreCopy.forRequest({ excludeTitleIds }) : exploreCopy;
     const ctx = {
       cardFilter: await filter.forUser(onboarding, { userId }),
       userId,

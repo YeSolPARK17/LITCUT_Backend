@@ -10,7 +10,7 @@
 
 | 항목 | 내용 | 근거 |
 |---|---|---|
-| 후보 수 → 표시 수 | 줄마다 후보를 최대 **10개**(`candidateLimit`) 계산하고, 요청마다 그중 **5개**(`displayLimit`)를 무작위로 고른다. 순서는 원래 순서를 유지한다. 후보가 5개 이하면 전부 보여 준다 | `config/recommendationCopy.json:3-5`, `services/recommendationCopy.js:86-97`, `services/homeRows.js:40` |
+| 후보 수 → 표시 수 | 줄마다 후보를 최대 **10개**(`candidateLimit`) 계산하고, 요청마다 그중 **5개**(`displayLimit`)를 무작위로 고른다. 순서는 원래 순서를 유지한다. 후보가 5개 이하면 전부 보여 준다. 추천 탭은 `scopeLimits.explore`로 후보 20개·표시 10개(2026-11-21) | `config/recommendationCopy.json:3-5`, `services/recommendationCopy.js:86-97`, `services/homeRows.js:40` |
 | 문구 로테이션 | 줄마다 문구 후보 4개 중 요청마다 하나를 무작위로 고른다(`titleRotation: random`). `prevTitleIds`로 직전 문구를 보내면 다른 후보가 있을 때 그 문구는 피한다 | `config/recommendationCopy.json:3, 6-106`, `services/homeRows.js:183`, `controllers/contentController.js:679` |
 | 실패 처리 | 한 줄이 실패하면 그 줄만 `ERROR`이고 나머지는 정상으로 나온다. 5줄 생성 전체가 실패하면 `rows: []` | `services/homeRows.js:192-195, 218-221`, `services/homeService.js:246-247` |
 | 대체 채우기 | **없다.** 조건이 안 맞거나 후보가 모자란 줄은 `EMPTY` / `ONBOARDING_REQUIRED` / `ERROR`로 오고, 앱은 숨긴다. OK인 줄이 하나도 없을 때만 앱이 "아직 추천할 작품이 없어요"를 보여 준다 | `services/homeRows.js:118, 128, 152` |

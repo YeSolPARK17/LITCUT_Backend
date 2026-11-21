@@ -111,6 +111,20 @@ const service = (world, overrides = {}) => createExploreService({ copy: fixedCop
 
 const sectionOf = (view, key) => view.sections.find((s) => s.key === key);
 
+test('explore uses its own limits (scopeLimits.explore 20/10): up to 10 items per section, 20 computed', async () => {
+  const contents = Array.from({ length: 30 }, (_, i) => card(301 + i, 'DRAMA', { genre_ids: [6] }));
+  const world = makeWorld({ contents, onboarding: completed({ ottIds: [] }) });
+  const shipped = require('../services/recommendationCopy').createRecommendationCopy(require('../config/recommendationCopy.json'), { rotation: false });
+  const items = sectionOf(await service(world, { copy: shipped }).getExploreView({ userId: '7' }), 'ONBOARDING_GENRE').items;
+  assert.deepEqual(items.map((i) => i.contentId), Array.from({ length: 10 }, (_, i) => 301 + i));
+
+  const random = require('../services/recommendationCopy').createRecommendationCopy(require('../config/recommendationCopy.json'), { random: () => 0.999 });
+  const picked = sectionOf(await service(world, { copy: random }).getExploreView({ userId: '7' }), 'ONBOARDING_GENRE').items.map((i) => i.contentId);
+  assert.equal(picked.length, 10);
+  assert.ok(picked.some((id) => id > 310), 'the 10 shown are drawn from the 20 computed');
+  assert.ok(picked.every((id) => id <= 320), 'never beyond the 20 computed');
+});
+
 test('no records: header from onboarding OTTs, record sections RECORD_REQUIRED with the message', async () => {
   const contents = [21, 22, 23].map((id) => card(id, 'DRAMA', { genre_ids: [6] }));
   const world = makeWorld({ contents, contentOtt: { 21: ['1'], 22: ['1'], 23: ['1'] } });

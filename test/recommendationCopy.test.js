@@ -71,6 +71,24 @@ test('broken config is rejected at load time', () => {
   assert.equal(createRecommendationCopy(minimalConfig()).title('home', 'POPULAR').titleId, 'p.1');
 });
 
+test('scopeLimits: explore computes 20 and shows 10, home keeps 10/5; bad scope limits are rejected', () => {
+  assert.deepEqual([copy.candidateLimit, copy.displayLimit], [10, 5], 'home: the top-level limits');
+  const explore = copy.forScope('explore');
+  assert.deepEqual([explore.candidateLimit, explore.displayLimit], [20, 10]);
+  assert.equal(explore.selectItems([...Array(20).keys()]).length, 10);
+  assert.deepEqual(explore.selectItems([1, 2, 3]), [1, 2, 3], 'fewer than displayLimit: all of them');
+  const request = explore.forRequest({ excludeTitleIds: [] });
+  assert.equal(request.displayLimit, 10, 'per-request copy keeps the scope limits');
+  assert.equal(request.selectItems([...Array(20).keys()]).length, 10);
+  const home = copy.forScope('home');
+  assert.deepEqual([home.candidateLimit, home.displayLimit], [10, 5], 'no scopeLimits.home: top-level values');
+  assert.equal(createRecommendationCopy(minimalConfig()).forScope('explore').displayLimit, 10, 'no scopeLimits at all');
+
+  assert.throws(() => createRecommendationCopy(minimalConfig({ scopeLimits: { explore: { candidateLimit: 5, displayLimit: 10 } } })), /scopeLimits\.explore\.displayLimit must not exceed/);
+  assert.throws(() => createRecommendationCopy(minimalConfig({ scopeLimits: { explore: { candidateLimit: 20 } } })), /scopeLimits\.explore\.displayLimit must be a positive integer/);
+  assert.throws(() => createRecommendationCopy(minimalConfig({ scopeLimits: { chat: { candidateLimit: 5, displayLimit: 5 } } })), /scopeLimits\.chat is not a scope/);
+});
+
 test('getRecordedContentIds unions status, overall review, episode and scene records', async () => {
   const calls = [];
   const repository = createHomeRepository({
