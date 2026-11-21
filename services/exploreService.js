@@ -41,7 +41,13 @@ const POOL_SIZE = 20;
 // Candidate reads grow by the number of works home showed (they are left out before the pool cut, so
 // the pool can still fill up), up to these caps. No extra query: the same queries read more rows.
 const MAX_DB_CANDIDATES = 100;
-const MAX_SIMILAR_LIMIT = 50; // services/similarByGroup.js MAX_LIMIT
+// RECORD_GENRE results per content type, at most (grown by the home count from SIMILAR_LIMIT).
+const MAX_SIMILAR_LIMIT = 50;
+// RECORD_STORY results per content type (2026-11-21): EXPLORE_STORY_SIMILAR_LIMIT, an integer 1..100,
+// default 100. The results span every allowed anchor and the section uses one anchor's, so a larger
+// read leaves that anchor more candidates after the filters. 100 is services/similarByGroup.js MAX_LIMIT.
+const DEFAULT_STORY_SIMILAR_LIMIT = 100;
+const MAX_STORY_SIMILAR_LIMIT = 100;
 // Results asked from getSimilarByGroup per content type.
 const SIMILAR_LIMIT = 30;
 // RECORD_PEOPLE asks for the provider maximum: the section is one (anchor, person) group, and a
@@ -56,6 +62,13 @@ const MAX_PEOPLE_GROUPS = 3;
 // common STORY keyword problem is fixed; it compares the top scores of two calls, so the value is
 // to be set from a trial. An invalid value keeps it off, with a warning.
 const ANCHOR_REUSE_SECTIONS = new Set(['RECORD_STORY']);
+const storySimilarLimitFrom = (value, warn) => {
+  if (value === undefined || value === null || String(value).trim() === '') return DEFAULT_STORY_SIMILAR_LIMIT;
+  const limit = Number(value);
+  if (Number.isInteger(limit) && limit >= 1 && limit <= MAX_STORY_SIMILAR_LIMIT) return limit;
+  warn('explore_story_similar_limit_invalid', { fallback: DEFAULT_STORY_SIMILAR_LIMIT });
+  return DEFAULT_STORY_SIMILAR_LIMIT;
+};
 const anchorReuseRatioFrom = (value, warn) => {
   if (value === undefined || value === null || String(value).trim() === '') return null;
   const ratio = Number(value);
@@ -184,12 +197,14 @@ const createExploreService = ({
   // Provider phase per record section (getSimilarByGroup calls, including the retry).
   similarityTimeoutMs = SIMILARITY_SECTION_TIMEOUT_MS,
   anchorReuseRatio = process.env.EXPLORE_ANCHOR_REUSE_RATIO,
+  storySimilarLimit = process.env.EXPLORE_STORY_SIMILAR_LIMIT,
   // true while the real similarity provider (TF-IDF) answers; then RECORD_GENRE never uses the
   // DB genre fallback. Stub (SIMILARITY_PROVIDER unset/stub) or a provider not ready: false.
   similarityActive = () => similarByGroup.similarityProviderHealth() === 'available',
   warn = logWarning,
 } = {}) => {
   anchorReuseRatio = anchorReuseRatioFrom(anchorReuseRatio, warn);
+  storySimilarLimit = storySimilarLimitFrom(storySimilarLimit, warn);
   // Explore's own item limits (config/recommendationCopy.json scopeLimits.explore; home keeps the
   // top-level ones).
   const exploreCopy = copy.forScope ? copy.forScope('explore') : copy;
@@ -448,7 +463,9 @@ const createExploreService = ({
         userId: ctx.userId,
         contentType,
         group,
-        limit: group === 'PEOPLE' ? PEOPLE_LIMIT : withHomeRoom(ctx, SIMILAR_LIMIT, MAX_SIMILAR_LIMIT),
+        limit: group === 'PEOPLE' ? PEOPLE_LIMIT
+          : group === 'STORY' ? withHomeRoom(ctx, storySimilarLimit, MAX_STORY_SIMILAR_LIMIT)
+            : withHomeRoom(ctx, SIMILAR_LIMIT, MAX_SIMILAR_LIMIT),
         excludeContentIds: [...ctx.excluded, ...ctx.used],
         excludeAnchorContentIds,
       })));

@@ -97,7 +97,8 @@ const world = () => {
 
 test('diagnose: before/after runs, every section adds up and matches what the service served', async () => {
   const { deps } = world();
-  const runs = await diagnose({ userId: '7', deps });
+  const [before, after] = await diagnose({ userId: '7', deps, compare: 'home' });
+  const runs = { before, after };
   assert.deepEqual(runs.before.home.rowCounts.slice(0, 3), [5, 5, 5], 'old home limits: 5 per row');
   assert.deepEqual(runs.after.home.rowCounts.slice(0, 3), [10, 10, 10], 'new home limits: 10 per row');
   assert.ok(runs.after.home.shown > runs.before.home.shown);
@@ -127,8 +128,8 @@ test('diagnose: before/after runs, every section adds up and matches what the se
 
 test('report: counts only, no titles, nicknames or person names', async () => {
   const { deps } = world();
-  const runs = await diagnose({ userId: '7', deps });
-  const text = [formatRun('전', runs.before), formatRun('후', runs.after), comparison(runs)].join('\n');
+  const runs = await diagnose({ userId: '7', deps, compare: 'home' });
+  const text = [...runs.map((run) => formatRun(run.label, run)), comparison(runs)].join('\n');
   for (const secret of ['비밀작품', '기록작', '비밀닉네임', '비밀배우', '없는작품', '복수']) assert.ok(!text.includes(secret), secret);
   assert.match(text, /처음 후보 \d+/);
   assert.match(text, /홈에서 보여준 작품 \d+ \| 앞 섹션에서 보여준 작품 \d+ \| 기록함 \d+ \| 관심 없음 \d+ \| 19세 \d+ \| 정보 없음 \d+ \| 기타 \d+/);
@@ -153,7 +154,25 @@ test('read-only guard: anything but SELECT is refused before it reaches the DB; 
   await assert.rejects(connection.execute('UPDATE content SET title = 1'), (e) => e.code === 'READ_ONLY_GUARD');
   assert.equal(sent.length, 2, 'only the two SELECTs reached the DB');
 
-  assert.deepEqual(parseArgs(['--user=42']), { userId: '42', json: false });
-  assert.deepEqual(parseArgs(['--user=42', '--json']), { userId: '42', json: true });
-  for (const bad of [[], ['--user='], ['--user=abc'], ['--user=0'], ['--user=1;DROP']]) assert.throws(() => parseArgs(bad));
+  assert.deepEqual(parseArgs(['--user=42']), { userId: '42', json: false, compare: 'story', storyLimits: [30, 100] });
+  assert.deepEqual(parseArgs(['--user=42', '--json', '--story-limits=30,50,100']), { userId: '42', json: true, compare: 'story', storyLimits: [30, 50, 100] });
+  assert.equal(parseArgs(['--user=42', '--compare=home']).compare, 'home');
+  for (const bad of [[], ['--user='], ['--user=abc'], ['--user=0'], ['--user=1;DROP'], ['--user=1', '--compare=x'], ['--user=1', '--story-limits=0'], ['--user=1', '--story-limits=101'], ['--user=1', '--story-limits=a']]) assert.throws(() => parseArgs(bad), JSON.stringify(bad));
+});
+
+test('story comparison: RECORD_STORY read 30 vs 100 for the same user, counts add up in both runs', async () => {
+  const { deps } = world();
+  const runs = await diagnose({ userId: '7', deps });
+  assert.deepEqual(runs.map((run) => run.label), ['이야기 조회 30', '이야기 조회 100']);
+  const story = runs.map((run) => run.sections.find((s) => s.key === 'RECORD_STORY'));
+  assert.ok(story[0].similarLimit >= 30 && story[1].similarLimit === 100, 'the effective read is reported');
+  for (const run of runs) {
+    for (const section of run.sections) {
+      if (!section.attempts) continue;
+      const c = section.counts;
+      assert.equal(c.initial, DROP_KEYS.reduce((sum, key) => sum + c[key], 0) + c.final, `${run.label} ${section.key}`);
+      assert.equal(c.final, section.shownByServer);
+    }
+  }
+  assert.match(comparison(runs), /섹션별 최종 개수: 이야기 조회 30 → 이야기 조회 100/);
 });

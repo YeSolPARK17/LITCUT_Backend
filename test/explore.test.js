@@ -232,7 +232,7 @@ test('record sections use getSimilarByGroup: one anchor per section, distinct an
   const storyCall = calls.find((c) => c.group === 'STORY' && c.contentType === 'DRAMA');
   assert.deepEqual(storyCall.excludeAnchorContentIds, ['1']);
   assert.ok(['1', '2', '51', '52', '53'].every((id) => storyCall.excludeContentIds.includes(id)), 'recorded and shown contents are excluded');
-  assert.equal(storyCall.limit, 30);
+  assert.equal(storyCall.limit, 100, 'RECORD_STORY: EXPLORE_STORY_SIMILAR_LIMIT, default 100');
 });
 
 test('stub getSimilarByGroup returns [] -> record sections EMPTY for users with records', async () => {
@@ -675,7 +675,7 @@ const peopleSection = async (rows, { tving, calls } = {}) => {
   return view.sections.find((s) => s.key === 'RECORD_PEOPLE');
 };
 
-test('RECORD_PEOPLE: a group of 3+ below a smaller top group is used; PEOPLE asks for 50, other groups 30', async () => {
+test('RECORD_PEOPLE: a group of 3+ below a smaller top group is used; PEOPLE asks for 50, GENRE 30, STORY 100', async () => {
   const calls = [];
   const people = await peopleSection([
     person(101, 0.9, 1, 'p1', '류승룡'), // top result, alone
@@ -687,7 +687,8 @@ test('RECORD_PEOPLE: a group of 3+ below a smaller top group is used; PEOPLE ask
   assert.deepEqual(people.anchor, { contentId: 2, title: '시그널' });
   assert.deepEqual(people.items.map((i) => [i.contentId, i.reason]), [[102, '조진웅 출연'], [104, '조진웅 출연'], [105, '조진웅 출연']]);
   assert.deepEqual([...new Set(calls.filter((c) => c.group === 'PEOPLE').map((c) => c.limit))], [50]);
-  assert.deepEqual([...new Set(calls.filter((c) => c.group !== 'PEOPLE').map((c) => c.limit))], [30]);
+  assert.deepEqual([...new Set(calls.filter((c) => c.group === 'GENRE').map((c) => c.limit))], [30]);
+  assert.deepEqual([...new Set(calls.filter((c) => c.group === 'STORY').map((c) => c.limit))], [100]);
 });
 
 test('RECORD_PEOPLE: highest score sum wins (ties: the better first result); no group of 3 -> INSUFFICIENT', async () => {
@@ -1040,7 +1041,7 @@ test('home exclusion: when fewer than 3 are left without the home works, the hom
   assert.deepEqual(items.map((i) => i.contentId), [501, 502, 503, 504, 505, 506]);
 });
 
-test('reads grow with the home count up to the caps: similar 30 -> at most 50, DB at most 100', async () => {
+test('reads grow with the home count up to the caps: GENRE 30 -> at most 50, STORY stays at its 100, DB at most 100', async () => {
   const calls = [];
   const world = makeWorld({ recorded: [1], onboarding: completed({ genreIds: [6], ottIds: [], preferredContentType: 'DRAMA' }) });
   const limits = [];
@@ -1049,6 +1050,26 @@ test('reads grow with the home count up to the caps: similar 30 -> at most 50, D
   const onHome = Array.from({ length: 120 }, (_, i) => String(9000 + i));
   await service(world, { getHomeShownIds: () => onHome, getSimilarByGroup: async (args) => { calls.push(args); return []; } }).getExploreView({ userId: '7' });
   assert.deepEqual(limits, [100]);
-  assert.deepEqual([...new Set(calls.filter((c) => c.group !== 'PEOPLE').map((c) => c.limit))], [50]);
+  assert.deepEqual([...new Set(calls.filter((c) => c.group === 'GENRE').map((c) => c.limit))], [50]);
+  assert.deepEqual([...new Set(calls.filter((c) => c.group === 'STORY').map((c) => c.limit))], [100]);
   assert.deepEqual([...new Set(calls.filter((c) => c.group === 'PEOPLE').map((c) => c.limit))], [50]);
+});
+
+test('EXPLORE_STORY_SIMILAR_LIMIT: 1..100 is used for RECORD_STORY (grown by the home count); anything else falls back to 100 with a warning', async () => {
+  const run = async (value, homeShown = []) => {
+    const calls = [];
+    const warnings = [];
+    const world = makeWorld({ recorded: [1], onboarding: completed({ genreIds: [] }) });
+    await service(world, { storySimilarLimit: value, warn: (event) => warnings.push(event), getHomeShownIds: () => homeShown,
+      getSimilarByGroup: async (args) => { calls.push(args); return []; } }).getExploreView({ userId: '7' });
+    return { limits: [...new Set(calls.filter((c) => c.group === 'STORY').map((c) => c.limit))], warnings };
+  };
+  assert.deepEqual((await run('30')).limits, [30]);
+  assert.deepEqual((await run(undefined)).limits, [100]);
+  assert.deepEqual((await run('30', Array.from({ length: 25 }, (_, i) => String(9000 + i)))).limits, [45], '20 + 25 home works');
+  for (const bad of ['0', '101', '1.5', 'abc']) {
+    const { limits, warnings } = await run(bad);
+    assert.deepEqual(limits, [100], bad);
+    assert.ok(warnings.includes('explore_story_similar_limit_invalid'), bad);
+  }
 });

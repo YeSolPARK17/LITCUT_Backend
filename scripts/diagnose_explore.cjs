@@ -1,16 +1,20 @@
 // Read-only diagnosis of the explore tab (GET /api/recommendations/explore) for one user: where each
 // section's candidates are lost, before and after the home rows went from 10/5 to 20/10.
 //
-// Usage (repository root, on the server): node scripts/diagnose_explore.cjs --user=<id> [--json]
+// Usage (repository root, on the server):
+//   node scripts/diagnose_explore.cjs --user=<id>                           RECORD_STORY read 30 vs 100 (default)
+//   node scripts/diagnose_explore.cjs --user=<id> --story-limits=30,50,100  any RECORD_STORY reads (1..100)
+//   node scripts/diagnose_explore.cjs --user=<id> --compare=home            home rows 10/5 vs 20/10
+//   add --json for JSON
 //
 // - DB: read only. Every statement through config/db must be a SELECT (anything else is refused
 //   before it reaches MySQL) and each connection is set to READ ONLY. The two writes on this path
 //   (TMDB works upserted into content, OTT links into content_ott) are replaced by no-ops, so TMDB
 //   works not yet in the DB count as "정보 없음" here (the server would store them).
 // - Prints counts only: no titles, no content IDs, no user data.
-// - Home is built first in the same process (as the app opens home before explore), once with the old
-//   home limits (10 computed / 5 shown) and once with the new ones (20 / 10). Explore uses the shipped
-//   explore limits both times. Item rotation is off so the two runs are comparable.
+// - Home is built first in the same process (as the app opens home before explore). Each run differs
+//   in one setting only: the RECORD_STORY read (EXPLORE_STORY_SIMILAR_LIMIT) or, with --compare=home,
+//   the home limits (10 computed / 5 shown vs 20 / 10). Item rotation is off so runs are comparable.
 // - TMDB and the similarity provider are called as the server calls them (read only).
 // - The cache the server keeps between requests is empty here (each run starts cold), so TMDB lookups
 //   the server already cached are made again.
@@ -140,6 +144,7 @@ const wrapSimilar = (getSimilarByGroup, t) => async (args) => {
   // Results without the "already recorded / shown" exclusion, to count what the provider left out.
   const raw = await getSimilarByGroup({ ...args, excludeContentIds: [] });
   const excluded = new Set((args.excludeContentIds || []).map(String));
+  t.sectionInfo(t.section).limit = args.limit;
   t.sectionInfo(t.section).provider[args.contentType] = {
     returned: rows.length,
     preExcluded: ids(raw, 'contentId').filter((id) => excluded.has(id)),
@@ -307,6 +312,7 @@ const summarize = ({ view, tracer, homeShown, user, candidateLimit, displayLimit
     return {
       key,
       label: SECTION_LABELS[key],
+      similarLimit: info.limit ?? null,
       status: section.status,
       attempts: attempts.length,
       shownByServer: section.items.length,
@@ -335,7 +341,7 @@ const formatRun = (label, run) => {
   lines.push(`홈 1회 조회량(줄 5개, 캐시 빈 상태): DB 쿼리 ${run.meter.homeCold.db}, TMDB 요청 ${run.meter.homeCold.tmdb} / 같은 캐시로 한 번 더: DB ${run.meter.homeWarm.db}, TMDB ${run.meter.homeWarm.tmdb}`);
   for (const s of run.sections) {
     const c = s.counts;
-    const head = `[${s.label}] ${s.status}, 최종 ${s.shownByServer}개${s.attempts > 1 ? ` (시도 ${s.attempts}번, 마지막 시도 기준)` : ''}`;
+    const head = `[${s.label}] ${s.status}, 최종 ${s.shownByServer}개${s.similarLimit ? ` (유사작 조회 ${s.similarLimit}개/유형)` : ''}${s.attempts > 1 ? ` (시도 ${s.attempts}번, 마지막 시도 기준)` : ''}`;
     lines.push(head);
     if (!s.attempts && !c.initial) continue;
     const { text, details } = bucketLine(c);
@@ -348,7 +354,7 @@ const formatRun = (label, run) => {
 };
 
 // ── One run: home (with the given home copy), then explore, traced ──
-const runOnce = async ({ userId, homeCopy, exploreCopy, deps, meter }) => {
+const runOnce = async ({ userId, homeCopy, exploreCopy, storySimilarLimit, deps, meter }) => {
   const { buildHomeRows } = require('../services/homeRows');
   const { createHomeCommonRows } = require('../services/homeCommonRows');
   const { createInterestedSimilarContents } = require('../services/interestedSimilarContents');
@@ -378,6 +384,7 @@ const runOnce = async ({ userId, homeCopy, exploreCopy, deps, meter }) => {
   const explore = wrapExploreRepository(deps.exploreRepository, tracer);
   const service = createExploreService({
     copy: exploreCopy,
+    ...(storySimilarLimit !== undefined && { storySimilarLimit }),
     repository: wrapHomeRepository(deps.homeRepository, tracer),
     explore,
     onboardingAdapter: deps.onboardingAdapter,
@@ -434,30 +441,34 @@ const readUserSets = async (db, userId, onboarding) => {
   };
 };
 
-// Both runs (old home limits, then new) with the same user and explore limits.
-const diagnose = async ({ userId, deps, meter = createMeter(), config = require('../config/recommendationCopy.json') }) => {
+// Runs that differ in one setting, same user. compare 'story' (default): RECORD_STORY reads
+// storyLimits with the shipped home limits. compare 'home': home 10/5 vs the shipped home limits.
+const diagnose = async ({ userId, deps, meter = createMeter(), config = require('../config/recommendationCopy.json'), compare = 'story', storyLimits = [30, 100] }) => {
   const { createRecommendationCopy } = require('../services/recommendationCopy');
   const { scopeLimits, ...base } = config;
   const off = { rotation: false };
   const current = createRecommendationCopy(config, off);
   const exploreCopy = current.forScope('explore');
-  const runs = {};
-  for (const [label, homeCopy] of [
-    ['before', createRecommendationCopy({ ...base, candidateLimit: 10, displayLimit: 5 }, off)],
-    ['after', current.forScope('home')],
-  ]) {
+  const homeNow = current.forScope('home');
+  const variants = compare === 'home'
+    ? [
+      { label: '홈 10/5', homeCopy: createRecommendationCopy({ ...base, candidateLimit: 10, displayLimit: 5 }, off) },
+      { label: `홈 ${homeNow.candidateLimit}/${homeNow.displayLimit}`, homeCopy: homeNow },
+    ]
+    : storyLimits.map((limit) => ({ label: `이야기 조회 ${limit}`, homeCopy: homeNow, storySimilarLimit: limit }));
+  const runs = [];
+  for (const { label, homeCopy, storySimilarLimit } of variants) {
     meter.reset();
-    runs[label] = await runOnce({ userId, homeCopy, exploreCopy, deps, meter });
+    runs.push({ label, ...(await runOnce({ userId, homeCopy, exploreCopy, storySimilarLimit, deps, meter })) });
   }
   return runs;
 };
 
 const comparison = (runs) => {
-  const lines = ['\n=== 섹션별 최종 개수: 홈 10/5 → 홈 20/10'];
+  const lines = [`\n=== 섹션별 최종 개수: ${runs.map((run) => run.label).join(' → ')}`];
   for (const key of SECTION_ORDER) {
-    const before = runs.before.sections.find((s) => s.key === key);
-    const after = runs.after.sections.find((s) => s.key === key);
-    lines.push(`${SECTION_LABELS[key]}: ${before.status} ${before.shownByServer} → ${after.status} ${after.shownByServer} (홈에서 빠짐 ${before.counts.shownOnHome} → ${after.counts.shownOnHome})`);
+    const per = runs.map((run) => run.sections.find((s) => s.key === key));
+    lines.push(`${SECTION_LABELS[key]}: ${per.map((s) => `${s.status} ${s.shownByServer}`).join(' → ')} (홈에서 빠짐 ${per.map((s) => s.counts.shownOnHome).join(' → ')}, 다른 기준작 묶음 ${per.map((s) => s.counts.otherGroup).join(' → ')})`);
   }
   return lines.join('\n');
 };
@@ -492,15 +503,20 @@ const parseArgs = (argv) => {
     const [key, ...value] = a.slice(2).split('=');
     return [key, value.length ? value.join('=') : true];
   }));
-  if (!/^[1-9][0-9]{0,19}$/.test(String(args.user || ''))) throw new Error('사용법: node scripts/diagnose_explore.cjs --user=<숫자 ID> [--json]');
-  return { userId: String(args.user), json: Boolean(args.json) };
+  const usage = '사용법: node scripts/diagnose_explore.cjs --user=<숫자 ID> [--story-limits=30,100 | --compare=home] [--json]';
+  if (!/^[1-9][0-9]{0,19}$/.test(String(args.user || ''))) throw new Error(usage);
+  const compare = args.compare === undefined ? 'story' : String(args.compare);
+  if (!['story', 'home'].includes(compare)) throw new Error(usage);
+  const storyLimits = args['story-limits'] === undefined ? [30, 100] : String(args['story-limits']).split(',').map(Number);
+  if (!storyLimits.length || storyLimits.length > 5 || !storyLimits.every((n) => Number.isInteger(n) && n >= 1 && n <= 100)) throw new Error(usage);
+  return { userId: String(args.user), json: Boolean(args.json), compare, storyLimits };
 };
 
 const main = async () => {
   // No log lines from this run in the server's log files.
   process.env.LOG_FILE_ENABLED = 'false';
   require('../config/env').loadEnv();
-  const { userId, json } = parseArgs(process.argv.slice(2));
+  const { userId, json, compare, storyLimits } = parseArgs(process.argv.slice(2));
   const meter = createMeter();
   const pool = require('../config/db');
   guardPool(pool, meter);
@@ -527,13 +543,12 @@ const main = async () => {
       getSimilarByGroup: similarByGroup.getSimilarByGroup,
       userSets: await readUserSets(pool, userId, onboarding),
     };
-    const runs = await diagnose({ userId, deps, meter });
+    const runs = await diagnose({ userId, deps, meter, compare, storyLimits });
     if (json) {
       console.log(JSON.stringify({ similarityProvider: similarByGroup.similarityProviderHealth(), runs }, null, 2));
     } else {
       console.log(`유사도 provider: ${similarByGroup.similarityProviderHealth()}`);
-      console.log(formatRun('홈 바꾸기 전', runs.before));
-      console.log(formatRun('홈 바꾼 후', runs.after));
+      for (const run of runs) console.log(formatRun(run.label, run));
       console.log(comparison(runs));
     }
   } finally {

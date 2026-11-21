@@ -12,7 +12,7 @@ const realisticProvider = (rows = []) => {
     calls,
     async getSimilarByGroup(args) {
       calls.push(args);
-      if (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 50) throw new TypeError('INVALID_GROUP_REQUEST');
+      if (!Number.isInteger(args.limit) || args.limit < 1 || args.limit > 100) throw new TypeError('INVALID_GROUP_REQUEST');
       return rows;
     },
   };
@@ -20,11 +20,11 @@ const realisticProvider = (rows = []) => {
 const request = (overrides = {}) => ({ userId: '7', contentType: 'DRAMA', group: 'STORY', limit: 30, ...overrides });
 const row = (contentId, score, anchorContentId = '1') => ({ contentId, score, anchorContentId, anchorTitle: '무빙', reasonDetail: null });
 
-test('limit is cut to 1..50 before the provider sees it (boundaries 50, 51, 100, 0)', async () => {
-  assert.equal(MAX_LIMIT, 50);
-  const provider = realisticProvider(Array.from({ length: 60 }, (_, i) => row(String(100 + i), 1 - i / 100)));
+test('limit is cut to 1..100 before the provider sees it (boundaries 100, 101, 150, 0; 50 before 2026-11-21)', async () => {
+  assert.equal(MAX_LIMIT, 100);
+  const provider = realisticProvider(Array.from({ length: 120 }, (_, i) => row(String(100 + i), 1 - i / 1000)));
   const call = createSimilarByGroup(provider, { warn: () => {} });
-  for (const [asked, sent] of [[50, 50], [51, 50], [100, 50], [1, 1], [0, 1]]) {
+  for (const [asked, sent] of [[50, 50], [100, 100], [101, 100], [150, 100], [1, 1], [0, 1]]) {
     const rows = await call(request({ limit: asked }));
     assert.equal(provider.calls.at(-1).limit, sent, `limit ${asked}`);
     assert.equal(rows.length, sent);

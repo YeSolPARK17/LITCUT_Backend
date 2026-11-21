@@ -23,7 +23,7 @@ getSimilarByGroup({ userId, contentType, group, limit, excludeContentIds, exclud
 // userId: 내부 사용자 ID(문자열 또는 숫자)
 // contentType: 'MOVIE' | 'DRAMA'
 // group: 'PEOPLE' | 'STORY' | 'GENRE'
-// limit: 1..50 (어댑터가 잘라서 넘김, 호출 측은 30)
+// limit: 1..100 (어댑터가 잘라서 넘김. 호출 측: PEOPLE 50, GENRE 30~50, STORY EXPLORE_STORY_SIMILAR_LIMIT 기본 100. 2026-11-21 이전 1..50)
 // excludeContentIds: 결과에 넣지 않을 contentId 배열
 // excludeAnchorContentIds: 근거(anchor)로 쓰지 않을 contentId 배열(앞 섹션이 쓴 근거)
 // → Promise<[{ contentId, score, anchorContentId, anchorTitle, reasonDetail }]>
@@ -53,7 +53,7 @@ getSimilarByGroup({ userId, contentType, group, limit, excludeContentIds, exclud
   - 종료: SIGTERM/SIGINT에서 새 연결을 받지 않고 진행 중 요청을 마친 뒤(최대 10초) Provider의 `closeProvider()`(DB Pool 종료)를 호출한다.
   - 준비된 뒤 Provider 호출이 throw하면(DB 끊김 등) 지금처럼 그 섹션만 ERROR.
 - **운영은 모델 준비 전까지 `stub` 유지.** 운영에서 `tfidf`로 바꾸려면 litcut 운영 DB용 메타데이터·이웃 테이블과 모델 아티팩트 배포가 먼저 필요하다. 연결만으로 운영 추천을 켜지 않는다.
-- limit: 어댑터가 1~50으로 잘라서 넘긴다(Provider는 51 이상을 DB·모델 접근 전에 거부).
+- limit: 어댑터가 1~100으로 잘라서 넘긴다(Provider는 101 이상을 DB·모델 접근 전에 거부. 2026-11-21 이전 50). 모델은 기준작·그룹마다 이웃을 최대 50개(`TOP_N`) 저장하므로, 기준작 하나에서 나오는 결과는 50개를 넘지 않는다.
 - ID: Provider가 준 `contentId`·`anchorContentId`(문자열)를 `Number.isSafeInteger`로 확인해 숫자로 바꾼다. 범위를 넘거나 숫자가 아닌 항목은 버리고 개수만 경고 로그로 남긴다. 제외·중복 판정은 숫자 기준.
 - Provider 결과: 모델 파일 없음·유효 기록 없음 → `[]`(섹션 EMPTY, 기록이 없는 사용자는 호출 없이 RECORD_REQUIRED). 체크섬 불일치·JSON 손상·DB 연결 실패 → throw(그 섹션만 ERROR, 오류 코드만 로그).
 

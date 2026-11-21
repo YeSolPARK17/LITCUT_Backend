@@ -27,7 +27,8 @@ const PROVIDERS = Object.freeze({
 const GROUPS = Object.freeze(['PEOPLE', 'STORY', 'GENRE']);
 const CONTENT_TYPES = Object.freeze(['MOVIE', 'DRAMA']);
 // The TF-IDF provider rejects more than 50 before touching the DB or the model.
-const MAX_LIMIT = 50;
+// 100 since 2026-11-21 (RECORD_STORY asks up to EXPLORE_STORY_SIMILAR_LIMIT, default 100).
+const MAX_LIMIT = 100;
 
 // Positive safe integer from a number or a decimal string; null otherwise (e.g. beyond 2^53).
 const toId = (value) => {

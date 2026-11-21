@@ -45,7 +45,7 @@ function neighborIndex(neighbors){
 function createTasteScores({loadModel,loadUserContext}){
  return {async getSimilarByGroup({userId,contentType,group,limit=10,excludeContentIds=[],excludeAnchorContentIds=[]}){
   userId=id(userId);
-  if(!['MOVIE','DRAMA'].includes(contentType)||!GROUPS.has(group)||!Number.isInteger(limit)||limit<1||limit>50||!Array.isArray(excludeContentIds)||!Array.isArray(excludeAnchorContentIds))throw new TypeError('INVALID_GROUP_REQUEST');
+  if(!['MOVIE','DRAMA'].includes(contentType)||!GROUPS.has(group)||!Number.isInteger(limit)||limit<1||limit>100||!Array.isArray(excludeContentIds)||!Array.isArray(excludeAnchorContentIds))throw new TypeError('INVALID_GROUP_REQUEST');
   const excluded=new Set(excludeContentIds.map(id)),excludedAnchors=new Set(excludeAnchorContentIds.map(id));
   const model=await loadModel();if(!model||!Array.isArray(model.rows)||!Array.isArray(model.neighbors))return [];
   const context=await loadUserContext(userId,model);if(!context?.anchors?.length)return [];
