@@ -179,7 +179,9 @@ for(const [path,table,id,field]of resources) {
       assert.equal((await f.request('PATCH',`/${path}/11`,{[field]:'own',user_id:2})).status,200);
       assert.equal((await f.request('DELETE',`/${path}/11`)).status,200);
       assert.equal((await f.request('GET',`/${path}/11`)).status,404);
-      for(const call of f.calls.filter(c=>/UPDATE /.test(c.sql))) {assert.match(call.sql,/AND user_id = \?/);assert.equal(call.params.at(-1),'1');}
+      for(const call of f.calls.filter(c=>/UPDATE (scene_record|overall_review|episode_record)/.test(c.sql))) {assert.match(call.sql,/AND user_id = \?/);assert.equal(call.params.at(-1),'1');}
+      // Completion changes after a delete (incl. the review-caused completion, 2026-11-21) are scoped to the caller too.
+      for(const call of f.calls.filter(c=>/UPDATE user_content_status/.test(c.sql))) {assert.match(call.sql,/WHERE (ucs\.)?user_id = \? AND (ucs\.)?content_id = \?/);assert.equal(call.params[0],'1');}
     }finally{await f.close();}
   });
   test(`DELETE ${path} returns the caller's recomputed archive state`,async()=>{

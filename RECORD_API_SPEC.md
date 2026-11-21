@@ -210,7 +210,8 @@ All delete APIs (2026-10-21):
 - Soft delete (`deleted_at`). Emotion selections stay in the DB but are never returned once their record is deleted. Watch status and favorite (`user-state`) are not changed.
 - The delete and the state recalculation run in one transaction. On a DB error nothing is deleted (`500 DATABASE_ERROR`).
 - A missing record, another user's record and an already deleted record all return the same `404 NOT_FOUND`.
-- `archive` is the content's record state right after the delete, computed with the same rule as `GET /api/records/contents` (`archiveStatus`): any overall review left → `COMPLETED`; only scene/episode records left → `IN_PROGRESS`; nothing left → `inArchive: false`, `archiveStatus: null` (the content leaves the archive list).
+- `archive` is the content's record state right after the delete, computed with the same rule as `GET /api/records/contents` (`archiveStatus`): any overall review left → `COMPLETED`; only scene/episode records left → `IN_PROGRESS`, unless the content was marked completed without an overall review (`completedAt`, `PUT /api/contents/{contentId}/archive-status`) → `COMPLETED`; nothing left → `inArchive: false`, `archiveStatus: null` (the content leaves the archive list, `completedAt` is cleared).
+- Deleting the **last overall review** (2026-11-21): a completion that came from an overall review is cleared with it, so a movie or drama with scene/episode records left goes back to `IN_PROGRESS` (`completedAt: null`). A completion marked earlier by swipe (`archive-status`) stays `COMPLETED`. The server tells them apart by time: the first overall review sets `completedAt` in its own transaction, so a `completedAt` within 5 seconds after the creation of one of the caller's overall reviews of that content counts as review-caused. `watchStatus` is never changed.
 
 Success response:
 
@@ -653,7 +654,7 @@ DELETE /api/overall-reviews/{overallReviewId}
 ```
 
 This API soft deletes the record by setting `deleted_at`. See "All delete APIs" in 3.3.
-A content can have several overall reviews; `archiveStatus` becomes `IN_PROGRESS` only when the last one is deleted.
+A content can have several overall reviews; `archiveStatus` becomes `IN_PROGRESS` only when the last one is deleted, scene/episode records remain, and the content was not marked completed by swipe before its first overall review (see "All delete APIs" in 3.3; 2026-11-21). `completedAt` is then `null`.
 
 ### Success Response
 
