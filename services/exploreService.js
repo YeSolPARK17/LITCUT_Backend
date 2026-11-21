@@ -36,8 +36,12 @@ const SECTION_STATUS = Object.freeze({
 });
 
 const MIN_SECTION_ITEMS = 3;
-// Candidates per section that go through the OTT filter.
+// Candidates per section that go through the OTT filter (after the home exclusion, 2026-11-21).
 const POOL_SIZE = 20;
+// Candidate reads grow by the number of works home showed (they are left out before the pool cut, so
+// the pool can still fill up), up to these caps. No extra query: the same queries read more rows.
+const MAX_DB_CANDIDATES = 100;
+const MAX_SIMILAR_LIMIT = 50; // services/similarByGroup.js MAX_LIMIT
 // Results asked from getSimilarByGroup per content type.
 const SIMILAR_LIMIT = 30;
 // RECORD_PEOPLE asks for the provider maximum: the section is one (anchor, person) group, and a
@@ -198,12 +202,13 @@ const createExploreService = ({
     with_watch_monetization_types: 'flatrate',
   } : null);
 
-  // Common filter for every section. rows are card rows in rank order.
-  const finalize = async (ctx, rows, { reasonOf = () => null, knownAvailable } = {}) => {
-    const pool = (await ctx.cardFilter.apply(uniqueRows(rows)
-      .filter((row) => !ctx.excluded.has(String(row.content_id)) && !ctx.used.has(String(row.content_id)))))
-      .slice(0, POOL_SIZE);
+  // How many candidates to read when the pool must fill up after the home exclusion.
+  const withHomeRoom = (ctx, base, cap) => Math.min(cap, Math.max(base, POOL_SIZE + ctx.homeShown.size));
 
+  // Pool cut, OTT filter and candidate limit over rows already filtered; null when fewer than
+  // MIN_SECTION_ITEMS are left.
+  const pick = async (ctx, rows, knownAvailable) => {
+    const pool = rows.slice(0, POOL_SIZE);
     let items;
     if (ctx.userOtt.applied) {
       const statuses = await ott.classify(pool, ctx.userOtt, { budget: ctx.budget, knownAvailable });
@@ -214,12 +219,22 @@ const createExploreService = ({
     } else {
       items = pool.map((row) => ({ row, status: null, ottNames: [] }));
     }
-
-    // Avoid repeating home only when enough is left.
-    const notOnHome = items.filter((item) => !ctx.homeShown.has(String(item.row.content_id)));
-    if (notOnHome.length >= MIN_SECTION_ITEMS) items = notOnHome;
     items = items.slice(0, exploreCopy.candidateLimit);
-    if (items.length < MIN_SECTION_ITEMS) return null;
+    return items.length >= MIN_SECTION_ITEMS ? items : null;
+  };
+
+  // Common filter for every section. rows are card rows in rank order.
+  // Order (2026-11-21): recorded/liked and earlier sections out -> card filter -> what home showed
+  // out -> pool of POOL_SIZE -> OTT -> candidateLimit -> displayLimit shown. Home works leave before
+  // the pool cut, so the pool fills with other works; only when fewer than MIN_SECTION_ITEMS are left
+  // without them, the home works may fill the section (as before).
+  const finalize = async (ctx, rows, { reasonOf = () => null, knownAvailable } = {}) => {
+    const filtered = await ctx.cardFilter.apply(uniqueRows(rows)
+      .filter((row) => !ctx.excluded.has(String(row.content_id)) && !ctx.used.has(String(row.content_id))));
+    const notOnHome = filtered.filter((row) => !ctx.homeShown.has(String(row.content_id)));
+    let items = await pick(ctx, notOnHome, knownAvailable);
+    if (!items && notOnHome.length < filtered.length) items = await pick(ctx, filtered, knownAvailable);
+    if (!items) return null;
 
     const shown = exploreCopy.selectItems(items);
     shown.forEach((item) => ctx.used.add(String(item.row.content_id)));
@@ -292,7 +307,7 @@ const createExploreService = ({
           }
         }
         const fromDb = (await repository.getOnboardingCandidates({
-          userId: ctx.userId, contentType, genreIds: [genreId], ottIds: [], excludeIds: [...ctx.excluded, ...ctx.used], limit: POOL_SIZE,
+          userId: ctx.userId, contentType, genreIds: [genreId], ottIds: [], excludeIds: [...ctx.excluded, ...ctx.used], limit: withHomeRoom(ctx, POOL_SIZE, MAX_DB_CANDIDATES),
         })).sort(byPopularity);
         lists.push([...discovered, ...fromDb]);
       }
@@ -386,7 +401,7 @@ const createExploreService = ({
       const candidates = await explore.getSameGenreContentIds({
         genreIds: matching.map((row) => String(row.genre_id)),
         excludeIds: [...ctx.excluded, ...ctx.used, String(anchor.content_id)],
-        limit: GENRE_FALLBACK_CANDIDATES,
+        limit: withHomeRoom(ctx, GENRE_FALLBACK_CANDIDATES, MAX_DB_CANDIDATES),
       });
       if (!candidates.length) continue;
       const cards = await repository.getCardsByIds(candidates.map((row) => String(row.content_id)));
@@ -433,7 +448,7 @@ const createExploreService = ({
         userId: ctx.userId,
         contentType,
         group,
-        limit: group === 'PEOPLE' ? PEOPLE_LIMIT : SIMILAR_LIMIT,
+        limit: group === 'PEOPLE' ? PEOPLE_LIMIT : withHomeRoom(ctx, SIMILAR_LIMIT, MAX_SIMILAR_LIMIT),
         excludeContentIds: [...ctx.excluded, ...ctx.used],
         excludeAnchorContentIds,
       })));

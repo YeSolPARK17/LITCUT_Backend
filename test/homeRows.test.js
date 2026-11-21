@@ -287,3 +287,26 @@ test('age rule on the home rows: 19 works leave every row for a user under 19 or
   assert.deepEqual((await build('2010-05-05'))[0].items.map((i) => i.contentId), [21, 23]);
   assert.deepEqual((await build('1990-05-05'))[0].items.map((i) => i.contentId), [21, 23, 22], 'adult: 19 last');
 });
+
+test('shipped limits (2026-11-21): a home row computes up to 20 and shows 10 of them', async () => {
+  const shipped = require('../services/recommendationCopy').createRecommendationCopy(require('../config/recommendationCopy.json'), { rotation: false });
+  const thrillers = Array.from({ length: 30 }, (_, i) => card(101 + i, i % 2 ? 'MOVIE' : 'DRAMA', { genre_ids: [6], genre_names: ['스릴러'] }));
+  const asked = [];
+  const repository = makePersonalRepository({ dbContents: thrillers });
+  const getOnboardingCandidates = repository.getOnboardingCandidates;
+  repository.getOnboardingCandidates = async (args) => { asked.push(args.limit); return getOnboardingCandidates(args); };
+  const popular = Array.from({ length: 25 }, (_, i) => card(201 + i, 'MOVIE'));
+  const rows = await buildHomeRows({ copy: shipped,
+    userId: '7',
+    user: { nickname: '예솔' },
+    onboarding: completed({ genreIds: [6] }),
+    repository,
+    commonRows: fixedCommonRows({ POPULAR: popular }),
+    interestedSimilar: { async getCandidates() { return []; } },
+    cache: makeCache(),
+  });
+  assert.equal(rows[0].items.length, 10, 'common row: 10 shown');
+  assert.equal(rows[3].items.length, 10, 'genre row: 10 shown');
+  assert.deepEqual(rows[3].items.map((i) => i.contentId), Array.from({ length: 10 }, (_, i) => 101 + i), 'rotation off: the first 10 of 20');
+  assert.ok(asked.every((limit) => limit === 40), 'genre candidates are read 20 x OVERFETCH 2 per type');
+});
