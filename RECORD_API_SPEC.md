@@ -79,8 +79,8 @@ List APIs support pagination.
 ### Review Text Sentiment (server side, 2026-12-01)
 
 Request and response bodies are unchanged. When `REVIEW_SENTIMENT_ANALYZE_ENABLED=true`, a successful
-create/update that carries text (`reviewText` of overall reviews and episode records, `oneLineReview`
-of scene records) schedules a sentiment analysis **after** the response is sent. A slow or failed
+create/update of an overall review or episode record that carries `reviewText` schedules a sentiment
+analysis **after** the response is sent. Scene records (`oneLineReview`) are never analyzed. A slow or failed
 analysis never changes the status code, body or latency of these APIs. Details, privacy and flags:
 [docs/REVIEW_TEXT_SENTIMENT.md](docs/REVIEW_TEXT_SENTIMENT.md).
 

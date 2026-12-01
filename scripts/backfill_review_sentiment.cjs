@@ -7,7 +7,7 @@
  *       Read-only. Targets per record type, API calls they need, estimated tokens and cost.
  *       Cost needs REVIEW_SENTIMENT_PRICE_INPUT_PER_1M_USD / REVIEW_SENTIMENT_PRICE_OUTPUT_PER_1M_USD
  *       (USD per 1M tokens, from the OpenAI price list); without them only tokens are printed.
- *   node scripts/backfill_review_sentiment.cjs --confirm [--concurrency 2] [--rpm 60] [--types OVERALL,EPISODE,SCENE]
+ *   node scripts/backfill_review_sentiment.cjs --confirm [--concurrency 2] [--rpm 60] [--types OVERALL,EPISODE]
  *       Analyzes the targets: at most --concurrency at once (default 2, max 4) and --rpm record starts
  *       per minute (default 60). Records whose stored result matches the current text are not
  *       targets, so a stopped run continues where it left off when started again. A failed record

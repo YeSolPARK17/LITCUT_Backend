@@ -1,7 +1,10 @@
 'use strict';
 // Review text sentiment (POS / NEG / MIXED / NONE) of the user's own record texts:
-//   OVERALL = overall_review.review_text, EPISODE = episode_record.review_text,
-//   SCENE   = scene_record.one_line_review (stored, not read by the seed rules).
+//   OVERALL = overall_review.review_text, EPISODE = episode_record.review_text.
+// Scene one-line reviews (scene_record.one_line_review) are NOT analyzed and never sent (the seed
+// rules do not read scene records); the table's record_type ENUM still allows SCENE.
+// Records with an emotion icon are analyzed too (the seed rules ignore their text result; the
+// results feed scripts/check_review_sentiment.cjs, icon vs text agreement).
 // Results live in review_text_sentiment (scripts/migrations/proposed_20261201_review_text_sentiment.sql),
 // one row per record, keyed by (record_type, record_id). text_hash = SHA-256 hex of the stored text
 // (NULL counts as ''), so SQL can compare it with SHA2(COALESCE(text, ''), 256): a result whose text
@@ -24,7 +27,7 @@ const { OpenAI } = require('openai');
 const { redactText, errorCode } = require('../utils/redact');
 const { logWarning } = require('../utils/logger');
 
-const RECORD_TYPES = Object.freeze(['OVERALL', 'EPISODE', 'SCENE']);
+const RECORD_TYPES = Object.freeze(['OVERALL', 'EPISODE']);
 const LABELS = Object.freeze(['POS', 'NEG', 'MIXED', 'NONE']);
 const MIN_TEXT_LENGTH = 2;
 const MAX_TEXT_LENGTH = 2000;
@@ -40,7 +43,6 @@ const MAX_QUEUED = 200;
 const SOURCES = Object.freeze({
   OVERALL: { table: 'overall_review', id: 'overall_review_id', text: 'review_text' },
   EPISODE: { table: 'episode_record', id: 'episode_record_id', text: 'review_text' },
-  SCENE: { table: 'scene_record', id: 'scene_record_id', text: 'one_line_review' },
 });
 
 const flag = (value) => value === 'true';

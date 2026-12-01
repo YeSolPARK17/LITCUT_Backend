@@ -168,14 +168,16 @@ test('analyzeRecord: stores label/confidence/model/hash; the same text is never 
 });
 
 test('analyzeRecord: short text -> NONE without a call; deleted or foreign record -> nothing; text changed during the call -> not stored', async () => {
-  const world = fakeDb({ records: { 'OVERALL:1': { userId: 7, text: '굿' }, 'SCENE:2': { userId: 7, text: '좋은 장면', deleted: true }, 'OVERALL:3': { userId: 8, text: '남의 기록입니다' } } });
+  const world = fakeDb({ records: { 'OVERALL:1': { userId: 7, text: '굿' }, 'EPISODE:2': { userId: 7, text: '좋은 회차', deleted: true }, 'OVERALL:3': { userId: 8, text: '남의 기록입니다' } } });
   const classifier = fakeClassifier();
   const service = createReviewSentimentService({ db: world.db, classifier, env: ON, warn: () => {} });
   assert.deepEqual(await service.analyzeRecord({ recordType: 'OVERALL', recordId: 1, userId: 7 }), { outcome: 'SHORT', label: 'NONE' });
   assert.equal(world.sentiments['OVERALL:1'].label, 'NONE');
   assert.equal(world.sentiments['OVERALL:1'].confidence, null);
   assert.equal(world.sentiments['OVERALL:1'].model, 'rule:short-text');
-  assert.equal((await service.analyzeRecord({ recordType: 'SCENE', recordId: 2, userId: 7 })).outcome, 'SKIPPED_DELETED');
+  assert.equal((await service.analyzeRecord({ recordType: 'EPISODE', recordId: 2, userId: 7 })).outcome, 'SKIPPED_DELETED');
+  await assert.rejects(service.analyzeRecord({ recordType: 'SCENE', recordId: 2, userId: 7 }), { code: 'REVIEW_SENTIMENT_INVALID_RECORD_TYPE' });
+  assert.equal(service.scheduleAnalysis({ recordType: 'SCENE', recordId: 2, userId: 7 }), false, 'scene one-line reviews are never sent');
   assert.equal((await service.analyzeRecord({ recordType: 'OVERALL', recordId: 3, userId: 7 })).outcome, 'SKIPPED_DELETED');
   assert.equal(classifier.texts.length, 0);
 
@@ -262,7 +264,7 @@ const loadController = (scheduleAnalysis) => {
 };
 const response = () => ({ statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } });
 
-test('record API: saves with text schedule an analysis after the save; emotion-only or text-less saves do not', async () => {
+test('record API: saves with text schedule an analysis after the save; emotion-only, text-less and scene saves do not', async () => {
   const scheduled = [];
   const controller = loadController((job) => { scheduled.push(job); return true; });
   const cases = [
@@ -274,9 +276,9 @@ test('record API: saves with text schedule an analysis after the save; emotion-o
     ['createEpisodeRecord', { params: { contentId: '1' }, body: { episodeNumber: 2, emotionIds: [5] } }, 201, null],
     ['updateEpisodeRecord', { params: { episodeRecordId: '4' }, body: { reviewText: '' } }, 200, { recordType: 'EPISODE', recordId: 4, userId: '7' }],
     ['updateEpisodeRecord', { params: { episodeRecordId: '4' }, body: { episodeNumber: 3 } }, 200, null],
-    ['createSceneRecord', { params: { contentId: '1' }, body: { sceneTitle: '옥상', sceneTime: 60, oneLineReview: '여운이 길다' } }, 201, { recordType: 'SCENE', recordId: 10, userId: '7' }],
+    ['createSceneRecord', { params: { contentId: '1' }, body: { sceneTitle: '옥상', sceneTime: 60, oneLineReview: '여운이 길다' } }, 201, null],
     ['createSceneRecord', { params: { contentId: '1' }, body: { sceneTitle: '옥상', sceneTime: 60 } }, 201, null],
-    ['updateSceneRecord', { params: { sceneRecordId: '6' }, body: { oneLineReview: '다시 봐도 좋음' } }, 200, { recordType: 'SCENE', recordId: 6, userId: '7' }],
+    ['updateSceneRecord', { params: { sceneRecordId: '6' }, body: { oneLineReview: '다시 봐도 좋음' } }, 200, null],
     ['updateSceneRecord', { params: { sceneRecordId: '6' }, body: { displayOrder: 1 } }, 200, null],
   ];
   for (const [fn, req, status, expected] of cases) {
@@ -425,15 +427,16 @@ test('getTextSentimentRecords: current text only (hash), not deleted, records wi
 // ── scripts ──
 test('backfill script: --check or --confirm (exactly one), bounded concurrency and rate', () => {
   const { parseArgs, targetFrom } = require('../scripts/backfill_review_sentiment.cjs');
-  assert.deepEqual(parseArgs(['--check']), { check: true, confirm: false, types: ['OVERALL', 'EPISODE', 'SCENE'], concurrency: 2, rpm: 60 });
+  assert.deepEqual(parseArgs(['--check']), { check: true, confirm: false, types: ['OVERALL', 'EPISODE'], concurrency: 2, rpm: 60 });
+  assert.throws(() => parseArgs(['--confirm', '--types', 'SCENE']), /--types/, 'scene texts are not analyzed');
   assert.equal(parseArgs(['--confirm', '--concurrency', '3', '--rpm=30', '--types', 'episode']).concurrency, 3);
   assert.throws(() => parseArgs([]), /exactly one/);
   assert.throws(() => parseArgs(['--check', '--confirm']), /exactly one/);
   assert.throws(() => parseArgs(['--confirm', '--concurrency', '9']), /between 1 and 4/);
   assert.throws(() => parseArgs(['--confirm', '--types', 'USER']), /--types/);
-  const sql = targetFrom('SCENE');
-  assert.match(sql, /scene_record r/);
-  assert.match(sql, /rts\.text_hash <> SHA2\(COALESCE\(r\.one_line_review, ''\), 256\)/);
+  const sql = targetFrom('EPISODE');
+  assert.match(sql, /episode_record r/);
+  assert.match(sql, /rts\.text_hash <> SHA2\(COALESCE\(r\.review_text, ''\), 256\)/);
   assert.match(sql, /r\.deleted_at IS NULL/);
 });
 
@@ -451,7 +454,7 @@ test('backfill --check: counts and estimates only; works before the migration (e
     const lines = [];
     const log = console.log;
     console.log = (line) => lines.push(line);
-    try { await check(db, { types: ['OVERALL', 'EPISODE', 'SCENE'], rpm: 60 }); } finally { console.log = log; }
+    try { await check(db, { types: ['OVERALL', 'EPISODE', 'EPISODE'], rpm: 60 }); } finally { console.log = log; }
     return { sqls, out: JSON.parse(lines[0]) };
   };
   const before = await run(false);
@@ -464,4 +467,46 @@ test('backfill --check: counts and estimates only; works before the migration (e
   assert.equal(after.out.tableExists, true);
   assert.ok(after.sqls.slice(1).every((sql) => sql.includes('LEFT JOIN review_text_sentiment')));
   assert.deepEqual(Object.keys(after.out).sort(), ['apiCalls', 'at', 'costNote', 'estimatedCostUsd', 'estimatedInputTokens', 'estimatedMinutesAtRpm', 'estimatedOutputTokens', 'event', 'perType', 'tableExists']);
+});
+
+test('check script: icon POS/NEG vs text agreement (counts and %), threshold applied, no text or IDs in the output', async () => {
+  const { main } = require('../scripts/check_review_sentiment.cjs');
+  // OVERALL rows: label, confidence, emotion_ids (GROUP_CONCAT). EPISODE: none.
+  const overallRows = [
+    { label: 'POS', confidence: 0.9, emotion_ids: '1' }, // icon POS, agree
+    { label: 'NEG', confidence: 0.9, emotion_ids: '2' }, // icon POS, opposite
+    { label: 'MIXED', confidence: 0.9, emotion_ids: '1' }, // icon POS, disagree
+    { label: 'NEG', confidence: 0.95, emotion_ids: '3' }, // icon NEG, agree
+    { label: 'POS', confidence: 0.5, emotion_ids: '3' }, // below threshold: not compared
+    { label: 'POS', confidence: 0.9, emotion_ids: '5' }, // icon INTENSE: not in the POS/NEG agreement
+    { label: 'NEG', confidence: 0.9, emotion_ids: null }, // text only
+  ];
+  const db = {
+    async query(sql) {
+      if (sql.includes('information_schema')) return [[{ n: 1 }]];
+      if (sql.includes('GROUP BY rts.label')) return [[{ label: 'POS', n: 3, low: 1 }]];
+      if (sql.startsWith('SELECT COUNT(*) AS n FROM review_text_sentiment')) return [[{ n: 8 }]];
+      if (sql.includes('GROUP_CONCAT')) return [sql.includes('overall_review_emotion') ? overallRows : []];
+      throw new Error(`unexpected ${sql}`);
+    },
+    async end() {},
+  };
+  const lines = [];
+  const log = console.log;
+  console.log = (line) => lines.push(line);
+  try { await main({ db, env: { REVIEW_SENTIMENT_MIN_CONFIDENCE: '0.7' } }); } finally { console.log = log; }
+  const report = JSON.parse(lines[0]);
+  assert.deepEqual(report.agreement.OVERALL, {
+    iconPos: { compared: 3, agree: 1, agreementPct: 33.3 },
+    iconNeg: { compared: 1, agree: 1, agreementPct: 100 },
+    compared: 4,
+    agree: 2,
+    agreementPct: 50,
+  });
+  assert.deepEqual(report.agreement.EPISODE, { iconPos: { compared: 0, agree: 0, agreementPct: null }, iconNeg: { compared: 0, agree: 0, agreementPct: null }, compared: 0, agree: 0, agreementPct: null });
+  assert.deepEqual(report.agreement.total, { compared: 4, agree: 2, agreementPct: 50 });
+  assert.equal(report.iconVsText.OVERALL.opposite, 1);
+  assert.deepEqual(report.textOnlyRecords.OVERALL, { POS: 0, NEG: 1, MIXED: 0 });
+  assert.equal(report.stale, 2);
+  assert.deepEqual(Object.keys(report.current), ['OVERALL', 'EPISODE'], 'no SCENE');
 });

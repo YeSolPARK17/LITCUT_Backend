@@ -12,6 +12,9 @@
  *                  result at or above the threshold: icon kind (services/seedEligibility.js
  *                  classifyRecord) against the text label. opposite = icon POS vs text NEG, or icon
  *                  NEG vs text POS; oppositeRatio = opposite / compared.
+ *   agreement      records whose icon kind is POS or NEG and whose text label is POS/NEG/MIXED at or
+ *                  above the threshold: agree = text label equals the icon kind;
+ *                  agreementPct = agree / compared x 100 (one decimal), per type and in total.
  *   textOnlyRecords overall/episode records without an icon whose current result is POS/NEG/MIXED at
  *                  or above the threshold: the records the seed rules use when
  *                  REVIEW_SENTIMENT_USE_IN_RECO=true.
@@ -37,9 +40,9 @@ const currentJoin = (type) => {
     WHERE rts.record_type = '${type}'`;
 };
 
-const main = async () => {
-  const db = require('../config/db');
-  const { minConfidence } = readConfig();
+// db / env injectable for tests; the CLI uses config/db and process.env.
+const main = async ({ db = require('../config/db'), env = process.env } = {}) => {
+  const { minConfidence } = readConfig(env);
   try {
     const [[exists]] = await db.query(
       "SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'review_text_sentiment'",
@@ -62,6 +65,9 @@ const main = async () => {
     const [[all]] = await db.query('SELECT COUNT(*) AS n FROM review_text_sentiment');
     report.stale = Number(all.n) - currentTotal;
 
+    const agreementTotal = { compared: 0, agree: 0 };
+    const pct = (part, whole) => (whole ? Math.round((part / whole) * 1000) / 10 : null);
+    report.agreement = {};
     for (const type of Object.keys(EMOTION_TABLES)) {
       const e = EMOTION_TABLES[type];
       let rows;
@@ -76,6 +82,7 @@ const main = async () => {
         rows = [];
       }
       const icon = { compared: 0, same: 0, opposite: 0, other: 0 };
+      const agreement = { iconPos: { compared: 0, agree: 0 }, iconNeg: { compared: 0, agree: 0 } };
       const textOnly = { POS: 0, NEG: 0, MIXED: 0 };
       for (const row of rows) {
         const label = effectiveLabel(row.label, row.confidence, minConfidence);
@@ -86,6 +93,11 @@ const main = async () => {
         }
         if (label === 'NONE') continue;
         const kind = classifyRecord(emotionIds);
+        if (kind === RECORD_KIND.POS || kind === RECORD_KIND.NEG) {
+          const bucket = agreement[kind === RECORD_KIND.POS ? 'iconPos' : 'iconNeg'];
+          bucket.compared += 1;
+          if (label === kind) bucket.agree += 1;
+        }
         icon.compared += 1;
         if ((kind === RECORD_KIND.POS && label === 'NEG') || (kind === RECORD_KIND.NEG && label === 'POS')) icon.opposite += 1;
         else if (kind === label) icon.same += 1;
@@ -93,7 +105,19 @@ const main = async () => {
       }
       report.iconVsText[type] = { ...icon, oppositeRatio: icon.compared ? Math.round((icon.opposite / icon.compared) * 1000) / 1000 : null };
       report.textOnlyRecords[type] = textOnly;
+      const compared = agreement.iconPos.compared + agreement.iconNeg.compared;
+      const agree = agreement.iconPos.agree + agreement.iconNeg.agree;
+      agreementTotal.compared += compared;
+      agreementTotal.agree += agree;
+      report.agreement[type] = {
+        iconPos: { ...agreement.iconPos, agreementPct: pct(agreement.iconPos.agree, agreement.iconPos.compared) },
+        iconNeg: { ...agreement.iconNeg, agreementPct: pct(agreement.iconNeg.agree, agreement.iconNeg.compared) },
+        compared,
+        agree,
+        agreementPct: pct(agree, compared),
+      };
     }
+    report.agreement.total = { ...agreementTotal, agreementPct: pct(agreementTotal.agree, agreementTotal.compared) };
     console.log(JSON.stringify(report));
   } catch (error) {
     console.log(JSON.stringify({ error: errorCode(error) }));
@@ -104,3 +128,5 @@ const main = async () => {
 };
 
 if (require.main === module) main();
+
+module.exports = { main };

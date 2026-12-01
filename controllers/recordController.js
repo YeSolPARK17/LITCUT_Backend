@@ -600,9 +600,6 @@ const createSceneRecord = async (req, res) => {
       contentId,
     ]);
 
-    if (!isBlank(oneLineReview)) {
-      reviewSentiment.scheduleAnalysis({ recordType: 'SCENE', recordId: result.insertId, userId });
-    }
     return res.status(201).json({
       success: true,
       sceneRecordId: result.insertId,
@@ -800,9 +797,6 @@ const updateSceneRecord = async (req, res) => {
       return errorResponse(res, 404, 'NOT_FOUND', 'Scene record was not found.');
     }
 
-    if (hasOwn(req.body, 'oneLineReview')) {
-      reviewSentiment.scheduleAnalysis({ recordType: 'SCENE', recordId: sceneRecordId, userId });
-    }
     return res.status(200).json({
       success: true,
       sceneRecordId,

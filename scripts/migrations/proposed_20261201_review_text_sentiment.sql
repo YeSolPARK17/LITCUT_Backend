@@ -2,8 +2,9 @@
 -- REVIEW ONLY. Never executed by the application. MySQL 8 / InnoDB, database login_db.
 -- Adds ONE new table. No existing table, column, index or row is changed.
 --
--- One row per record text: OVERALL = overall_review.review_text, EPISODE = episode_record.review_text,
--- SCENE = scene_record.one_line_review. The review text itself is NOT stored here, only:
+-- One row per record text: OVERALL = overall_review.review_text, EPISODE = episode_record.review_text.
+-- SCENE stays in the ENUM but is not used (scene one-line reviews are not analyzed or sent).
+-- The review text itself is NOT stored here, only:
 --   text_hash  SHA-256 hex of the stored text (NULL as ''); readers compare it with
 --              SHA2(COALESCE(text, ''), 256), so a result of an older text is ignored.
 --   label      POS / NEG / MIXED / NONE (NONE also for texts of 2 characters or fewer, no API call)
@@ -27,10 +28,7 @@ SELECT 'OVERALL' AS record_type, COUNT(*) AS records, SUM(CHAR_LENGTH(TRIM(revie
 FROM overall_review WHERE deleted_at IS NULL
 UNION ALL
 SELECT 'EPISODE', COUNT(*), SUM(CHAR_LENGTH(TRIM(COALESCE(review_text, ''))) > 2)
-FROM episode_record WHERE deleted_at IS NULL
-UNION ALL
-SELECT 'SCENE', COUNT(*), SUM(CHAR_LENGTH(TRIM(COALESCE(one_line_review, ''))) > 2)
-FROM scene_record WHERE deleted_at IS NULL;
+FROM episode_record WHERE deleted_at IS NULL;
 
 -- 2. Create.
 CREATE TABLE IF NOT EXISTS review_text_sentiment (
