@@ -13,6 +13,10 @@
 // Flags (both default false; both off = the server behaves exactly as before this file):
 //   REVIEW_SENTIMENT_ANALYZE_ENABLED=true  record saves schedule an analysis (after the response)
 //   REVIEW_SENTIMENT_USE_IN_RECO=true      services/exploreService.js passes results to the seed rules
+//                                          (records without an icon)
+//   REVIEW_SENTIMENT_OVERRIDE_ICON=true    a POS icon record whose text is NEG at or above
+//                                          REVIEW_SENTIMENT_OVERRIDE_MIN_CONFIDENCE (default 0.85) counts
+//                                          as MIXED in the seed rules (services/seedEligibility.js)
 // Settings: REVIEW_SENTIMENT_MIN_CONFIDENCE (default 0.7; below it the seed rules treat the result
 // as NONE), REVIEW_SENTIMENT_TIMEOUT_MS (default 10000), REVIEW_SENTIMENT_MODEL (default
 // OPENAI_TEXT_MODEL, the chatbot model). OPENAI_API_KEY is the chatbot key; OPENAI_CHAT_ENABLED is
@@ -32,6 +36,7 @@ const LABELS = Object.freeze(['POS', 'NEG', 'MIXED', 'NONE']);
 const MIN_TEXT_LENGTH = 2;
 const MAX_TEXT_LENGTH = 2000;
 const DEFAULT_MIN_CONFIDENCE = 0.7;
+const DEFAULT_OVERRIDE_MIN_CONFIDENCE = 0.85;
 const DEFAULT_TIMEOUT_MS = 10000;
 const SHORT_TEXT_MODEL = 'rule:short-text';
 const NO_SUCH_TABLE = 'ER_NO_SUCH_TABLE';
@@ -46,14 +51,19 @@ const SOURCES = Object.freeze({
 });
 
 const flag = (value) => value === 'true';
+// A number in [0, 1], otherwise the fallback.
+const ratio = (raw, fallback) => {
+  const value = Number(raw);
+  return raw !== undefined && raw !== null && raw !== '' && Number.isFinite(value) && value >= 0 && value <= 1 ? value : fallback;
+};
 const readConfig = (env = process.env) => {
-  const minConfidence = Number(env.REVIEW_SENTIMENT_MIN_CONFIDENCE);
   const timeoutMs = Number(env.REVIEW_SENTIMENT_TIMEOUT_MS);
   return {
     analyzeEnabled: flag(env.REVIEW_SENTIMENT_ANALYZE_ENABLED),
     useInReco: flag(env.REVIEW_SENTIMENT_USE_IN_RECO),
-    minConfidence: env.REVIEW_SENTIMENT_MIN_CONFIDENCE !== undefined && env.REVIEW_SENTIMENT_MIN_CONFIDENCE !== ''
-      && Number.isFinite(minConfidence) && minConfidence >= 0 && minConfidence <= 1 ? minConfidence : DEFAULT_MIN_CONFIDENCE,
+    minConfidence: ratio(env.REVIEW_SENTIMENT_MIN_CONFIDENCE, DEFAULT_MIN_CONFIDENCE),
+    overrideIcon: flag(env.REVIEW_SENTIMENT_OVERRIDE_ICON),
+    overrideMinConfidence: ratio(env.REVIEW_SENTIMENT_OVERRIDE_MIN_CONFIDENCE, DEFAULT_OVERRIDE_MIN_CONFIDENCE),
     timeoutMs: Number.isInteger(timeoutMs) && timeoutMs >= 1000 && timeoutMs <= 60000 ? timeoutMs : DEFAULT_TIMEOUT_MS,
     model: (env.REVIEW_SENTIMENT_MODEL || env.OPENAI_TEXT_MODEL || '').trim(),
     apiKey: (env.OPENAI_API_KEY || '').trim(),

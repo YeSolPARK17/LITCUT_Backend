@@ -18,6 +18,10 @@
  *   textOnlyRecords overall/episode records without an icon whose current result is POS/NEG/MIXED at
  *                  or above the threshold: the records the seed rules use when
  *                  REVIEW_SENTIMENT_USE_IN_RECO=true.
+ *   iconOverride   records the icon override rule changes when REVIEW_SENTIMENT_OVERRIDE_ICON=true
+ *                  (shown whether the flag is on or not): icon kind POS and current text NEG at or above
+ *                  REVIEW_SENTIMENT_OVERRIDE_MIN_CONFIDENCE -> MIXED. records per type and in total,
+ *                  contents = distinct contents with at least one such record.
  */
 'use strict';
 
@@ -42,7 +46,7 @@ const currentJoin = (type) => {
 
 // db / env injectable for tests; the CLI uses config/db and process.env.
 const main = async ({ db = require('../config/db'), env = process.env } = {}) => {
-  const { minConfidence } = readConfig(env);
+  const { minConfidence, overrideIcon, overrideMinConfidence } = readConfig(env);
   try {
     const [[exists]] = await db.query(
       "SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'review_text_sentiment'",
@@ -65,6 +69,9 @@ const main = async ({ db = require('../config/db'), env = process.env } = {}) =>
     const [[all]] = await db.query('SELECT COUNT(*) AS n FROM review_text_sentiment');
     report.stale = Number(all.n) - currentTotal;
 
+    report.iconOverride = { enabled: overrideIcon, overrideMinConfidence };
+    const overrideContents = new Set();
+    let overrideTotal = 0;
     const agreementTotal = { compared: 0, agree: 0 };
     const pct = (part, whole) => (whole ? Math.round((part / whole) * 1000) / 10 : null);
     report.agreement = {};
@@ -73,7 +80,7 @@ const main = async ({ db = require('../config/db'), env = process.env } = {}) =>
       let rows;
       try {
         [rows] = await db.query(
-          `SELECT rts.label, rts.confidence,
+          `SELECT r.content_id, rts.label, rts.confidence,
              (SELECT GROUP_CONCAT(x.emotion_id) FROM ${e.table} x WHERE x.${e.id} = rts.record_id) AS emotion_ids
            ${currentJoin(type)}`,
         );
@@ -84,6 +91,7 @@ const main = async ({ db = require('../config/db'), env = process.env } = {}) =>
       const icon = { compared: 0, same: 0, opposite: 0, other: 0 };
       const agreement = { iconPos: { compared: 0, agree: 0 }, iconNeg: { compared: 0, agree: 0 } };
       const textOnly = { POS: 0, NEG: 0, MIXED: 0 };
+      let overridden = 0;
       for (const row of rows) {
         const label = effectiveLabel(row.label, row.confidence, minConfidence);
         const emotionIds = row.emotion_ids ? String(row.emotion_ids).split(',').map(Number) : [];
@@ -91,8 +99,12 @@ const main = async ({ db = require('../config/db'), env = process.env } = {}) =>
           if (label !== 'NONE') textOnly[label] += 1;
           continue;
         }
-        if (label === 'NONE') continue;
         const kind = classifyRecord(emotionIds);
+        if (kind === RECORD_KIND.POS && effectiveLabel(row.label, row.confidence, overrideMinConfidence) === 'NEG') {
+          overridden += 1;
+          overrideContents.add(String(row.content_id));
+        }
+        if (label === 'NONE') continue;
         if (kind === RECORD_KIND.POS || kind === RECORD_KIND.NEG) {
           const bucket = agreement[kind === RECORD_KIND.POS ? 'iconPos' : 'iconNeg'];
           bucket.compared += 1;
@@ -105,6 +117,8 @@ const main = async ({ db = require('../config/db'), env = process.env } = {}) =>
       }
       report.iconVsText[type] = { ...icon, oppositeRatio: icon.compared ? Math.round((icon.opposite / icon.compared) * 1000) / 1000 : null };
       report.textOnlyRecords[type] = textOnly;
+      report.iconOverride[type] = overridden;
+      overrideTotal += overridden;
       const compared = agreement.iconPos.compared + agreement.iconNeg.compared;
       const agree = agreement.iconPos.agree + agreement.iconNeg.agree;
       agreementTotal.compared += compared;
@@ -118,6 +132,8 @@ const main = async ({ db = require('../config/db'), env = process.env } = {}) =>
       };
     }
     report.agreement.total = { ...agreementTotal, agreementPct: pct(agreementTotal.agree, agreementTotal.compared) };
+    report.iconOverride.records = overrideTotal;
+    report.iconOverride.contents = overrideContents.size;
     console.log(JSON.stringify(report));
   } catch (error) {
     console.log(JSON.stringify({ error: errorCode(error) }));

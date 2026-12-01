@@ -1198,3 +1198,33 @@ test('review sentiment flag on: a text-only NEG record excludes its content as a
   assert.deepEqual(failed.warnings.filter((e) => e.startsWith('explore_review')), ['explore_review_sentiment_unavailable']);
   assert.equal(sectionOf(failed.view, 'RECORD_STORY').status, 'OK');
 });
+
+test('icon override flag: a POS icon record of the anchor with a confident NEG text excludes it; below the threshold or flag off changes nothing', async () => {
+  const run = async ({ overrideIcon, useInReco = false, rows }) => {
+    const world = sentimentWorld();
+    world.explore.getEmotionRecords = async () => [{ content_id: 1, emotion_id: 1, title: '무빙', content_type: 'DRAMA', tmdb_id: 5001, source: 'OVERALL', record_id: 11 }];
+    const reads = [];
+    world.explore.getTextSentimentRecords = async (userId, limit, options) => { reads.push(options ?? null); return rows; };
+    const calls = anchorCalls();
+    const view = await service(world, {
+      getSimilarByGroup: calls.getSimilarByGroup, discover: emotionDiscover,
+      reviewSentimentConfig: () => ({ useInReco, minConfidence: 0.7, overrideIcon, overrideMinConfidence: 0.85 }),
+    }).getExploreView({ userId: '7' });
+    return { view, reads, excluded: calls.calls.map((c) => [c.group, c.contentType, c.excludeAnchorContentIds]) };
+  };
+  const iconRow = (confidence) => ({ content_id: 1, label: 'NEG', confidence, source: 'OVERALL', record_id: 11, has_icon: 1 });
+  const off = await run({ overrideIcon: false, rows: [iconRow(0.99)] });
+  assert.deepEqual(off.reads, [], 'both flags off: no read');
+  const on = await run({ overrideIcon: true, rows: [iconRow(0.9)] });
+  assert.deepEqual(on.reads, [{ includeIconRecords: true }]);
+  assert.notDeepEqual(on.excluded, off.excluded);
+  assert.ok(on.excluded.every(([, , ids]) => ids.includes('1')), 'content 1 is never an anchor');
+  assert.equal(sectionOf(on.view, 'RECORD_EMOTION').status, 'EMPTY', 'no 설렘 anchor from the overridden review');
+  assert.notEqual(sectionOf(off.view, 'RECORD_EMOTION').status, 'EMPTY', 'without the override the review is the 설렘 anchor');
+  const low = await run({ overrideIcon: true, rows: [iconRow(0.8)] });
+  assert.deepEqual(low.excluded, off.excluded);
+  assert.deepEqual(low.view, off.view);
+  // Override on, USE_IN_RECO off: an icon-less NEG row is not used.
+  const textOnly = await run({ overrideIcon: true, rows: [{ content_id: 1, label: 'NEG', confidence: 0.99, source: 'EPISODE', record_id: 12, has_icon: 0 }] });
+  assert.deepEqual(textOnly.excluded, off.excluded);
+});

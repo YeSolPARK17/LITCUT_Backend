@@ -10,6 +10,11 @@
 // WITHOUT an emotion icon may carry textLabel POS|NEG|MIXED, which counts as POS|NEG|MIXED in rule 1.
 // A record with an icon is judged by its icons only (the text label is ignored). Text labels give no
 // title emotion: the RECORD_EMOTION title still comes from icons only.
+// Icon override (REVIEW_SENTIMENT_OVERRIDE_ICON=true): a record whose icons give POS (설레요/놀랐어요,
+// also with an intense icon next to them) and whose text is judged NEG at or above
+// REVIEW_SENTIMENT_OVERRIDE_MIN_CONFIDENCE (record.textNegOverride) counts as MIXED. Icons giving
+// INTENSE (화나요/슬퍼요 only), NEG (애매해요) or MIXED are never changed, and a POS text never turns a
+// NEG icon around. An overridden record gives no title emotion.
 const defaultPolicy = require('../config/seedEmotionPolicy.json');
 
 const CATEGORY = Object.freeze({ POSITIVE: 'POSITIVE', INTENSE: 'INTENSE', WEAK_NEGATIVE: 'WEAK_NEGATIVE' });
@@ -76,7 +81,8 @@ const createSeedEligibility = (policy = defaultPolicy) => {
     if (categories.has(CATEGORY.INTENSE)) return RECORD_KIND.INTENSE;
     return TEXT_KINDS[textLabel] || RECORD_KIND.NONE;
   };
-  const kindOf = (record) => classifyRecord(record.emotionIds, record.textLabel ?? null);
+  const isOverridden = (record) => record.textNegOverride === true && classifyRecord(record.emotionIds) === RECORD_KIND.POS;
+  const kindOf = (record) => (isOverridden(record) ? RECORD_KIND.MIXED : classifyRecord(record.emotionIds, record.textLabel ?? null));
 
   // The emotion of a record used for the title: first of labelPriority among the given category.
   const labelOf = (record, category) => {
@@ -99,6 +105,7 @@ const createSeedEligibility = (policy = defaultPolicy) => {
     const newestFirst = [...withKind].reverse();
     const latestLabel = (category) => {
       for (const { record } of newestFirst) {
+        if (isOverridden(record)) continue;
         const id = labelOf(record, category);
         if (id !== null) return id;
       }
@@ -140,7 +147,7 @@ const createSeedEligibility = (policy = defaultPolicy) => {
     if (overallWithText.length) {
       const result = judge([newestOf(overallWithText)]);
       if (result.impression !== IMPRESSION.POSITIVE) return result;
-      const iconRecords = [...overall, ...episodes].filter((record) => (record.emotionIds || []).length)
+      const iconRecords = [...overall, ...episodes].filter((record) => (record.emotionIds || []).length && !isOverridden(record))
         .sort((a, b) => compareNullable(timeOf(a.recordedAt ?? a.createdAt), timeOf(b.recordedAt ?? b.createdAt))
           || compareNullable(numberOrNull(a.id), numberOrNull(b.id)))
         .reverse();
@@ -184,7 +191,12 @@ const createSeedEligibility = (policy = defaultPolicy) => {
   // textRows (optional): exploreRepository.getTextSentimentRecords rows (records without an icon,
   // current text, label POS|NEG|MIXED, confidence); minConfidence: below it a row counts as NONE.
   // No textRows (the default and REVIEW_SENTIMENT_USE_IN_RECO off): exactly the rules without text.
-  const buildSeedPolicy = ({ emotionRows = [], statusRows = [], textRows = [], minConfidence = 1 } = {}) => {
+  // iconTextRows (optional, REVIEW_SENTIMENT_OVERRIDE_ICON): text results of records WITH icons; a NEG
+  // at or above overrideMinConfidence marks that record (textNegOverride). A row whose record is not
+  // among the emotion rows is ignored.
+  const buildSeedPolicy = ({
+    emotionRows = [], statusRows = [], textRows = [], minConfidence = 1, iconTextRows = [], overrideMinConfidence = 1,
+  } = {}) => {
     const contents = new Map();
     const contentOf = (contentId) => {
       const key = String(contentId);
@@ -228,6 +240,12 @@ const createSeedEligibility = (policy = defaultPolicy) => {
         });
       }
       content.records.get(recordKey).textLabel = label;
+    });
+    iconTextRows.forEach((row) => {
+      if (effectiveLabel(row.label, row.confidence, overrideMinConfidence) !== 'NEG') return;
+      const source = row.source === 'OVERALL' ? 'OVERALL' : 'EPISODE';
+      const record = contents.get(String(row.content_id))?.records.get(`${source}:${row.record_id}`);
+      if (record && record.emotionIds.length) record.textNegOverride = true;
     });
     for (const row of statusRows) {
       contentOf(row.content_id).status = {

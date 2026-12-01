@@ -196,8 +196,8 @@ const createExploreService = ({
   getHomeShownIds = (userId) => homeRows.getRecentlyShownContentIds(userId),
   facts = contentFacts,
   seeds = seedEligibility,
-  // Review text sentiment flags (REVIEW_SENTIMENT_USE_IN_RECO, REVIEW_SENTIMENT_MIN_CONFIDENCE), read
-  // per request; injectable for tests.
+  // Review text sentiment flags (REVIEW_SENTIMENT_USE_IN_RECO, _MIN_CONFIDENCE, _OVERRIDE_ICON,
+  // _OVERRIDE_MIN_CONFIDENCE), read per request; injectable for tests.
   reviewSentimentConfig = () => readReviewSentimentConfig(process.env),
   // Age rule (services/ageRatingPolicy.js); injectable for tests.
   ages,
@@ -420,21 +420,33 @@ const createExploreService = ({
   // and the contents no record section may use as its anchor.
   // A failed read resolves to null (one warning per request): RECORD_PEOPLE/STORY/GENRE and the
   // genre fallback then work as before the rules; RECORD_EMOTION is EMPTY.
-  // With REVIEW_SENTIMENT_USE_IN_RECO=true the review text results of records without an icon are
-  // read too (services/reviewSentiment.js); a failed read only drops them (one warning), the
-  // icon rules work as without the flag. Flag off: no extra query, the call is the one before.
-  const textRowsOf = (ctx) => {
-    if (!reviewSentimentConfig().useInReco || typeof explore.getTextSentimentRecords !== 'function') return Promise.resolve(null);
-    return explore.getTextSentimentRecords(ctx.userId, SEED_EMOTION_ROWS).catch((error) => {
+  // Review text results (services/reviewSentiment.js), read only when a flag needs them:
+  //   REVIEW_SENTIMENT_USE_IN_RECO   records without an icon -> textRows
+  //   REVIEW_SENTIMENT_OVERRIDE_ICON records with an icon -> iconTextRows (POS icon + NEG text -> MIXED)
+  // A failed read only drops them (one warning); the icon rules work as without the flags. Both
+  // flags off: no extra query and the seed rules get exactly { emotionRows, statusRows }.
+  const textInputsOf = (ctx) => {
+    const config = reviewSentimentConfig();
+    if ((!config.useInReco && !config.overrideIcon) || typeof explore.getTextSentimentRecords !== 'function') return Promise.resolve(null);
+    const read = config.overrideIcon
+      ? explore.getTextSentimentRecords(ctx.userId, SEED_EMOTION_ROWS, { includeIconRecords: true })
+      : explore.getTextSentimentRecords(ctx.userId, SEED_EMOTION_ROWS);
+    return read.then((rows) => {
+      const hasIcon = (row) => Number(row.has_icon) === 1;
+      return {
+        ...(config.useInReco ? { textRows: rows.filter((row) => !hasIcon(row)), minConfidence: config.minConfidence } : {}),
+        ...(config.overrideIcon ? { iconTextRows: rows.filter(hasIcon), overrideMinConfidence: config.overrideMinConfidence } : {}),
+      };
+    }).catch((error) => {
       warn('explore_review_sentiment_unavailable', { code: errorCode(error), reason: error?.name || null });
       return null;
     });
   };
   const seedPolicyOf = (ctx) => {
     if (!ctx.seedPolicy) {
-      ctx.seedPolicy = Promise.all([explore.getEmotionRecords(ctx.userId, SEED_EMOTION_ROWS), explore.getSeedStatuses(ctx.userId), textRowsOf(ctx)])
-        .then(([emotionRows, statusRows, textRows]) => seeds.buildSeedPolicy(textRows
-          ? { emotionRows, statusRows, textRows, minConfidence: reviewSentimentConfig().minConfidence }
+      ctx.seedPolicy = Promise.all([explore.getEmotionRecords(ctx.userId, SEED_EMOTION_ROWS), explore.getSeedStatuses(ctx.userId), textInputsOf(ctx)])
+        .then(([emotionRows, statusRows, textInputs]) => seeds.buildSeedPolicy(textInputs
+          ? { emotionRows, statusRows, ...textInputs }
           : { emotionRows, statusRows }))
         .catch((error) => {
           warn('explore_seed_rules_unavailable', { code: errorCode(error), reason: error?.name || null });
