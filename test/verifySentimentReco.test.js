@@ -35,8 +35,8 @@ const world = ({ sentimentRows } = {}) => {
       assert.match(sql, /^\s*SELECT/);
       if (sql.includes('UNION SELECT content_id FROM scene_record')) return [[1, 2, 3, 4].map((id) => ({ content_id: id }))];
       if (sql.includes('FROM content WHERE content_id IN')) return [params.map((id) => ({ content_id: Number(id), title: `작품${id}`, content_type: 'DRAMA', tmdb_id: Number(id) }))];
-      if (sql.includes('TIMESTAMPDIFF')) return [[{ lag: 3 }, { lag: 5 }, { lag: 9 }, { lag: 86400 }]];
-      if (sql.includes('MAX(episode_number)')) return [[{ n: 2 }]];
+      if (sql.includes('TIMESTAMPDIFF')) return [[{ lag_seconds: 3 }, { lag_seconds: 5 }, { lag_seconds: 9 }, { lag_seconds: 86400 }]];
+      if (sql.includes('MAX(episode_number)')) return [[{ max_episode: 2 }]];
       throw new Error(`unexpected ${sql}`);
     },
   };

@@ -73,6 +73,12 @@ const tableExists = async (db) => {
   return Number(row.n) > 0;
 };
 
+// One page of targets of one type (keyset on the record ID).
+const pageQuery = (type) => {
+  const s = SOURCES[type];
+  return `SELECT r.${s.id} AS record_id, r.user_id ${targetFrom(type)} AND r.${s.id} > ? ORDER BY r.${s.id} LIMIT ${PAGE_SIZE}`;
+};
+
 const print = (event, details) => console.log(JSON.stringify({ event, at: new Date().toISOString(), ...details }));
 
 const check = async (db, options) => {
@@ -161,11 +167,7 @@ const run = async (db, options) => {
   for (const type of options.types) {
     let lastId = 0;
     while (!stopping) {
-      const s = SOURCES[type];
-      const [rows] = await db.query(
-        `SELECT r.${s.id} AS record_id, r.user_id ${targetFrom(type)} AND r.${s.id} > ? ORDER BY r.${s.id} LIMIT ${PAGE_SIZE}`,
-        [lastId],
-      );
+      const [rows] = await db.query(pageQuery(type), [lastId]);
       if (!rows.length) break;
       lastId = rows[rows.length - 1].record_id;
       let index = 0;
@@ -207,4 +209,4 @@ const main = async () => {
 
 if (require.main === module) main();
 
-module.exports = { parseArgs, targetFrom, check };
+module.exports = { parseArgs, targetFrom, pageQuery, check };

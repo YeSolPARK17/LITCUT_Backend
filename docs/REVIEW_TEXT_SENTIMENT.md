@@ -210,3 +210,45 @@ node scripts/verify_sentiment_reco.cjs --user=<id> --content=<id> --text="..." -
   - 서버 안에서 동시 2건까지 처리하므로, 저장이 몰리면 대기열만큼 늦어진다.
 - **실제 값:** `--user` 출력의 "감상평 분석 지연"(저장 시각 → analyzed_at, 초 단위 중앙값·90%·최대)으로 확인한다. 600초를 넘는 건은 백필 등으로 따로 센다.
 - **시연 팁:** 총평을 저장하고 5~10초 뒤에 추천 탭을 연다. 또는 `--user`, `--content`로 반영됐는지 먼저 확인한다.
+
+### MySQL 8.0 문법 확인 (2026-12-01)
+
+서버(MySQL 8.0.46)에서 `verify_sentiment_reco.cjs`가 `ER_PARSE_ERROR`로 실패했다.
+
+- **원인:** 분석 지연 쿼리의 별칭 `AS lag`. `LAG`는 MySQL 8.0.2부터 윈도 함수 예약어다.
+- **수정:** `lag_seconds`로 바꿨다.
+- **실패 출력 개선:** 이제 실패하면 `확인 실패 [단계 이름]: err.code | errno | err.sqlMessage` 형식으로 출력한다.
+  - `sqlMessage`의 `near '...'` 부분에 들어간 파라미터 값(숫자·문자열)은 `?`로 바꾼다.
+  - 이메일과 비밀값은 가린다.
+
+**재발 방지: `scripts/check_sql_mysql8.cjs`**
+
+감상평 기능이 보내는 SQL 전부(verify, check, backfill 스크립트, 서버 분석, 기준작 조회)를 모아서 검사한다.
+
+- **정적 검사:** 아래 항목을 확인한다.
+  - 예약어를 별칭으로 쓰지 않았는지
+  - 한 번에 한 문장만 보내는지
+  - `?` 플레이스홀더 개수가 파라미터 개수와 맞는지
+- **EXPLAIN 검사:** 읽기 쿼리를 READ ONLY 세션에서 `EXPLAIN`으로 파싱하고 실제 스키마와 대조한다. 쓰기 쿼리(upsert)는 정적 검사만 한다.
+
+```bash
+node scripts/check_sql_mysql8.cjs            # 서버: .env DB에 EXPLAIN (읽기 전용, 쿼리 실행 없음)
+node scripts/check_sql_mysql8.cjs --static   # DB 없이 정적 검사만
+```
+
+`npm test`의 `test/sqlMysql8.test.js`는 정적 검사를 항상 실행한다. EXPLAIN 검사는 `LITCUT_MYSQL8_TEST_DB`가 있을 때만 실행한다.
+
+**로컬 검증용 임시 MySQL 8 띄우기**
+
+시스템 서비스(MySQL80)는 건드리지 않는다. 데이터 디렉터리는 임시 폴더를 쓴다.
+
+```bash
+MYSQL="/c/Program Files/MySQL/MySQL Server 8.0/bin"; D=<임시 폴더>
+"$MYSQL/mysqld.exe" --no-defaults --initialize-insecure --basedir="C:/Program Files/MySQL/MySQL Server 8.0" --datadir="$D/data"
+"$MYSQL/mysqld.exe" --no-defaults --basedir="C:/Program Files/MySQL/MySQL Server 8.0" --datadir="$D/data" --port=3399 --bind-address=127.0.0.1 --mysqlx=OFF &
+"$MYSQL/mysql.exe" -h127.0.0.1 -P3399 -uroot -e "CREATE DATABASE login_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+"$MYSQL/mysql.exe" -h127.0.0.1 -P3399 -uroot login_db < scripts/schema.sql
+"$MYSQL/mysql.exe" -h127.0.0.1 -P3399 -uroot login_db < scripts/migrations/proposed_add_overall_review_emotion.sql
+"$MYSQL/mysql.exe" -h127.0.0.1 -P3399 -uroot login_db < scripts/migrations/proposed_20261201_review_text_sentiment.sql
+LITCUT_MYSQL8_TEST_DB=127.0.0.1:3399/login_db node --test test/sqlMysql8.test.js
+```
