@@ -510,3 +510,120 @@ test('check script: icon POS/NEG vs text agreement (counts and %), threshold app
   assert.equal(report.stale, 2);
   assert.deepEqual(Object.keys(report.current), ['OVERALL', 'EPISODE'], 'no SCENE');
 });
+
+// ── icon override (REVIEW_SENTIMENT_OVERRIDE_ICON): POS icon + confident NEG text -> MIXED ──
+const neg = (record) => ({ ...record, textNegOverride: true });
+
+test('override: a POS icon record with a NEG text counts as MIXED; INTENSE, 애매해요 and MIXED icons are never changed; no POS-text reversal', () => {
+  const alone = (record) => contentImpression({ overall: [record] });
+  assert.deepEqual(alone(overall([1])), { impression: IMPRESSION.POSITIVE, emotionId: 1 });
+  assert.deepEqual(alone(neg(overall([1]))), { impression: IMPRESSION.UNDECIDED, emotionId: null }, '설레요 + NEG text -> MIXED alone -> not an anchor');
+  assert.deepEqual(alone(neg(overall([2]))), { impression: IMPRESSION.UNDECIDED, emotionId: null }, '놀랐어요 too');
+  assert.deepEqual(alone(neg(overall([1, 5]))), { impression: IMPRESSION.UNDECIDED, emotionId: null }, 'a POS icon next to an intense one is still a POS icon');
+  for (const ids of [[4], [5], [4, 5], [3], [3, 4], [1, 3]]) {
+    assert.deepEqual(alone(neg(overall(ids))), alone(overall(ids)), `icons ${ids} are not changed`);
+  }
+  assert.deepEqual(alone(overall([3], 'POS')), alone(overall([3])), 'a POS text never turns a NEG icon around');
+});
+
+test('override in the overall-first rule: an overridden overall review still decides alone (excluded even when episodes are positive)', () => {
+  const episodes = [episode(1, [1]), episode(2, [1]), episode(3, [2])];
+  assert.equal(contentImpression({ overall: [overall([1])], episodes }).impression, IMPRESSION.POSITIVE);
+  assert.equal(contentImpression({ overall: [neg(overall([1]))], episodes }).impression, IMPRESSION.UNDECIDED);
+  // An overridden EPISODE does not matter while a (not overridden) overall review with an icon decides.
+  assert.equal(contentImpression({ overall: [overall([1])], episodes: [episode(1, [1]), neg(episode(2, [1]))] }).impression, IMPRESSION.POSITIVE);
+});
+
+test('override in the episode weights (1, 2, 3... in episode order): MIXED adds its weight to the total, not to POS; never a title emotion', () => {
+  // POS POS MIXED(last): 3/6 = 0.5 < 0.6 -> UNDECIDED.
+  assert.equal(contentImpression({ episodes: [episode(1, [1]), episode(2, [1]), neg(episode(3, [1]))] }).impression, IMPRESSION.UNDECIDED);
+  // MIXED(first) POS POS: 5/6 = 0.83 -> POSITIVE.
+  assert.equal(contentImpression({ episodes: [neg(episode(1, [1])), episode(2, [1]), episode(3, [1])] }).impression, IMPRESSION.POSITIVE);
+  // POS POS POS MIXED(놀랐어요, last): 6/10 = 0.6 -> POSITIVE, and the title skips the overridden record.
+  assert.deepEqual(contentImpression({ episodes: [episode(1, [1]), episode(2, [1]), episode(3, [1]), neg(episode(4, [2]))] }),
+    { impression: IMPRESSION.POSITIVE, emotionId: 1 });
+  // Without the override the same records give 놀랐어요 (newest) as the title.
+  assert.deepEqual(contentImpression({ episodes: [episode(1, [1]), episode(2, [1]), episode(3, [1]), episode(4, [2])] }),
+    { impression: IMPRESSION.POSITIVE, emotionId: 2 });
+});
+
+test('buildSeedPolicy iconTextRows: NEG at or above overrideMinConfidence marks the icon record; below, intense icons, unknown records and POS text change nothing', () => {
+  const emotionRows = [
+    { content_id: 1, emotion_id: 1, source: 'OVERALL', record_id: 11, title: 'A', content_type: 'DRAMA', tmdb_id: 1 },
+    { content_id: 2, emotion_id: 1, source: 'EPISODE', record_id: 21, episode_number: 1, title: 'B', content_type: 'DRAMA', tmdb_id: 2 },
+    { content_id: 3, emotion_id: 4, source: 'OVERALL', record_id: 31, title: 'C', content_type: 'DRAMA', tmdb_id: 3 },
+  ];
+  const statusRows = [{ content_id: 3, watch_status: 'WATCHED' }];
+  const row = (contentId, source, recordId, label, confidence) => ({ content_id: contentId, source, record_id: recordId, label, confidence, has_icon: 1 });
+  const plain = buildSeedPolicy({ emotionRows, statusRows });
+  assert.deepEqual(plain.blockedAnchorIds, []);
+  const empty = buildSeedPolicy({ emotionRows, statusRows, iconTextRows: [], overrideMinConfidence: 0.85 });
+  assert.deepEqual([empty.blockedAnchorIds, empty.emotionSeeds], [plain.blockedAnchorIds, plain.emotionSeeds]);
+
+  const policy = buildSeedPolicy({
+    emotionRows,
+    statusRows,
+    iconTextRows: [
+      row(1, 'OVERALL', 11, 'NEG', 0.9), // overridden -> content 1 excluded
+      row(2, 'EPISODE', 21, 'NEG', 0.8), // below 0.85 -> unchanged
+      row(3, 'OVERALL', 31, 'NEG', 0.99), // 화나요 icon -> unchanged
+      row(4, 'EPISODE', 41, 'NEG', 0.99), // not among the emotion rows -> ignored
+      row(2, 'OVERALL', 99, 'POS', 0.99),
+    ],
+    overrideMinConfidence: 0.85,
+  });
+  assert.deepEqual(policy.blockedAnchorIds, ['1']);
+  assert.deepEqual(policy.emotionSeeds.map((s) => s.content_id), [2, 3]);
+});
+
+test('getTextSentimentRecords includeIconRecords: icon records too, with has_icon; default SQL unchanged', async () => {
+  const calls = [];
+  const repo = createExploreRepository({ query: async (sql, params) => { calls.push({ sql, params }); return [[]]; } });
+  await repo.getTextSentimentRecords('7', 2000);
+  await repo.getTextSentimentRecords('7', 2000, { includeIconRecords: true });
+  const [plain, withIcons] = calls.map((c) => c.sql);
+  assert.match(plain, /NOT EXISTS \(SELECT 1 FROM episode_record_emotion/);
+  assert.doesNotMatch(plain, /has_icon/);
+  assert.doesNotMatch(withIcons, /NOT EXISTS/);
+  assert.match(withIcons, /EXISTS \(SELECT 1 FROM episode_record_emotion ere WHERE ere\.episode_record_id = er\.episode_record_id\) AS has_icon/);
+  assert.match(withIcons, /EXISTS \(SELECT 1 FROM overall_review_emotion ore WHERE ore\.overall_review_id = r\.overall_review_id\) AS has_icon/);
+  assert.match(withIcons, /SHA2\(COALESCE\(er\.review_text, ''\), 256\)/);
+  assert.match(withIcons, /er\.deleted_at IS NULL/);
+});
+
+test('override settings: flag default false, threshold default 0.85', () => {
+  assert.equal(readConfig({}).overrideIcon, false);
+  assert.equal(readConfig({}).overrideMinConfidence, 0.85);
+  assert.equal(readConfig({ REVIEW_SENTIMENT_OVERRIDE_ICON: 'true' }).overrideIcon, true);
+  assert.equal(readConfig({ REVIEW_SENTIMENT_OVERRIDE_MIN_CONFIDENCE: '0.9' }).overrideMinConfidence, 0.9);
+  assert.equal(readConfig({ REVIEW_SENTIMENT_OVERRIDE_MIN_CONFIDENCE: 'x' }).overrideMinConfidence, 0.85);
+});
+
+test('check script: records (and contents) the icon override would change, counts only, also while the flag is off', async () => {
+  const { main } = require('../scripts/check_review_sentiment.cjs');
+  const overallRows = [
+    { content_id: 1, label: 'NEG', confidence: 0.9, emotion_ids: '1' }, // counts
+    { content_id: 1, label: 'NEG', confidence: 0.95, emotion_ids: '2' }, // counts (same content)
+    { content_id: 2, label: 'NEG', confidence: 0.8, emotion_ids: '1' }, // below 0.85
+    { content_id: 3, label: 'NEG', confidence: 0.99, emotion_ids: '5' }, // intense icon
+    { content_id: 4, label: 'NEG', confidence: 0.99, emotion_ids: '1,3' }, // MIXED icons
+    { content_id: 5, label: 'NEG', confidence: 0.99, emotion_ids: null }, // no icon
+  ];
+  const episodeRows = [{ content_id: 6, label: 'NEG', confidence: 0.86, emotion_ids: '1,4' }]; // counts
+  const db = {
+    async query(sql) {
+      if (sql.includes('information_schema')) return [[{ n: 1 }]];
+      if (sql.includes('GROUP BY rts.label')) return [[]];
+      if (sql.startsWith('SELECT COUNT(*) AS n FROM review_text_sentiment')) return [[{ n: 0 }]];
+      if (sql.includes('GROUP_CONCAT')) return [sql.includes('overall_review_emotion') ? overallRows : episodeRows];
+      throw new Error('unexpected');
+    },
+    async end() {},
+  };
+  const lines = [];
+  const log = console.log;
+  console.log = (line) => lines.push(line);
+  try { await main({ db, env: {} }); } finally { console.log = log; }
+  const report = JSON.parse(lines[0]);
+  assert.deepEqual(report.iconOverride, { enabled: false, overrideMinConfidence: 0.85, OVERALL: 2, EPISODE: 1, records: 3, contents: 2 });
+});

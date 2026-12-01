@@ -1,10 +1,14 @@
-# 감상평 텍스트 감정 분석 (2026-12-01)
+# 감상평 텍스트 감정 분석 (2026-12-01, 아이콘 보정 2026-12-01 추가)
 
 사용자가 쓴 감상평 텍스트(총평·회차 기록)를 OpenAI로 긍정·부정·섞임·판단불가(POS·NEG·MIXED·NONE)로 분류해 저장한다. **감정 아이콘이 없는 기록**에 한해 기록 기반 탐색 섹션의 기준작 규칙(`services/seedEligibility.js`)에 반영한다.
 
-핵심 효과: **부정적인 감상을 남긴 작품은 추천 기준작에서 제외된다.** 아이콘 없이 텍스트만 남긴 기록도 같다. 긍정 판정은 그 작품을 기준작 후보로 유지할 뿐이고, 아이콘 없는 기록은 원래도 후보였으므로 추천을 더 늘리지는 않는다.
+핵심 효과: **부정적인 감상을 남긴 작품은 추천 기준작에서 제외된다.** 두 가지 경우가 있다.
+- 아이콘 없이 텍스트만 남긴 기록이 부정적인 경우(`REVIEW_SENTIMENT_USE_IN_RECO`).
+- **감정 아이콘은 긍정(설레요·놀랐어요)인데 텍스트가 확실히 부정적인 경우**(`REVIEW_SENTIMENT_OVERRIDE_ICON`, 4-1절). 앱은 아이콘 없이 총평·회차 기록을 저장할 수 없어서, 실제로 효과가 나는 쪽은 주로 이 경우다.
 
-플래그 두 개가 모두 꺼져 있으면(기본값) 서버 동작은 이 기능이 생기기 전과 같다. 이 점은 `test/reviewSentiment.test.js`와 `test/explore.test.js`로 확인한다.
+긍정 판정은 그 작품을 기준작 후보로 유지할 뿐이고, 추천을 더 늘리지는 않는다.
+
+플래그 세 개(`ANALYZE_ENABLED`, `USE_IN_RECO`, `OVERRIDE_ICON`)가 모두 꺼져 있으면(기본값) 서버 동작은 이 기능이 생기기 전과 같다. 이 점은 `test/reviewSentiment.test.js`와 `test/explore.test.js`로 확인한다.
 
 ## 1. 대상 필드
 
@@ -60,7 +64,7 @@
 - **기록 하나의 판정(`classifyRecord(emotionIds, textLabel)`):**
   - 아이콘이 있으면 아이콘으로만 판정하고 텍스트 결과는 무시한다.
   - 아이콘으로 판정이 NONE일 때만 텍스트 POS/NEG/MIXED가 그대로 POS/NEG/MIXED가 된다.
-  - 아이콘과 텍스트가 반대인 경우의 처리는 이번에 바꾸지 않았다. 아래 6절 점검 스크립트로 비율을 보고 나중에 정한다.
+  - 예외: 아이콘이 POS인데 텍스트가 확실히 NEG이면 MIXED로 본다(4-1절, `REVIEW_SENTIMENT_OVERRIDE_ICON`).
 - **작품 인상(총평 우선, 회차 가중치)은 기존 규칙 그대로다.**
   - 아이콘이 있는 총평이 있으면 그 총평이 단독으로 결정한다(기존).
   - 없으면 텍스트 판정만 있는 총평 중 최신 것이 단독으로 결정한다.
@@ -69,9 +73,30 @@
   - 텍스트만 있는 기록이 POS인 작품은 기준작 후보로 남는다(POSITIVE).
   - 마지막 기록이 NEG이거나 긍정 비율이 0.6 미만이면 기준작에서 빠진다(UNDECIDED → `excludeAnchorContentIds`).
   - 텍스트에는 감정 아이콘이 없어서 "감정(RECORD_EMOTION)" 섹션 제목을 만들지 않는다. 텍스트 판정 총평이 결정한 작품의 제목 감정은, 그 작품의 다른 기록에 있는 최신 긍정 아이콘에서 가져온다.
-- **조회:** `exploreRepository.getTextSentimentRecords`가 아이콘 없는 기록, 현재 텍스트와 같은 해시, 삭제 안 된 기록, POS·NEG·MIXED 조건으로 최대 2000행 읽는다.
+- **조회:** `exploreRepository.getTextSentimentRecords`가 현재 텍스트와 같은 해시, 삭제 안 된 기록, POS·NEG·MIXED 조건으로 최대 2000행 읽는다. 기본은 아이콘 없는 기록만 읽고, `OVERRIDE_ICON`이 켜져 있으면 아이콘 있는 기록도 `has_icon`과 함께 읽는다.
+  - 두 플래그(`USE_IN_RECO`, `OVERRIDE_ICON`)가 모두 꺼져 있으면 이 조회 자체를 하지 않는다.
   - 읽기에 실패하면 경고 한 번만 남기고, 아이콘 규칙은 그대로 동작한다.
   - 테이블이 없으면 `[]`를 돌려준다.
+
+### 4-1. 아이콘 보정: 긍정 아이콘 + 확실한 부정 텍스트 → MIXED
+
+`REVIEW_SENTIMENT_OVERRIDE_ICON=true`일 때만 동작한다(기본 `false`).
+
+- **대상 기록:** 아이콘 판정이 **POS**이고, 같은 기록의 현재 텍스트 판정이 **NEG**이며 신뢰도가 `REVIEW_SENTIMENT_OVERRIDE_MIN_CONFIDENCE`(기본 0.85) 이상인 기록.
+  - 아이콘 판정 POS: 설레요·놀랐어요. 화나요·슬퍼요가 같이 있어도 긍정 아이콘이 있으면 POS다(기존 규칙 2).
+- **처리:** 그 기록을 **MIXED**로 본다.
+- **바꾸지 않는 것:**
+  - 아이콘 판정이 INTENSE(화나요·슬퍼요만), NEG(애매해요), MIXED(긍정 + 애매해요)인 기록.
+  - 텍스트 POS로 NEG 아이콘을 뒤집는 것(이번에는 제외 방향만 한다).
+  - 텍스트 판정이 MIXED이거나 신뢰도가 0.85 미만인 경우.
+- **총평 우선 규칙에서:** 보정된 총평도 "아이콘이 있는 총평"이라 **단독으로 결정**한다. MIXED 하나만으로는 긍정 비율이 0이므로 UNDECIDED가 되고, 회차 기록이 모두 긍정이어도 그 작품은 **기준작에서 빠진다.** 반대로 보정되지 않은 아이콘 총평이 결정하면, 보정된 회차 기록은 영향이 없다.
+- **회차 가중치 계산에서:** 보정된 회차 기록은 MIXED로 들어간다. 가중치(1, 2, 3…)는 분모(total)에만 더해지고 분자(POS)에는 더해지지 않는다.
+  - 긍정·긍정·보정(마지막): 3/6 = 0.5 < 0.6 → UNDECIDED, 제외
+  - 보정(첫 회)·긍정·긍정: 5/6 ≈ 0.83 → POSITIVE, 유지
+  - 긍정·긍정·긍정·보정(마지막): 6/10 = 0.6 → POSITIVE, 유지
+  - 마지막 기록이 MIXED여도 "마지막이 NEG면 제외" 규칙에는 걸리지 않고, 비율로만 판단한다.
+- **감정 섹션 제목:** 보정된 기록의 아이콘은 쓰지 않는다. 다른 기록의 최신 긍정 아이콘을 쓴다.
+- **테스트:** `test/reviewSentiment.test.js`(override 항목)와 `test/explore.test.js`(icon override flag).
 
 ## 5. 플래그와 설정
 
@@ -80,6 +105,8 @@
 | `REVIEW_SENTIMENT_ANALYZE_ENABLED` | `false` | `true`일 때만 저장 시 분석해서 테이블에 기록 |
 | `REVIEW_SENTIMENT_USE_IN_RECO` | `false` | `true`일 때만 탐색 기준작 규칙에서 사용 |
 | `REVIEW_SENTIMENT_MIN_CONFIDENCE` | `0.7` | 이 값 미만은 추천에서 NONE |
+| `REVIEW_SENTIMENT_OVERRIDE_ICON` | `false` | `true`일 때만 4-1절 아이콘 보정 |
+| `REVIEW_SENTIMENT_OVERRIDE_MIN_CONFIDENCE` | `0.85` | 아이콘 보정에 필요한 NEG 신뢰도(0~1) |
 | `REVIEW_SENTIMENT_TIMEOUT_MS` | `10000` | 1000~60000 |
 | `REVIEW_SENTIMENT_MODEL` | (없음 → `OPENAI_TEXT_MODEL`) | 보통 비워 둔다 |
 
@@ -101,9 +128,11 @@
    - `iconVsText`: 아이콘과 텍스트가 반대인 비율(`oppositeRatio`)
    - `agreement`: **아이콘 POS/NEG와 텍스트 판정의 일치율(%)**. 아이콘 POS 기준, 아이콘 NEG 기준, 둘의 합을 유형별과 전체(`total`)로 낸다. 신뢰도 기준 이상인 POS/NEG/MIXED 판정만 비교하고, MIXED 판정은 불일치로 센다.
    - `textOnlyRecords`: 추천에 쓰일 텍스트 전용 기록 수
+   - `iconOverride`: **아이콘 보정을 켜면 영향받는 기록 수**. 플래그가 꺼져 있어도 계산한다. 유형별 개수, 전체 `records`, 해당 작품 수 `contents`.
 6. 결과를 본 뒤 `REVIEW_SENTIMENT_USE_IN_RECO=true`로 바꾸고 재시작한다.
+7. `iconOverride.records`를 보고 `REVIEW_SENTIMENT_OVERRIDE_ICON=true`로 바꾸고 재시작한다. 이 값이 0이면 켜도 추천 결과는 같다.
 
-**되돌리기:** 플래그 두 개를 `false`로 바꾸고 재시작하면 즉시 이전 동작으로 돌아간다. 테이블은 남겨 두어도 아무도 읽지 않는다.
+**되돌리기:** 플래그를 `false`로 바꾸고 재시작하면 즉시 이전 동작으로 돌아간다. 테이블은 남겨 두어도 아무도 읽지 않는다.
 
 ## 7. 비용 계산
 
@@ -115,7 +144,7 @@
 
 ## 8. 발표용 한 줄
 
-> 감상평 텍스트를 AI로 분석해, 부정적인 감상을 남긴 작품은 감정 아이콘을 고르지 않았더라도 추천 기준에서 제외합니다. 원문은 저장하지 않고, 개인정보를 가린 텍스트만 분석합니다.
+> 감상평 텍스트를 AI로 분석해, 감정 아이콘과 반대로 확실히 부정적인 감상을 남긴 작품도 추천 기준에서 제외합니다. 원문은 저장하지 않고, 개인정보를 가린 텍스트만 분석합니다.
 
 말할 때 주의: "긍정이면 더 추천한다"는 표현은 쓰지 않는다. 긍정 판정은 기준작 후보를 유지할 뿐이다.
 

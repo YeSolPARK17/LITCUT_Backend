@@ -169,25 +169,29 @@ const createExploreRepository = (db = pool) => {
   // POS/NEG/MIXED only; the confidence threshold is applied by services/seedEligibility.js.
   // Same row shape as getEmotionRecords, with label and confidence instead of emotion_id.
   // review_text_sentiment or overall_review_emotion missing (migration not applied) -> [].
-  const getTextSentimentRecords = async (userId, limit = 2000) => {
+  // includeIconRecords (REVIEW_SENTIMENT_OVERRIDE_ICON): records with an icon too, and every row
+  // carries has_icon (1/0). Without it the SQL is the icon-less one above (no has_icon column).
+  const getTextSentimentRecords = async (userId, limit = 2000, { includeIconRecords = false } = {}) => {
+    const episodeIcon = 'EXISTS (SELECT 1 FROM episode_record_emotion ere WHERE ere.episode_record_id = er.episode_record_id)';
+    const overallIcon = 'EXISTS (SELECT 1 FROM overall_review_emotion ore WHERE ore.overall_review_id = r.overall_review_id)';
     const episodeSql = `
       SELECT er.content_id, s.label, s.confidence, er.updated_at AS recorded_at, c.title, c.content_type, c.tmdb_id,
-        'EPISODE' AS source, er.episode_record_id AS record_id, er.episode_number, er.created_at
+        'EPISODE' AS source, er.episode_record_id AS record_id, er.episode_number, er.created_at${includeIconRecords ? `, ${episodeIcon} AS has_icon` : ''}
       FROM episode_record er
       INNER JOIN review_text_sentiment s ON s.record_type = 'EPISODE' AND s.record_id = er.episode_record_id
         AND s.user_id = er.user_id AND s.text_hash = SHA2(COALESCE(er.review_text, ''), 256)
       INNER JOIN content c ON c.content_id = er.content_id AND c.deleted_at IS NULL
       WHERE er.user_id = ? AND er.deleted_at IS NULL AND s.label IN ('POS', 'NEG', 'MIXED')
-        AND NOT EXISTS (SELECT 1 FROM episode_record_emotion ere WHERE ere.episode_record_id = er.episode_record_id)`;
+        ${includeIconRecords ? '' : `AND NOT ${episodeIcon}`}`;
     const overallSql = `
       SELECT r.content_id, s.label, s.confidence, r.updated_at AS recorded_at, c.title, c.content_type, c.tmdb_id,
-        'OVERALL' AS source, r.overall_review_id AS record_id, NULL AS episode_number, r.created_at
+        'OVERALL' AS source, r.overall_review_id AS record_id, NULL AS episode_number, r.created_at${includeIconRecords ? `, ${overallIcon} AS has_icon` : ''}
       FROM overall_review r
       INNER JOIN review_text_sentiment s ON s.record_type = 'OVERALL' AND s.record_id = r.overall_review_id
         AND s.user_id = r.user_id AND s.text_hash = SHA2(COALESCE(r.review_text, ''), 256)
       INNER JOIN content c ON c.content_id = r.content_id AND c.deleted_at IS NULL
       WHERE r.user_id = ? AND r.deleted_at IS NULL AND s.label IN ('POS', 'NEG', 'MIXED')
-        AND NOT EXISTS (SELECT 1 FROM overall_review_emotion ore WHERE ore.overall_review_id = r.overall_review_id)`;
+        ${includeIconRecords ? '' : `AND NOT ${overallIcon}`}`;
     try {
       const [rows] = await db.query(
         `${episodeSql} UNION ALL ${overallSql} ORDER BY recorded_at DESC, content_id DESC, record_id DESC LIMIT ?`,

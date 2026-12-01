@@ -26,7 +26,7 @@ recommendation/output/tfidf/
 - 서버는 시작할 때 모델을 한 번 읽는다. 모델을 새로 만들면 재시작해야 반영된다.
 - 모델 파일이 없음 → `MODEL_NOT_FOUND`, 깨짐(체크섬·JSON·포인터) → 초기화 실패, DB 확인 실패 → `TFIDF_DB_UNAVAILABLE`. 어느 경우든 서버는 정상 기동하고, 해당 섹션은 빈 결과(EMPTY), `/health`의 `similarityProvider`는 `unavailable`. 원인은 시작 로그 `Similarity provider: tfidf ...` 한 줄에 나온다.
 - 모델의 작품 ID는 그 DB의 `content_id`다. 런타임은 DB에서 `content_type`·`tmdb_id`가 모델과 같은 작품만 쓰므로, 다른 DB로 만든 모델이 잘못 매칭되지 않는다.
-- 근거 규칙(`services/seedEligibility.js`)이 제외한 작품은 `excludeAnchorContentIds`로 전달되어 기준작이 되지 않는다. `REVIEW_SENTIMENT_USE_IN_RECO=true`이면 아이콘 없는 기록의 감상평 텍스트 판정(NEG 등)도 이 제외에 들어간다([REVIEW_TEXT_SENTIMENT.md](REVIEW_TEXT_SENTIMENT.md)).
+- 근거 규칙(`services/seedEligibility.js`)이 제외한 작품은 `excludeAnchorContentIds`로 전달되어 기준작이 되지 않는다. `REVIEW_SENTIMENT_USE_IN_RECO=true`이면 아이콘 없는 기록의 감상평 텍스트 판정(NEG 등)도, `REVIEW_SENTIMENT_OVERRIDE_ICON=true`이면 긍정 아이콘과 반대로 확실히 부정인 텍스트도 이 제외에 들어간다([REVIEW_TEXT_SENTIMENT.md](REVIEW_TEXT_SENTIMENT.md)).
 
 ## 서버 실행 순서
 
