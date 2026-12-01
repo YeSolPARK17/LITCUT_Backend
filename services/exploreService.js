@@ -22,6 +22,7 @@ const { dramaKeywordDiscovers } = require('./genreKeywords');
 const { toCardContent, toNumberOrNull } = require('./homeCards');
 const emotionMapping = require('../config/emotionMapping.json');
 const seedEligibility = require('./seedEligibility');
+const { seedPolicyInputs } = require('./seedEligibility');
 const { readConfig: readReviewSentimentConfig } = require('./reviewSentiment');
 const { logWarning } = require('../utils/logger');
 const { hasHangul } = require('../utils/contentTitle');
@@ -311,6 +312,7 @@ const createExploreService = ({
     trace('story_anchors', {
       anchors: evaluated.map((entry) => ({
         results: entry.rows.length, afterFilters: byAnchor[entry.index].length, left: entry.left,
+        anchorContentId: entry.id,
         contentIds: entry.rows.map((row) => String(row.contentId)),
       })),
       chosenIndex: chosen ? chosen.index : null,
@@ -425,29 +427,21 @@ const createExploreService = ({
   //   REVIEW_SENTIMENT_OVERRIDE_ICON records with an icon -> iconTextRows (POS icon + NEG text -> MIXED)
   // A failed read only drops them (one warning); the icon rules work as without the flags. Both
   // flags off: no extra query and the seed rules get exactly { emotionRows, statusRows }.
-  const textInputsOf = (ctx) => {
-    const config = reviewSentimentConfig();
+  const sentimentRowsOf = (ctx, config) => {
     if ((!config.useInReco && !config.overrideIcon) || typeof explore.getTextSentimentRecords !== 'function') return Promise.resolve(null);
     const read = config.overrideIcon
       ? explore.getTextSentimentRecords(ctx.userId, SEED_EMOTION_ROWS, { includeIconRecords: true })
       : explore.getTextSentimentRecords(ctx.userId, SEED_EMOTION_ROWS);
-    return read.then((rows) => {
-      const hasIcon = (row) => Number(row.has_icon) === 1;
-      return {
-        ...(config.useInReco ? { textRows: rows.filter((row) => !hasIcon(row)), minConfidence: config.minConfidence } : {}),
-        ...(config.overrideIcon ? { iconTextRows: rows.filter(hasIcon), overrideMinConfidence: config.overrideMinConfidence } : {}),
-      };
-    }).catch((error) => {
+    return read.catch((error) => {
       warn('explore_review_sentiment_unavailable', { code: errorCode(error), reason: error?.name || null });
       return null;
     });
   };
   const seedPolicyOf = (ctx) => {
     if (!ctx.seedPolicy) {
-      ctx.seedPolicy = Promise.all([explore.getEmotionRecords(ctx.userId, SEED_EMOTION_ROWS), explore.getSeedStatuses(ctx.userId), textInputsOf(ctx)])
-        .then(([emotionRows, statusRows, textInputs]) => seeds.buildSeedPolicy(textInputs
-          ? { emotionRows, statusRows, ...textInputs }
-          : { emotionRows, statusRows }))
+      const config = reviewSentimentConfig();
+      ctx.seedPolicy = Promise.all([explore.getEmotionRecords(ctx.userId, SEED_EMOTION_ROWS), explore.getSeedStatuses(ctx.userId), sentimentRowsOf(ctx, config)])
+        .then(([emotionRows, statusRows, sentimentRows]) => seeds.buildSeedPolicy(seedPolicyInputs({ emotionRows, statusRows }, config, sentimentRows)))
         .catch((error) => {
           warn('explore_seed_rules_unavailable', { code: errorCode(error), reason: error?.name || null });
           return null;
