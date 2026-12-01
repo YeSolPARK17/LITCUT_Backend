@@ -6,6 +6,10 @@
 // 2. One content of one user -> IMPRESSION: the newest overall review with an emotion decides alone;
 //    without one, the episode records with an emotion, weighted 1, 2, 3... in episode order.
 // 3. IMPRESSION + watch status (+ completion) -> may it be an anchor, per section kind.
+// Review text sentiment (services/reviewSentiment.js, REVIEW_SENTIMENT_USE_IN_RECO=true): a record
+// WITHOUT an emotion icon may carry textLabel POS|NEG|MIXED, which counts as POS|NEG|MIXED in rule 1.
+// A record with an icon is judged by its icons only (the text label is ignored). Text labels give no
+// title emotion: the RECORD_EMOTION title still comes from icons only.
 const defaultPolicy = require('../config/seedEmotionPolicy.json');
 
 const CATEGORY = Object.freeze({ POSITIVE: 'POSITIVE', INTENSE: 'INTENSE', WEAK_NEGATIVE: 'WEAK_NEGATIVE' });
@@ -13,6 +17,13 @@ const RECORD_KIND = Object.freeze({ POS: 'POS', NEG: 'NEG', MIXED: 'MIXED', INTE
 const IMPRESSION = Object.freeze({ POSITIVE: 'POSITIVE', INTENSE: 'INTENSE', UNDECIDED: 'UNDECIDED', NONE: 'NONE' });
 // EMOTION: RECORD_EMOTION. OTHER: RECORD_PEOPLE/STORY/GENRE and the genre fallback.
 const SECTION = Object.freeze({ EMOTION: 'EMOTION', OTHER: 'OTHER' });
+const TEXT_KINDS = Object.freeze({ POS: RECORD_KIND.POS, NEG: RECORD_KIND.NEG, MIXED: RECORD_KIND.MIXED });
+// Seed-rule label of one stored text result: below minConfidence, missing or unknown -> NONE.
+const effectiveLabel = (label, confidence, minConfidence) => {
+  if (!TEXT_KINDS[label] || confidence === null || confidence === undefined || confidence === '') return 'NONE';
+  const value = Number(confidence);
+  return Number.isFinite(value) && value >= minConfidence ? label : 'NONE';
+};
 
 const validatePolicy = (policy) => {
   const categories = policy?.categories;
@@ -54,7 +65,8 @@ const createSeedEligibility = (policy = defaultPolicy) => {
   const categoryOf = (emotionId) => policy.categories[String(emotionId)] || null;
 
   // Rule 2. POS also when an intense emotion comes with it; NEG/MIXED depend on 애매해요 only.
-  const classifyRecord = (emotionIds = []) => {
+  // textLabel (POS|NEG|MIXED, already filtered by confidence) is used only when the icons give NONE.
+  const classifyRecord = (emotionIds = [], textLabel = null) => {
     const categories = new Set(emotionIds.map(categoryOf));
     const positive = categories.has(CATEGORY.POSITIVE);
     const weak = categories.has(CATEGORY.WEAK_NEGATIVE);
@@ -62,8 +74,9 @@ const createSeedEligibility = (policy = defaultPolicy) => {
     if (positive) return RECORD_KIND.POS;
     if (weak) return RECORD_KIND.NEG;
     if (categories.has(CATEGORY.INTENSE)) return RECORD_KIND.INTENSE;
-    return RECORD_KIND.NONE;
+    return TEXT_KINDS[textLabel] || RECORD_KIND.NONE;
   };
+  const kindOf = (record) => classifyRecord(record.emotionIds, record.textLabel ?? null);
 
   // The emotion of a record used for the title: first of labelPriority among the given category.
   const labelOf = (record, category) => {
@@ -79,7 +92,7 @@ const createSeedEligibility = (policy = defaultPolicy) => {
 
   // Records ordered oldest -> newest; returns { impression, emotionId } (emotionId for the title).
   const judge = (ordered) => {
-    const withKind = ordered.map((record) => ({ record, kind: classifyRecord(record.emotionIds) }))
+    const withKind = ordered.map((record) => ({ record, kind: kindOf(record) }))
       .filter(({ kind }) => kind !== RECORD_KIND.NONE);
     if (!withKind.length) return { impression: IMPRESSION.NONE, emotionId: null };
 
@@ -113,12 +126,26 @@ const createSeedEligibility = (policy = defaultPolicy) => {
   // overall: the newest overall review that has an emotion decides alone.
   // episodes: those with an emotion, by episode number (missing: by creation time), then creation
   // time, then record ID; weights 1, 2, 3... in that order.
+  // With text labels: an overall review with an icon still wins over one judged by its text only;
+  // when the deciding overall review has a text label only, the title emotion (none from text) is
+  // taken from the newest icon of the same category among all records of the content.
   const contentImpression = ({ overall = [], episodes = [] } = {}) => {
+    const newestOf = (records) => [...records].sort((a, b) => compareNullable(timeOf(a.recordedAt ?? a.createdAt), timeOf(b.recordedAt ?? b.createdAt))
+      || compareNullable(numberOrNull(a.id), numberOrNull(b.id))).pop();
     const overallWithEmotion = overall.filter((record) => classifyRecord(record.emotionIds) !== RECORD_KIND.NONE);
     if (overallWithEmotion.length) {
-      const newest = [...overallWithEmotion].sort((a, b) => compareNullable(timeOf(a.recordedAt ?? a.createdAt), timeOf(b.recordedAt ?? b.createdAt))
-        || compareNullable(numberOrNull(a.id), numberOrNull(b.id))).pop();
-      return judge([newest]);
+      return judge([newestOf(overallWithEmotion)]);
+    }
+    const overallWithText = overall.filter((record) => kindOf(record) !== RECORD_KIND.NONE);
+    if (overallWithText.length) {
+      const result = judge([newestOf(overallWithText)]);
+      if (result.impression !== IMPRESSION.POSITIVE) return result;
+      const iconRecords = [...overall, ...episodes].filter((record) => (record.emotionIds || []).length)
+        .sort((a, b) => compareNullable(timeOf(a.recordedAt ?? a.createdAt), timeOf(b.recordedAt ?? b.createdAt))
+          || compareNullable(numberOrNull(a.id), numberOrNull(b.id)))
+        .reverse();
+      const fallback = iconRecords.map((record) => labelOf(record, CATEGORY.POSITIVE)).find((id) => id !== null) ?? null;
+      return { ...result, emotionId: fallback };
     }
     const ordered = [...episodes].sort((a, b) => {
       const ea = numberOrNull(a.episodeNumber);
@@ -154,7 +181,10 @@ const createSeedEligibility = (policy = defaultPolicy) => {
   //   emotionSeeds: RECORD_EMOTION anchors, newest record first, with the title emotion
   //   isAnchorAllowed(contentId): for RECORD_PEOPLE/STORY/GENRE and the genre fallback
   //   blockedAnchorIds: contents that must not be an anchor there (sent as excludeAnchorContentIds)
-  const buildSeedPolicy = ({ emotionRows = [], statusRows = [] } = {}) => {
+  // textRows (optional): exploreRepository.getTextSentimentRecords rows (records without an icon,
+  // current text, label POS|NEG|MIXED, confidence); minConfidence: below it a row counts as NONE.
+  // No textRows (the default and REVIEW_SENTIMENT_USE_IN_RECO off): exactly the rules without text.
+  const buildSeedPolicy = ({ emotionRows = [], statusRows = [], textRows = [], minConfidence = 1 } = {}) => {
     const contents = new Map();
     const contentOf = (contentId) => {
       const key = String(contentId);
@@ -178,6 +208,26 @@ const createSeedEligibility = (policy = defaultPolicy) => {
         });
       }
       content.records.get(recordKey).emotionIds.push(Number(row.emotion_id));
+    });
+    textRows.forEach((row) => {
+      const label = effectiveLabel(row.label, row.confidence, minConfidence);
+      if (label === 'NONE' || row.record_id === null || row.record_id === undefined) return;
+      const content = contentOf(row.content_id);
+      if (!content.info) content.info = { content_id: row.content_id, title: row.title, content_type: row.content_type, tmdb_id: row.tmdb_id };
+      const source = row.source === 'OVERALL' ? 'OVERALL' : 'EPISODE';
+      const recordKey = `${source}:${row.record_id}`;
+      // A record that also has emotion rows is judged by its icons (classifyRecord ignores the label).
+      if (!content.records.has(recordKey)) {
+        content.records.set(recordKey, {
+          source,
+          id: row.record_id,
+          emotionIds: [],
+          episodeNumber: row.episode_number ?? null,
+          createdAt: row.created_at ?? row.recorded_at ?? null,
+          recordedAt: row.recorded_at ?? null,
+        });
+      }
+      content.records.get(recordKey).textLabel = label;
     });
     for (const row of statusRows) {
       contentOf(row.content_id).status = {
@@ -219,4 +269,4 @@ const createSeedEligibility = (policy = defaultPolicy) => {
   return { classifyRecord, contentImpression, isFinished, isSeedEligible, buildSeedPolicy };
 };
 
-module.exports = { CATEGORY, RECORD_KIND, IMPRESSION, SECTION, createSeedEligibility, ...createSeedEligibility() };
+module.exports = { CATEGORY, RECORD_KIND, IMPRESSION, SECTION, effectiveLabel, createSeedEligibility, ...createSeedEligibility() };

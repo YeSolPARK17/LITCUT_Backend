@@ -297,4 +297,6 @@ OpenAI·DB 오류 원문은 응답·로그에 남기지 않는다. OpenAI 호출
 | `OPENAI_TEXT_MODEL` | (없음) | Responses JSON 스키마 출력을 지원하는 모델 |
 | `CHAT_RECOMMENDATIONS_CSV` | `recommendation/output/user_personalized_recommendations.csv` | 5절 1단계 CSV 경로 |
 
+`OPENAI_API_KEY`·`OPENAI_TEXT_MODEL`은 감상평 텍스트 감정 분석(`REVIEW_SENTIMENT_ANALYZE_ENABLED`, [docs/REVIEW_TEXT_SENTIMENT.md](docs/REVIEW_TEXT_SENTIMENT.md))도 같이 쓴다. `OPENAI_CHAT_ENABLED`는 챗봇만 켜고 끈다. 키나 모델을 바꾸면 두 기능에 모두 적용된다.
+
 `CHAT_RECOMMENDATION_MODE`의 기본은 `legacy`다. **[hybrid]** `CHAT_RECOMMENDATIONS_CSV`와 `CHAT_HYBRID_CATALOG_PATH`가 필수이고, `CHAT_HYBRID_CANDIDATE_LIMIT`(기본 40), `OPENAI_EMBEDDING_MODEL`(기본 `text-embedding-3-small`), `OPENAI_REQUEST_TIMEOUT_MS`(기본 20000)를 추가로 쓴다.

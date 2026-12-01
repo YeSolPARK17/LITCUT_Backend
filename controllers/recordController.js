@@ -10,6 +10,9 @@ const { getCurrentUserId } = require('../utils/currentUser');
 const { logWarning } = require('../utils/logger');
 const { errorCode } = require('../utils/redact');
 const { deleteImage, isSceneImageKey } = require('../services/s3Service');
+// Review text sentiment: scheduled after a successful save, never awaited (off unless
+// REVIEW_SENTIMENT_ANALYZE_ENABLED=true). See services/reviewSentiment.js.
+const reviewSentiment = require('../services/reviewSentiment');
 
 const toPositiveInteger = (value) => {
   const parsed = Number(value);
@@ -855,6 +858,9 @@ const createOverallReview = async (req, res) => {
     await markArchiveCompleted(connection, userId, contentId);
     await connection.commit();
 
+    if (hasText(reviewText)) {
+      reviewSentiment.scheduleAnalysis({ recordType: 'OVERALL', recordId: result.insertId, userId });
+    }
     return res.status(201).json({
       success: true,
       overallReviewId: result.insertId,
@@ -1007,6 +1013,9 @@ const updateOverallReview = async (req, res) => {
     }
     await connection.commit();
 
+    if (text.present) {
+      reviewSentiment.scheduleAnalysis({ recordType: 'OVERALL', recordId: overallReviewId, userId });
+    }
     return res.status(200).json({
       success: true,
       overallReviewId,
@@ -1078,6 +1087,9 @@ const createEpisodeRecord = async (req, res) => {
 
     await connection.commit();
 
+    if (hasText(reviewText)) {
+      reviewSentiment.scheduleAnalysis({ recordType: 'EPISODE', recordId: result.insertId, userId });
+    }
     return res.status(201).json({
       success: true,
       episodeRecordId: result.insertId,
@@ -1268,6 +1280,9 @@ const updateEpisodeRecord = async (req, res) => {
 
     await connection.commit();
 
+    if (text.present) {
+      reviewSentiment.scheduleAnalysis({ recordType: 'EPISODE', recordId: episodeRecordId, userId });
+    }
     return res.status(200).json({
       success: true,
       episodeRecordId,

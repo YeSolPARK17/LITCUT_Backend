@@ -24,6 +24,9 @@ The existing app env loader reads the private `.env`. Keep that file ignored.
 - OPENAI_CHAT_ENABLED: defaults to disabled. Leave false until actual OpenAI calls
   are separately approved. Disabled calls return 503 CHAT_DISABLED with zero SDK
   construction/request. Setting the flag alone does not grant operational approval.
+- The same OPENAI_API_KEY / OPENAI_TEXT_MODEL are used by the review text sentiment
+  analysis (REVIEW_SENTIMENT_ANALYZE_ENABLED, docs/REVIEW_TEXT_SENTIMENT.md), which
+  OPENAI_CHAT_ENABLED does not gate.
 - CHAT_RECOMMENDATIONS_CSV: optional server-controlled path. Default is
   recommendation/output/user_personalized_recommendations.csv.
 

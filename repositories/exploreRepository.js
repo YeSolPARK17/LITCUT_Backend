@@ -163,6 +163,43 @@ const createExploreRepository = (db = pool) => {
     }
   };
 
+  // Review text sentiment for the seed rules (REVIEW_SENTIMENT_USE_IN_RECO=true only): overall reviews
+  // and episode records of the user that have NO emotion icon, are not deleted, and whose stored
+  // result still matches the current text (text_hash = SHA-256 of the text, NULL as ''). Labels
+  // POS/NEG/MIXED only; the confidence threshold is applied by services/seedEligibility.js.
+  // Same row shape as getEmotionRecords, with label and confidence instead of emotion_id.
+  // review_text_sentiment or overall_review_emotion missing (migration not applied) -> [].
+  const getTextSentimentRecords = async (userId, limit = 2000) => {
+    const episodeSql = `
+      SELECT er.content_id, s.label, s.confidence, er.updated_at AS recorded_at, c.title, c.content_type, c.tmdb_id,
+        'EPISODE' AS source, er.episode_record_id AS record_id, er.episode_number, er.created_at
+      FROM episode_record er
+      INNER JOIN review_text_sentiment s ON s.record_type = 'EPISODE' AND s.record_id = er.episode_record_id
+        AND s.user_id = er.user_id AND s.text_hash = SHA2(COALESCE(er.review_text, ''), 256)
+      INNER JOIN content c ON c.content_id = er.content_id AND c.deleted_at IS NULL
+      WHERE er.user_id = ? AND er.deleted_at IS NULL AND s.label IN ('POS', 'NEG', 'MIXED')
+        AND NOT EXISTS (SELECT 1 FROM episode_record_emotion ere WHERE ere.episode_record_id = er.episode_record_id)`;
+    const overallSql = `
+      SELECT r.content_id, s.label, s.confidence, r.updated_at AS recorded_at, c.title, c.content_type, c.tmdb_id,
+        'OVERALL' AS source, r.overall_review_id AS record_id, NULL AS episode_number, r.created_at
+      FROM overall_review r
+      INNER JOIN review_text_sentiment s ON s.record_type = 'OVERALL' AND s.record_id = r.overall_review_id
+        AND s.user_id = r.user_id AND s.text_hash = SHA2(COALESCE(r.review_text, ''), 256)
+      INNER JOIN content c ON c.content_id = r.content_id AND c.deleted_at IS NULL
+      WHERE r.user_id = ? AND r.deleted_at IS NULL AND s.label IN ('POS', 'NEG', 'MIXED')
+        AND NOT EXISTS (SELECT 1 FROM overall_review_emotion ore WHERE ore.overall_review_id = r.overall_review_id)`;
+    try {
+      const [rows] = await db.query(
+        `${episodeSql} UNION ALL ${overallSql} ORDER BY recorded_at DESC, content_id DESC, record_id DESC LIMIT ?`,
+        [userId, userId, limit],
+      );
+      return rows;
+    } catch (error) {
+      if (error.code === NO_SUCH_TABLE) return [];
+      throw error;
+    }
+  };
+
   // Per content of the user: watch status, completed_at and whether an overall review exists (with
   // or without an emotion). Input of the seed rules (services/seedEligibility.js). Read only.
   const getSeedStatuses = async (userId) => {
@@ -185,6 +222,7 @@ const createExploreRepository = (db = pool) => {
     getSeedStatuses,
     getContentOttRows,
     getEmotionRecords,
+    getTextSentimentRecords,
     getContentGenres,
     getGenres,
     getRecordAnchors,
