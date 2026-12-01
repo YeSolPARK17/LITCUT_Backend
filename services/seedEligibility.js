@@ -30,6 +30,22 @@ const effectiveLabel = (label, confidence, minConfidence) => {
   return Number.isFinite(value) && value >= minConfidence ? label : 'NONE';
 };
 
+// The buildSeedPolicy input for the review text flags (services/reviewSentiment.js readConfig):
+// sentimentRows = exploreRepository.getTextSentimentRecords rows (has_icon 1 = a record with an
+// icon; a row without has_icon counts as icon-less), or null when they were not read. null -> exactly
+// { emotionRows, statusRows } (the rules without text). Used by services/exploreService.js and
+// scripts/verify_sentiment_reco.cjs, so both build the same policy.
+const seedPolicyInputs = ({ emotionRows, statusRows }, config, sentimentRows) => {
+  if (!sentimentRows) return { emotionRows, statusRows };
+  const hasIcon = (row) => Number(row.has_icon) === 1;
+  return {
+    emotionRows,
+    statusRows,
+    ...(config.useInReco ? { textRows: sentimentRows.filter((row) => !hasIcon(row)), minConfidence: config.minConfidence } : {}),
+    ...(config.overrideIcon ? { iconTextRows: sentimentRows.filter(hasIcon), overrideMinConfidence: config.overrideMinConfidence } : {}),
+  };
+};
+
 const validatePolicy = (policy) => {
   const categories = policy?.categories;
   if (!categories || typeof categories !== 'object'
@@ -96,11 +112,15 @@ const createSeedEligibility = (policy = defaultPolicy) => {
     return ranked[0];
   };
 
-  // Records ordered oldest -> newest; returns { impression, emotionId } (emotionId for the title).
+  // Records ordered oldest -> newest; returns { impression, emotionId, steps } (emotionId for the
+  // title; steps: how it was decided, for explain() and scripts/verify_sentiment_reco.cjs).
   const judge = (ordered) => {
     const withKind = ordered.map((record) => ({ record, kind: kindOf(record) }))
       .filter(({ kind }) => kind !== RECORD_KIND.NONE);
-    if (!withKind.length) return { impression: IMPRESSION.NONE, emotionId: null };
+    const steps = (rule, extra = {}) => ({
+      rule, considered: withKind.map(({ record, kind }, index) => ({ record, kind, weight: index + 1 })), ...extra,
+    });
+    if (!withKind.length) return { impression: IMPRESSION.NONE, emotionId: null, steps: steps('NO_EMOTION') };
 
     const newestFirst = [...withKind].reverse();
     const latestLabel = (category) => {
@@ -112,9 +132,9 @@ const createSeedEligibility = (policy = defaultPolicy) => {
       return null;
     };
 
-    if (withKind[withKind.length - 1].kind === RECORD_KIND.NEG) return { impression: IMPRESSION.UNDECIDED, emotionId: null };
+    if (withKind[withKind.length - 1].kind === RECORD_KIND.NEG) return { impression: IMPRESSION.UNDECIDED, emotionId: null, steps: steps('LAST_NEG') };
     if (withKind.every(({ kind }) => kind === RECORD_KIND.INTENSE)) {
-      return { impression: IMPRESSION.INTENSE, emotionId: latestLabel(CATEGORY.INTENSE) };
+      return { impression: IMPRESSION.INTENSE, emotionId: latestLabel(CATEGORY.INTENSE), steps: steps('ALL_INTENSE') };
     }
     let pos = 0;
     let total = 0;
@@ -123,10 +143,12 @@ const createSeedEligibility = (policy = defaultPolicy) => {
       if (kind === RECORD_KIND.POS) pos += weight;
       if (kind === RECORD_KIND.POS || kind === RECORD_KIND.NEG || kind === RECORD_KIND.MIXED) total += weight;
     });
+    const ratio = total > 0 ? pos / total : null;
+    const ratioSteps = steps('RATIO', { pos, total, ratio, threshold: policy.positiveRatioThreshold });
     if (total > 0 && pos / total >= policy.positiveRatioThreshold) {
-      return { impression: IMPRESSION.POSITIVE, emotionId: latestLabel(CATEGORY.POSITIVE) };
+      return { impression: IMPRESSION.POSITIVE, emotionId: latestLabel(CATEGORY.POSITIVE), steps: ratioSteps };
     }
-    return { impression: IMPRESSION.UNDECIDED, emotionId: null };
+    return { impression: IMPRESSION.UNDECIDED, emotionId: null, steps: ratioSteps };
   };
 
   // Rule 3. record: { id, emotionIds, episodeNumber, createdAt, recordedAt }.
@@ -136,16 +158,17 @@ const createSeedEligibility = (policy = defaultPolicy) => {
   // With text labels: an overall review with an icon still wins over one judged by its text only;
   // when the deciding overall review has a text label only, the title emotion (none from text) is
   // taken from the newest icon of the same category among all records of the content.
-  const contentImpression = ({ overall = [], episodes = [] } = {}) => {
+  // explainImpression: the same, plus decidedBy (OVERALL_ICON | OVERALL_TEXT | EPISODES) and steps.
+  const explainImpression = ({ overall = [], episodes = [] } = {}) => {
     const newestOf = (records) => [...records].sort((a, b) => compareNullable(timeOf(a.recordedAt ?? a.createdAt), timeOf(b.recordedAt ?? b.createdAt))
       || compareNullable(numberOrNull(a.id), numberOrNull(b.id))).pop();
     const overallWithEmotion = overall.filter((record) => classifyRecord(record.emotionIds) !== RECORD_KIND.NONE);
     if (overallWithEmotion.length) {
-      return judge([newestOf(overallWithEmotion)]);
+      return { ...judge([newestOf(overallWithEmotion)]), decidedBy: 'OVERALL_ICON' };
     }
     const overallWithText = overall.filter((record) => kindOf(record) !== RECORD_KIND.NONE);
     if (overallWithText.length) {
-      const result = judge([newestOf(overallWithText)]);
+      const result = { ...judge([newestOf(overallWithText)]), decidedBy: 'OVERALL_TEXT' };
       if (result.impression !== IMPRESSION.POSITIVE) return result;
       const iconRecords = [...overall, ...episodes].filter((record) => (record.emotionIds || []).length && !isOverridden(record))
         .sort((a, b) => compareNullable(timeOf(a.recordedAt ?? a.createdAt), timeOf(b.recordedAt ?? b.createdAt))
@@ -162,7 +185,11 @@ const createSeedEligibility = (policy = defaultPolicy) => {
         || compareNullable(timeOf(a.createdAt), timeOf(b.createdAt))
         || compareNullable(numberOrNull(a.id), numberOrNull(b.id));
     });
-    return judge(ordered);
+    return { ...judge(ordered), decidedBy: 'EPISODES' };
+  };
+  const contentImpression = (records = {}) => {
+    const { impression, emotionId } = explainImpression(records);
+    return { impression, emotionId };
   };
 
   // "Finished" for an INTENSE content: the watch status, or the archive COMPLETED rule (an overall
@@ -257,7 +284,7 @@ const createSeedEligibility = (policy = defaultPolicy) => {
 
     const judged = [...contents.values()].map((content) => {
       const records = [...content.records.values()];
-      const { impression, emotionId } = contentImpression({
+      const { impression, emotionId, decidedBy, steps } = explainImpression({
         overall: records.filter((record) => record.source === 'OVERALL'),
         episodes: records.filter((record) => record.source === 'EPISODE'),
       });
@@ -266,6 +293,8 @@ const createSeedEligibility = (policy = defaultPolicy) => {
         ...content,
         impression,
         emotionId,
+        decidedBy,
+        steps,
         emotionAllowed: isSeedEligible({ ...state, section: SECTION.EMOTION }),
         otherAllowed: isSeedEligible({ ...state, section: SECTION.OTHER }),
       };
@@ -277,14 +306,53 @@ const createSeedEligibility = (policy = defaultPolicy) => {
       .map((content) => ({ ...content.info, emotion_id: content.emotionId, impression: content.impression }));
     const blockedAnchorIds = judged.filter((content) => !content.otherAllowed).map((content) => content.contentId);
     const blockedSet = new Set(blockedAnchorIds);
+    // Per content, how the rules decided (diagnostics only: scripts/verify_sentiment_reco.cjs).
+    // records: every record of the content with its icon kind, text label, override and final kind;
+    // weight is set for the records the deciding step counted (1, 2, 3... oldest first).
+    const explain = () => judged.map((content) => {
+      const weights = new Map(content.steps.considered.map(({ record, weight }) => [record, weight]));
+      return {
+        contentId: content.contentId,
+        info: content.info,
+        status: content.status,
+        impression: content.impression,
+        emotionId: content.emotionId,
+        emotionAllowed: content.emotionAllowed,
+        otherAllowed: content.otherAllowed,
+        decidedBy: content.steps.rule === 'NO_EMOTION' ? null : content.decidedBy,
+        rule: content.steps.rule,
+        pos: content.steps.pos ?? null,
+        total: content.steps.total ?? null,
+        ratio: content.steps.ratio ?? null,
+        threshold: policy.positiveRatioThreshold,
+        records: [...content.records.values()].map((record) => {
+          const iconKind = classifyRecord(record.emotionIds);
+          const kind = kindOf(record);
+          return {
+            source: record.source,
+            id: record.id,
+            episodeNumber: record.episodeNumber,
+            emotionIds: [...record.emotionIds],
+            iconKind,
+            textLabel: record.textLabel ?? null,
+            textNegOverride: record.textNegOverride === true,
+            overridden: isOverridden(record),
+            fromText: iconKind === RECORD_KIND.NONE && kind !== RECORD_KIND.NONE,
+            kind,
+            weight: weights.get(record) ?? null,
+          };
+        }),
+      };
+    });
     return {
       emotionSeeds,
       blockedAnchorIds,
       isAnchorAllowed: (contentId) => !blockedSet.has(String(contentId)),
+      explain,
     };
   };
 
-  return { classifyRecord, contentImpression, isFinished, isSeedEligible, buildSeedPolicy };
+  return { classifyRecord, contentImpression, explainImpression, isFinished, isSeedEligible, buildSeedPolicy };
 };
 
-module.exports = { CATEGORY, RECORD_KIND, IMPRESSION, SECTION, effectiveLabel, createSeedEligibility, ...createSeedEligibility() };
+module.exports = { CATEGORY, RECORD_KIND, IMPRESSION, SECTION, effectiveLabel, seedPolicyInputs, createSeedEligibility, ...createSeedEligibility() };
