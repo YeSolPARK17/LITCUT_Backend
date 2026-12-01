@@ -99,28 +99,75 @@ const flagsOf = (env, force) => {
 };
 const OFF = (flags) => ({ ...flags, useInReco: false, overrideIcon: false });
 
+// ── errors: which step failed ──
+// Every DB/OpenAI step runs through step(name, fn); a failure carries error.stage so the CLI can say
+// which query failed (with err.code / err.sqlMessage, never the parameters).
+const step = async (stage, fn) => {
+  try {
+    return await fn();
+  } catch (error) {
+    if (error && typeof error === 'object' && !error.stage) error.stage = stage;
+    throw error;
+  }
+};
+// MySQL quotes the SQL near the error; mysql2 query() has the parameters inlined there, so numbers
+// and quoted values inside that part are replaced (SQL constants of this feature are kept).
+// Secrets, phones and e-mails are masked as in the logs.
+const KEPT_LITERALS = /^'(OVERALL|EPISODE|SCENE|POS|NEG|MIXED|NONE|rule:short-text)'$/;
+const safeSqlMessage = (message) => {
+  if (typeof message !== 'string' || !message) return null;
+  const { redactText } = require('../utils/redact');
+  const masked = message.replace(/near '([\s\S]*)' at line (\d+)/, (match, near, line) => {
+    const cleaned = near
+      .replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, (quoted) => (KEPT_LITERALS.test(quoted) ? quoted : '?'))
+      .replace(/\b\d+(?:\.\d+)?\b/g, (n) => (n === '256' ? n : '?'));
+    return `near '${cleaned}' at line ${line}`;
+  });
+  return redactText(masked.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[EMAIL]')).slice(0, 400);
+};
+const describeFailure = (error) => {
+  const code = error?.code && /^[A-Z][A-Z0-9_]{1,63}$/.test(error.code) ? error.code : error?.name || 'Error';
+  if (code === 'USAGE' || code === 'READ_ONLY_GUARD') return error.message;
+  const parts = [`확인 실패${error?.stage ? ` [${error.stage}]` : ''}: ${code}`];
+  if (Number.isInteger(error?.errno)) parts.push(`errno ${error.errno}`);
+  const sqlMessage = safeSqlMessage(error?.sqlMessage);
+  if (sqlMessage) parts.push(sqlMessage);
+  return parts.join(' | ');
+};
+
+// ── SQL this script sends itself (repository queries: repositories/exploreRepository.js) ──
+const SQL = Object.freeze({
+  recordedContents: `SELECT content_id FROM overall_review WHERE user_id = ? AND deleted_at IS NULL
+       UNION SELECT content_id FROM episode_record WHERE user_id = ? AND deleted_at IS NULL
+       UNION SELECT content_id FROM scene_record WHERE user_id = ? AND deleted_at IS NULL`,
+  contentTitles: (count) => `SELECT content_id, title, content_type, tmdb_id FROM content WHERE content_id IN (${Array.from({ length: count }, () => '?').join(',')})`,
+  // lag_seconds, not lag: LAG is a reserved word (window function) since MySQL 8.0.2.
+  analysisLag: (() => {
+    const part = (type, table, id, text) => `
+    SELECT TIMESTAMPDIFF(SECOND, COALESCE(r.updated_at, r.created_at), s.analyzed_at) AS lag_seconds
+    FROM review_text_sentiment s
+    INNER JOIN ${table} r ON s.record_type = '${type}' AND r.${id} = s.record_id AND r.user_id = s.user_id
+      AND r.deleted_at IS NULL AND s.text_hash = SHA2(COALESCE(r.${text}, ''), 256)
+    WHERE s.user_id = ? AND s.model <> 'rule:short-text'`;
+    return `${part('OVERALL', 'overall_review', 'overall_review_id', 'review_text')} UNION ALL ${part('EPISODE', 'episode_record', 'episode_record_id', 'review_text')}`;
+  })(),
+  maxEpisode: 'SELECT MAX(episode_number) AS max_episode FROM episode_record WHERE user_id = ? AND content_id = ? AND deleted_at IS NULL',
+});
+
 // ── data (read only) ──
 const readUserData = async ({ explore, db, userId }) => {
   const [emotionRows, statusRows, sentimentRows, [recordRows]] = await Promise.all([
-    explore.getEmotionRecords(userId, SEED_ROWS),
-    explore.getSeedStatuses(userId),
-    explore.getTextSentimentRecords(userId, SEED_ROWS, { includeIconRecords: true }),
-    db.query(
-      `SELECT content_id FROM overall_review WHERE user_id = ? AND deleted_at IS NULL
-       UNION SELECT content_id FROM episode_record WHERE user_id = ? AND deleted_at IS NULL
-       UNION SELECT content_id FROM scene_record WHERE user_id = ? AND deleted_at IS NULL`,
-      [userId, userId, userId],
-    ),
+    step('emotion_records', () => explore.getEmotionRecords(userId, SEED_ROWS)),
+    step('seed_statuses', () => explore.getSeedStatuses(userId)),
+    step('text_sentiment_records', () => explore.getTextSentimentRecords(userId, SEED_ROWS, { includeIconRecords: true })),
+    step('recorded_contents', () => db.query(SQL.recordedContents, [userId, userId, userId])),
   ]);
   return { emotionRows, statusRows, sentimentRows, recordedIds: recordRows.map((row) => String(row.content_id)) };
 };
 
 const readTitles = async (db, contentIds) => {
   if (!contentIds.length) return new Map();
-  const [rows] = await db.query(
-    `SELECT content_id, title, content_type, tmdb_id FROM content WHERE content_id IN (${contentIds.map(() => '?').join(',')})`,
-    contentIds,
-  );
+  const [rows] = await step('content_titles', () => db.query(SQL.contentTitles(contentIds.length), contentIds));
   return new Map(rows.map((row) => [String(row.content_id), row]));
 };
 
@@ -128,18 +175,9 @@ const readTitles = async (db, contentIds) => {
 // Up to LAG_REALTIME_MAX_SECONDS counts as a save-time analysis; the rest (backfill, a later save
 // without a text change) is only counted.
 const readLag = async (db, userId) => {
-  const part = (type, table, id, text) => `
-    SELECT TIMESTAMPDIFF(SECOND, COALESCE(r.updated_at, r.created_at), s.analyzed_at) AS lag
-    FROM review_text_sentiment s
-    INNER JOIN ${table} r ON s.record_type = '${type}' AND r.${id} = s.record_id AND r.user_id = s.user_id
-      AND r.deleted_at IS NULL AND s.text_hash = SHA2(COALESCE(r.${text}, ''), 256)
-    WHERE s.user_id = ? AND s.model <> 'rule:short-text'`;
   try {
-    const [rows] = await db.query(
-      `${part('OVERALL', 'overall_review', 'overall_review_id', 'review_text')} UNION ALL ${part('EPISODE', 'episode_record', 'episode_record_id', 'review_text')}`,
-      [userId, userId],
-    );
-    const lags = rows.map((row) => Number(row.lag)).filter(Number.isFinite);
+    const [rows] = await step('analysis_lag', () => db.query(SQL.analysisLag, [userId, userId]));
+    const lags = rows.map((row) => Number(row.lag_seconds)).filter(Number.isFinite);
     const realtime = lags.filter((lag) => lag >= 0 && lag <= LAG_REALTIME_MAX_SECONDS).sort((a, b) => a - b);
     const at = (q) => (realtime.length ? realtime[Math.min(realtime.length - 1, Math.floor(q * realtime.length))] : null);
     return { analyzed: lags.length, realtime: realtime.length, medianSeconds: at(0.5), p90Seconds: at(0.9), maxSeconds: realtime.length ? realtime[realtime.length - 1] : null, other: lags.length - realtime.length };
@@ -357,13 +395,12 @@ const verify = async ({ options, deps, env = process.env }) => {
       const prepared = prepareText(simulate.text);
       sentiment = prepared === null
         ? { label: 'NONE', confidence: null, source: 'short-text' }
-        : { ...(await deps.classifier.classify(prepared)), source: 'openai' };
+        : { ...(await step('openai_classify', () => deps.classifier.classify(prepared))), source: 'openai' };
     }
     let episode = simulate.episode;
     if (simulate.type === 'EPISODE' && episode === null) {
-      const [[row]] = await deps.db.query(
-        'SELECT MAX(episode_number) AS n FROM episode_record WHERE user_id = ? AND content_id = ? AND deleted_at IS NULL', [userId, contentId]);
-      episode = Number(row?.n || 0) + 1;
+      const [[row]] = await step('max_episode', () => deps.db.query(SQL.maxEpisode, [userId, contentId]));
+      episode = Number(row?.max_episode || 0) + 1;
     }
     sim = simulatedData(data, { contentId, info: titles.get(contentId), type: simulate.type, emotionId: simulate.emotionId, episode, sentiment });
     const after = withBaseline(sim, flags).contents.find((c) => c.contentId === contentId);
@@ -376,11 +413,11 @@ const verify = async ({ options, deps, env = process.env }) => {
     };
   }
   if (options.explore) {
-    const before = await deps.runExplore({ userId, deps, flags });
+    const before = await step('explore_before', () => deps.runExplore({ userId, deps, flags }));
     report.explore = {
       similarityProvider: deps.similarityProvider?.() ?? null,
       before: exploreFor(before, contentId),
-      after: sim ? exploreFor(await deps.runExplore({ userId, deps, flags, sim }), contentId) : null,
+      after: sim ? exploreFor(await step('explore_after', () => deps.runExplore({ userId, deps, flags, sim })), contentId) : null,
       note: sim && !report.target.recorded
         ? '이 작품은 아직 기록이 없어 유사도 모델(TF-IDF)이 기준작으로 읽지 않아요. 시뮬레이션의 이야기·배우·장르 후보에는 반영되지 않아요.'
         : null,
@@ -495,10 +532,12 @@ const main = async () => {
 
 if (require.main === module) {
   main().then(() => process.exit(0), (error) => {
-    const code = error?.code && /^[A-Z][A-Z0-9_]{1,63}$/.test(error.code) ? error.code : error?.name || 'Error';
-    console.error(code === 'USAGE' || code === 'READ_ONLY_GUARD' ? error.message : `확인 실패: ${code}`);
+    console.error(describeFailure(error));
     process.exit(1);
   });
 }
 
-module.exports = { parseArgs, flagsOf, analyze, withBaseline, simulatedData, verify, format, injectExplore, exploreFor, readLag, SIM_ID };
+module.exports = {
+  parseArgs, flagsOf, analyze, withBaseline, simulatedData, verify, format, injectExplore, exploreFor, readLag, SIM_ID,
+  SQL, step, safeSqlMessage, describeFailure,
+};
