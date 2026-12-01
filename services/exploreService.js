@@ -22,6 +22,7 @@ const { dramaKeywordDiscovers } = require('./genreKeywords');
 const { toCardContent, toNumberOrNull } = require('./homeCards');
 const emotionMapping = require('../config/emotionMapping.json');
 const seedEligibility = require('./seedEligibility');
+const { readConfig: readReviewSentimentConfig } = require('./reviewSentiment');
 const { logWarning } = require('../utils/logger');
 const { hasHangul } = require('../utils/contentTitle');
 const { errorCode } = require('../utils/redact');
@@ -195,6 +196,9 @@ const createExploreService = ({
   getHomeShownIds = (userId) => homeRows.getRecentlyShownContentIds(userId),
   facts = contentFacts,
   seeds = seedEligibility,
+  // Review text sentiment flags (REVIEW_SENTIMENT_USE_IN_RECO, REVIEW_SENTIMENT_MIN_CONFIDENCE), read
+  // per request; injectable for tests.
+  reviewSentimentConfig = () => readReviewSentimentConfig(process.env),
   // Age rule (services/ageRatingPolicy.js); injectable for tests.
   ages,
   // Provider phase per record section (getSimilarByGroup calls, including the retry).
@@ -416,10 +420,22 @@ const createExploreService = ({
   // and the contents no record section may use as its anchor.
   // A failed read resolves to null (one warning per request): RECORD_PEOPLE/STORY/GENRE and the
   // genre fallback then work as before the rules; RECORD_EMOTION is EMPTY.
+  // With REVIEW_SENTIMENT_USE_IN_RECO=true the review text results of records without an icon are
+  // read too (services/reviewSentiment.js); a failed read only drops them (one warning), the
+  // icon rules work as without the flag. Flag off: no extra query, the call is the one before.
+  const textRowsOf = (ctx) => {
+    if (!reviewSentimentConfig().useInReco || typeof explore.getTextSentimentRecords !== 'function') return Promise.resolve(null);
+    return explore.getTextSentimentRecords(ctx.userId, SEED_EMOTION_ROWS).catch((error) => {
+      warn('explore_review_sentiment_unavailable', { code: errorCode(error), reason: error?.name || null });
+      return null;
+    });
+  };
   const seedPolicyOf = (ctx) => {
     if (!ctx.seedPolicy) {
-      ctx.seedPolicy = Promise.all([explore.getEmotionRecords(ctx.userId, SEED_EMOTION_ROWS), explore.getSeedStatuses(ctx.userId)])
-        .then(([emotionRows, statusRows]) => seeds.buildSeedPolicy({ emotionRows, statusRows }))
+      ctx.seedPolicy = Promise.all([explore.getEmotionRecords(ctx.userId, SEED_EMOTION_ROWS), explore.getSeedStatuses(ctx.userId), textRowsOf(ctx)])
+        .then(([emotionRows, statusRows, textRows]) => seeds.buildSeedPolicy(textRows
+          ? { emotionRows, statusRows, textRows, minConfidence: reviewSentimentConfig().minConfidence }
+          : { emotionRows, statusRows }))
         .catch((error) => {
           warn('explore_seed_rules_unavailable', { code: errorCode(error), reason: error?.name || null });
           return null;

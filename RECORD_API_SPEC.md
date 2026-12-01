@@ -76,6 +76,14 @@ List APIs support pagination.
 | `page` | number | No | `0` | Zero-based page number. |
 | `size` | number | No | `20` | Page size. Minimum `1`, maximum `100`. |
 
+### Review Text Sentiment (server side, 2026-12-01)
+
+Request and response bodies are unchanged. When `REVIEW_SENTIMENT_ANALYZE_ENABLED=true`, a successful
+create/update that carries text (`reviewText` of overall reviews and episode records, `oneLineReview`
+of scene records) schedules a sentiment analysis **after** the response is sent. A slow or failed
+analysis never changes the status code, body or latency of these APIs. Details, privacy and flags:
+[docs/REVIEW_TEXT_SENTIMENT.md](docs/REVIEW_TEXT_SENTIMENT.md).
+
 ### Emotion Chips
 
 The episode record emotion chips are fixed to these five options:

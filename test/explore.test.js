@@ -1124,3 +1124,77 @@ test('RECORD_STORY: only the anchors of the best results (5) are compared; none 
   assert.equal(trace.anchors.length, 5);
   assert.equal(trace.chosenIndex, null);
 });
+
+// ── Review text sentiment (services/reviewSentiment.js) in the seed rules ──
+const sentimentWorld = () => {
+  const contents = [card(1, 'DRAMA', { title: '무빙' }), ...[51, 52, 53, 54, 55, 56, 57, 58, 59].map((id) => card(id))];
+  const contentOtt = Object.fromEntries([51, 52, 53, 54, 55, 56, 57, 58, 59].map((id) => [id, ['1']]));
+  return makeWorld({ contents, recorded: [1], contentOtt, onboarding: completed({ genreIds: [] }) });
+};
+const anchorCalls = () => {
+  const calls = [];
+  const fake = async (args) => {
+    calls.push(args);
+    if (args.contentType === 'MOVIE' || args.excludeAnchorContentIds.includes('1')) return [];
+    const ids = { PEOPLE: [51, 52, 53], STORY: [54, 55, 56], GENRE: [57, 58, 59] }[args.group];
+    return ids.map((contentId, i) => ({
+      contentId, score: 0.9 - i / 10, anchorContentId: 1, anchorTitle: '무빙',
+      reasonDetail: { PEOPLE: { personId: 9, personName: '류승룡' }, STORY: { keywords: ['초능력'] }, GENRE: { genreNames: ['스릴러'] } }[args.group],
+    }));
+  };
+  return { calls, getSimilarByGroup: createSimilarByGroup({ getSimilarByGroup: fake }) };
+};
+const textRow = (label, confidence) => ({ content_id: 1, label, confidence, source: 'EPISODE', record_id: 11, episode_number: 1, title: '무빙', content_type: 'DRAMA', tmdb_id: 5001 });
+
+test('review sentiment flag off: no extra read, the seed rules get exactly the icon inputs, the view is unchanged', async () => {
+  const world = sentimentWorld();
+  let textReads = 0;
+  world.explore.getTextSentimentRecords = async () => { textReads += 1; return [textRow('NEG', 0.99)]; };
+  const policyArgs = [];
+  const seeds = { ...require('../services/seedEligibility'), buildSeedPolicy: (args) => { policyArgs.push(Object.keys(args)); return require('../services/seedEligibility').buildSeedPolicy(args); } };
+  const off = anchorCalls();
+  const view = await service(world, { seeds, getSimilarByGroup: off.getSimilarByGroup, discover: emotionDiscover, reviewSentimentConfig: () => ({ useInReco: false, minConfidence: 0.7 }) }).getExploreView({ userId: '7' });
+  assert.equal(textReads, 0);
+  assert.deepEqual(policyArgs, [['emotionRows', 'statusRows']]);
+
+  const without = sentimentWorld();
+  const plain = anchorCalls();
+  const before = await service(without, { getSimilarByGroup: plain.getSimilarByGroup, discover: emotionDiscover, reviewSentimentConfig: () => ({ useInReco: false, minConfidence: 0.7 }) }).getExploreView({ userId: '7' });
+  assert.deepEqual(view, before);
+  assert.deepEqual(off.calls, plain.calls);
+});
+
+test('review sentiment flag on: a text-only NEG record excludes its content as an anchor, POS or low confidence does not; a failed read changes nothing', async () => {
+  const run = async (rows, { fail = false, useInReco = true } = {}) => {
+    const world = sentimentWorld();
+    world.explore.getTextSentimentRecords = async (userId, limit) => {
+      assert.equal(limit, 2000);
+      if (fail) throw Object.assign(new Error('no table'), { code: 'ECONNRESET' });
+      return rows;
+    };
+    const warnings = [];
+    const calls = anchorCalls();
+    const view = await service(world, {
+      getSimilarByGroup: calls.getSimilarByGroup, discover: emotionDiscover, warn: (event) => warnings.push(event),
+      reviewSentimentConfig: () => ({ useInReco, minConfidence: 0.7 }),
+    }).getExploreView({ userId: '7' });
+    // Every record-section call: which anchors were excluded (the first STORY call already avoids the
+    // PEOPLE anchor by the anchor-reuse rule, so compare whole call lists with the flag-off baseline).
+    const excluded = calls.calls.map((c) => [c.group, c.contentType, c.excludeAnchorContentIds]);
+    return { view, excluded, warnings };
+  };
+  const baseline = await run([textRow('NEG', 0.9)], { useInReco: false });
+  const neg = await run([textRow('NEG', 0.9)]);
+  assert.notDeepEqual(neg.excluded, baseline.excluded);
+  assert.ok(neg.excluded.every(([, , ids]) => ids.includes('1')), 'content 1 is never an anchor');
+  assert.equal(sectionOf(neg.view, 'RECORD_STORY').status === 'OK', false);
+  const pos = await run([textRow('POS', 0.9)]);
+  assert.deepEqual(pos.excluded, baseline.excluded);
+  assert.deepEqual(pos.view, baseline.view);
+  const low = await run([textRow('NEG', 0.5)]);
+  assert.deepEqual(low.excluded, baseline.excluded, 'below REVIEW_SENTIMENT_MIN_CONFIDENCE counts as NONE');
+  const failed = await run([], { fail: true });
+  assert.deepEqual(failed.excluded, baseline.excluded);
+  assert.deepEqual(failed.warnings.filter((e) => e.startsWith('explore_review')), ['explore_review_sentiment_unavailable']);
+  assert.equal(sectionOf(failed.view, 'RECORD_STORY').status, 'OK');
+});

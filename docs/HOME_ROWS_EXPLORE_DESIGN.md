@@ -130,6 +130,8 @@ stub 동작: 항상 `[]`. 기록이 있는 사용자도 2~4번은 EMPTY로 나�
 | 4 | 화나요 | 통쾌함 | 80, 53, 28 | 80, 10759 | revenge 9748, corruption 417, injustice 163119 |
 | 5 | 슬퍼요 | 먹먹함 | 18, 10751, 10749 | 18, 10751 | tearjerker 156924, grief 9872, terminal illness 6564, family relationships 10235 |
 
+2026-12-01 추가: 감정 아이콘이 없는 총평·회차 기록은 감상평 텍스트 감정 분석 결과(POS·NEG·MIXED, 신뢰도 0.7 이상)를 기준작 규칙에 쓴다(`REVIEW_SENTIMENT_USE_IN_RECO=true`일 때만). 아이콘이 있는 기록은 아이콘만 본다. 텍스트는 감정 섹션 제목(위 표)을 만들지 않는다. [REVIEW_TEXT_SENTIMENT.md](REVIEW_TEXT_SENTIMENT.md)
+
 2026-10-26 변경: 2번은 "인상적이에요(깊은 여운, 실화·전기 키워드, vote_average ≥ 7.5)"에서 "놀랐어요(놀라움)"로 바뀌어, 이전 3번(흥미로워요)의 미스터리·스릴러·범죄 설정을 SF·time travel 없이 쓴다. 3번은 "애매해요"가 되어 매핑에서 뺐다. 감정이 여러 개인 기록은 매핑이 있는 감정으로 근거가 된다.
 
 ## 7. 문구·후보 구조
